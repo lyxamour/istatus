@@ -1,5 +1,6 @@
 import Foundation
 import IstatusCore
+import Probe
 
 // 每模块托盘快照构建（tray-B-final.html 定稿两行布局）：上行模块名、下行带单位数值、迷你图数据。
 // 曲线取 60s 窗口末 13 点（图宽 36px ÷ 3px/点）；显示格式 text = 不画迷你图（R4 开关照常生效）。
@@ -20,8 +21,29 @@ enum TraySnapshots {
         case .load: return load()
         case .disk: return disk()
         case .gpu: return gpu()
-        case .probe: return .placeholder("拨测") // 拨测走文字摘要，不进两行视图（R2 兜底）
+        case .probe: return probe()
         }
+    }
+
+    // 拨测块：任一失败(红3)/任一超时(黄2)/全部正常显示最大延迟(绿1)/无读数(灰0)，数据源同主面板 probeTitle
+    private static func probe() -> TraySnapshot {
+        let statuses = ProbeTargetBook.shared.targets.compactMap { Shared.probeStore.results[$0.id] }
+        let text: String
+        let statusCode: Int
+        if statuses.contains(where: { if case .failure = $0 { return true }; return false }) {
+            text = "失败"; statusCode = 3
+        } else if statuses.contains(where: { if case .timeout = $0 { return true }; return false }) {
+            text = "超时"; statusCode = 2
+        } else if let maxLatency = statuses.compactMap({ if case .normal(let ms) = $0 { return ms }; return nil }).max() {
+            text = String(format: "%.0fms", maxLatency); statusCode = 1
+        } else {
+            text = "—"; statusCode = 0
+        }
+        return TraySnapshot(
+            top: [TraySnapshot.TextPart("拨测", role: .dim)],
+            bottom: [TraySnapshot.TextPart(text)],
+            spark: .probe(status: statusCode, text: text)
+        )
     }
 
     private static func cpu() -> TraySnapshot {

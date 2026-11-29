@@ -19,7 +19,8 @@ final class TrayItemView: NSView {
     // 菜单栏项宽度 = 左 4 + 迷你图 + 间距 5 + 文字宽 + 右 10；AppDelegate 据此设 item.length
     var desiredWidth: CGFloat {
         guard let snap = snapshot else { return 40 }
-        let textWidth = max(attributed(snap.top).size().width, attributed(snap.bottom).size().width)
+        var textWidth = max(attributed(snap.top).size().width, attributed(snap.bottom).size().width)
+        if case .probe = snap.spark { textWidth += 8 } // 状态点直径 5 + 间距 3
         let spark = sparkWidth(snap.spark)
         let gap: CGFloat = spark > 0 ? 5 : 0
         return (4 + spark + gap + textWidth + 10).rounded(.up)
@@ -48,7 +49,11 @@ final class TrayItemView: NSView {
         let h1 = top.size().height
         let h2 = bottom.size().height
         let y0 = (bounds.height - (h1 + 1 + h2)) / 2
-        bottom.draw(at: NSPoint(x: x, y: y0))
+        if case .probe(let status, let text) = snap.spark {
+            drawProbe(status: status, text: text, in: NSRect(x: x, y: y0, width: bounds.width - x, height: h2))
+        } else {
+            bottom.draw(at: NSPoint(x: x, y: y0))
+        }
         top.draw(at: NSPoint(x: x, y: y0 + h2 + 1))
     }
 
@@ -127,6 +132,7 @@ final class TrayItemView: NSView {
         case .blocks: return 33
         case .bar: return 18
         case .pins: return 38
+        case .probe: return 0 // 拨测块的点+文字并入文字宽（attributed 不含点，宽度里补点径+间距）
         case .hidden: return 0
         }
     }
@@ -146,6 +152,8 @@ final class TrayItemView: NSView {
             drawBar(fraction, in: rect, color: neutralColor)
         case .pins(let write, let read):
             drawPins(write: write, read: read, in: rect)
+        case .probe(let status, let text):
+            drawProbe(status: status, text: text, in: rect)
         }
     }
 
@@ -231,5 +239,28 @@ final class TrayItemView: NSView {
         }
         pin(write, x: rect.minX, color: sparkColor(.up))
         pin(read, x: rect.minX + 20, color: sparkColor(.down))
+    }
+
+    // 拨测块：状态色点（灰/绿/黄/红，同 ProbePanel 三色）+ 延迟文字
+    private func drawProbe(status: Int, text: String, in rect: NSRect) {
+        let color: NSColor
+        switch status {
+        case 1: color = hex(OneDark.green)
+        case 2: color = hex(OneDark.yellow)
+        case 3: color = hex(OneDark.red)
+        default: color = hex(OneDark.gray)
+        }
+        let dotR: CGFloat = 2.5
+        let y = rect.midY
+        color.setFill()
+        NSBezierPath(ovalIn: NSRect(x: rect.minX, y: y - dotR, width: dotR * 2, height: dotR * 2)).fill()
+        let para = NSMutableParagraphStyle()
+        para.minimumLineHeight = 11
+        para.maximumLineHeight = 11
+        NSAttributedString(string: text, attributes: [
+            .font: Self.valueFont,
+            .foregroundColor: color,
+            .paragraphStyle: para,
+        ]).draw(at: NSPoint(x: rect.minX + dotR * 2 + 3, y: rect.minY))
     }
 }

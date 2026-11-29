@@ -14,14 +14,14 @@ public final class AppSettings {
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        // 默认值：模块全开；CPU 图形（进度条）、其余文字（保留现状）；倍率自适应；曲线窗口 60s
+        // 默认值：模块全开、显示迷你图；倍率自适应；曲线窗口 60s
         var defaultsDict: [String: Any] = [
             "sampling.rateOverride": "",
             "popover.curveWindow": 60,
         ]
         for module in Module.allCases {
             defaultsDict["module.enabled.\(module.rawValue)"] = true
-            defaultsDict["module.format.\(module.rawValue)"] = (module == .cpu ? DisplayFormat.graphic : .text).rawValue
+            defaultsDict["module.format.\(module.rawValue)"] = DisplayFormat.graphic.rawValue
         }
         defaults.register(defaults: defaultsDict)
     }

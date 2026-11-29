@@ -29,6 +29,7 @@ public struct TraySnapshot: Equatable {
         case blocks(usedFraction: Double)
         case bar(fraction: Double)
         case pins(write: Double, read: Double)
+        case probe(status: Int, text: String)
         case hidden
     }
 

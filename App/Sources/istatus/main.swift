@@ -46,10 +46,10 @@ enum Shared {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let scheduler = Shared.scheduler
-    private var statusItems: [NSStatusItem] = []
+    private var statusItem: NSStatusItem?
     private var popovers: [NSPopover] = []
-    // R2：NSHostingController 懒创建——首次点开 popover 才加载 SwiftUI，稳态内存不入 SwiftUI/Charts 页
     private var popoverModules: [AppSettings.Module] = []
+    private var trayTimer: DispatchSourceTimer?
     private var clock: DispatchSourceTimer?
     private var enabledModules: [AppSettings.Module] = []
     private var settingsObserver: NSObjectProtocol?
@@ -62,7 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var trayViews: [AppSettings.Module: TrayItemView] = [:]
     // R3：按「视图模型快照」去重——数值不变但曲线推进时快照不等，仍更新
     private var lastSnapshots: [AppSettings.Module: TraySnapshot] = [:]
-    private var lastProbeTitle: String = ""
+    private var displayedModules: [(AppSettings.Module, NSRange)] = []
     #if canImport(Sparkle)
     // 启动时即初始化 updater（自动周期检查）
     private let updaterWarmup = AppUpdater.isAvailable
@@ -72,7 +72,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApplication.shared.setActivationPolicy(.accessory)
         applySettings()
 
-        NSLog("istatus: %d status items created", statusItems.count)
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + 15, repeating: 15, leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in self?.refreshMenuBar() }
+        trayTimer = timer
+        timer.resume()
+        NSLog("istatus: single status item created")
 
         // 设置变更（开关/格式/倍率）即时生效
         settingsObserver = NotificationCenter.default.addObserver(
@@ -126,16 +131,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             forName: NSWorkspace.didMountNotification, object: nil, queue: .main
         ) { [weak self] _ in
             Shared.diskStore.updateCapacity()
-            self?.refreshMenuBar(module: .disk)
         }
         netPathMonitor.pathUpdateHandler = { [weak self] _ in
             DispatchQueue.main.async {
                 Shared.netStore.update()
-                self?.refreshMenuBar(module: .net)
             }
         }
         netPathMonitor.start(queue: DispatchQueue(label: "istatus.netpath"))
-        Shared.probeStore.onChange = { [weak self] in self?.refreshMenuBar(module: .probe) }
 
         scheduleClock()
     }
@@ -175,19 +177,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         SettingsWindowOpener.open()
     }
 
-    // 每模块一个具名调度器 handler：关闭模块 = unregister → Reader 停止采样
+    // 采样 handler：只更新 Store；菜单栏项由独立 15 秒节拍刷新（R2）
     private func registerModuleHandler(_ module: AppSettings.Module) {
-        let refresh = { [weak self] in self?.refreshMenuBar(module: module) }
         switch module {
-        case .cpu: scheduler.register(.throughput, key: "cpu") { Shared.cpuStore.update(); refresh() }
-        case .ram: scheduler.register(.capacity, key: "ram") { Shared.ramStore.update(); refresh() }
-        case .net: scheduler.register(.throughput, key: "net") { Shared.netStore.update(); refresh() }
-        case .load: scheduler.register(.capacity, key: "load") { Shared.loadStore.update(); refresh() }
+        case .cpu: scheduler.register(.throughput, key: "cpu") { Shared.cpuStore.update() }
+        case .ram: scheduler.register(.capacity, key: "ram") { Shared.ramStore.update() }
+        case .net: scheduler.register(.throughput, key: "net") { Shared.netStore.update() }
+        case .load: scheduler.register(.capacity, key: "load") { Shared.loadStore.update() }
         case .disk:
-            scheduler.register(.throughput, key: "disk") { Shared.diskStore.updateIO(); refresh() }
-            scheduler.register(.capacity, key: "disk") { Shared.diskStore.updateCapacity(); refresh() }
-        case .gpu: scheduler.register(.throughput, key: "gpu") { Shared.gpuStore.update(); refresh() }
-        case .probe: break // 拨测自驱动（每目标单发计时器，ProbeStore.onChange 刷标题），不占模块采样桶
+            scheduler.register(.throughput, key: "disk") { Shared.diskStore.updateIO() }
+            scheduler.register(.capacity, key: "disk") { Shared.diskStore.updateCapacity() }
+        case .gpu: scheduler.register(.throughput, key: "gpu") { Shared.gpuStore.update() }
+        case .probe: break // 拨测自驱动（每目标单发计时器，ProbeStore.onChange 触发 refreshMenuBar）
         }
     }
 
@@ -195,88 +196,67 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let settings = AppSettings.shared
         scheduler.setRateOverride(settings.rateOverride)
 
-        // 拨测目标每次设置变更都重载（增删改即时生效）；无目标时隐藏菜单栏项（R4）
-        let probeTargets = ProbeTargetBook.shared.targets
-        Shared.probeStore.reload(targets: probeTargets)
-        var enabled = AppSettings.Module.allCases.filter { settings.isEnabled($0) }
-        if probeTargets.isEmpty { enabled.removeAll { $0 == .probe } }
-        // 开关集合没变时只刷新标题（显示格式切换），不动状态栏项
-        guard enabled != enabledModules else {
-            refreshMenuBar()
-            return
+        Shared.probeStore.reload(targets: ProbeTargetBook.shared.targets)
+        let enabled = AppSettings.Module.allCases.filter { settings.isEnabled($0) }
+        if enabled != enabledModules {
+            enabledModules = enabled
+            for module in AppSettings.Module.allCases { scheduler.unregister(key: module.rawValue) }
+            for module in enabled { registerModuleHandler(module) }
         }
-        enabledModules = enabled
-        for module in AppSettings.Module.allCases {
-            scheduler.unregister(key: module.rawValue)
-        }
-        for module in enabled {
-            registerModuleHandler(module)
-        }
-
-        statusItems.forEach { NSStatusBar.system.removeStatusItem($0) }
-        statusItems.removeAll()
-        popovers.removeAll()
-        popoverModules.removeAll()
-        trayViews.removeAll()
-        lastSnapshots.removeAll()
-        lastProbeTitle = ""
-        for (index, module) in enabled.enumerated() {
+        if statusItem == nil {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-            guard let button = item.button else { continue }
-            button.identifier = NSUserInterfaceItemIdentifier("istatus-status-\(module.rawValue)")
-            button.tag = index
-            button.target = self
-            button.action = #selector(togglePopover(_:))
-            if module != .probe {
-                // 两行托盘视图撑满按钮；宽度按快照内容算，写进 item.length（R1）
-                let tray = TrayItemView(frame: button.bounds)
-                tray.autoresizingMask = [.width, .height]
-                button.attributedTitle = NSAttributedString()
+            item.button?.target = self
+            item.button?.action = #selector(togglePopover(_:))
+            statusItem = item
+            refreshMenuBar(force: true)
+        }
+    }
+
+    private func refreshMenuBar(module: AppSettings.Module? = nil, force: Bool = false) {
+        guard module == nil, let item = statusItem, let button = item.button else { return }
+        let order: [AppSettings.Module] = [.cpu, .ram, .gpu, .load, .disk, .net, .probe]
+        let modules = order.filter { enabledModules.contains($0) }
+        let snapshots = Dictionary(uniqueKeysWithValues: modules.map { ($0, TraySnapshots.snapshot(for: $0)) })
+        if !force, snapshots == lastSnapshots, modules == displayedModules.map({ $0.0 }) { return }
+        lastSnapshots = snapshots
+        trayViews.values.forEach { $0.removeFromSuperview() }
+        trayViews.removeAll()
+        displayedModules.removeAll()
+        var x: CGFloat = 0
+        for module in modules {
+            let width: CGFloat
+            if let snap = snapshots[module] {
+                let tray = TrayItemView(frame: .zero)
+                tray.apply(snap)
+                width = tray.desiredWidth
+                tray.frame = NSRect(x: x, y: 0, width: width, height: button.bounds.height)
                 button.addSubview(tray)
                 trayViews[module] = tray
-            }
-            statusItems.append(item)
+            } else { continue }
+            displayedModules.append((module, NSRange(location: Int(x), length: Int(width))))
+            x += width
+        }
+        item.length = max(x, 1)
+    }
 
+    @objc private func togglePopover(_ sender: NSButton) {
+        let point = sender.convert(sender.window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
+        guard let module = displayedModules.first(where: { NSLocationInRange(Int(point.x), $0.1) })?.0 else { return }
+        let index: Int
+        if let existing = popoverModules.firstIndex(of: module) { index = existing }
+        else {
             let popover = NSPopover()
             popover.contentSize = NSSize(width: 300, height: 420)
             popover.behavior = .transient
             popover.delegate = self
+            popover.contentViewController = NSHostingController(rootView: PopoverRoot(module: module))
             popovers.append(popover)
             popoverModules.append(module)
+            index = popovers.count - 1
         }
-        refreshMenuBar(force: true)
-    }
-
-    private func refreshMenuBar(module: AppSettings.Module? = nil, force: Bool = false) {
-        // 拨测项保持文字摘要（R2）；其余模块两行视图按快照去重刷新（R1/R3）
-        // force 用于状态项重建后回填
-        for (index, m) in enabledModules.enumerated() where index < statusItems.count && (module == nil || module == m) {
-            if m == .probe {
-                let title = probeTitle()
-                if !force, lastProbeTitle == title.string { continue }
-                lastProbeTitle = title.string
-                statusItems[index].button?.attributedTitle = title
-                continue
-            }
-            let snap = TraySnapshots.snapshot(for: m)
-            if !force, lastSnapshots[m] == snap { continue }
-            lastSnapshots[m] = snap
-            if let tray = trayViews[m] {
-                tray.apply(snap)
-                statusItems[index].length = tray.desiredWidth
-            }
-        }
-    }
-
-    @objc private func togglePopover(_ sender: NSButton) {
-        guard popovers.indices.contains(sender.tag) else { return }
-        let popover = popovers[sender.tag]
-        if popover.contentViewController == nil {
-            popover.contentViewController = NSHostingController(rootView: PopoverRoot(module: popoverModules[sender.tag]))
-        }
-        if popover.isShown {
-            popover.performClose(nil)
-        } else {
+        let popover = popovers[index]
+        if popover.isShown { popover.performClose(nil) }
+        else {
             popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
             scheduler.setPopoverOpen(true)
         }
@@ -443,42 +423,6 @@ struct ProbePanel: View {
         guard let rate else { return base }
         return base + String(format: " · %.1f%%", rate * 100)
     }
-}
-
-// ---- 菜单栏项文字：拨测摘要（其余模块两行视图见 TrayItemView / TraySnapshots）----
-
-private let menuBarFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
-
-private func nsColor(_ palette: UsagePalette) -> NSColor {
-    NSColor(srgbRed: palette.red, green: palette.green, blue: palette.blue, alpha: 1)
-}
-
-// 拨测摘要：任一失败（红）/任一超时（黄）/全部正常显示最大延迟（绿），一眼看出是否有异常。
-private func probeTitle() -> NSAttributedString {
-    let base: [NSAttributedString.Key: Any] = [
-        .font: menuBarFont,
-        .foregroundColor: NSColor.labelColor,
-    ]
-    let statuses = ProbeTargetBook.shared.targets.compactMap { Shared.probeStore.results[$0.id] }
-    func title(_ text: String, palette: UsagePalette?) -> NSAttributedString {
-        let text = NSMutableAttributedString(string: text, attributes: base)
-        if let palette {
-            // 着色「拨测 」之后的部分
-            text.addAttribute(.foregroundColor, value: nsColor(palette), range: NSRange(location: 3, length: text.length - 3))
-        }
-        return text
-    }
-    guard !statuses.isEmpty else {
-        return title("拨测 —", palette: nil)
-    }
-    if statuses.contains(where: { if case .failure = $0 { return true }; return false }) {
-        return title("拨测 失败", palette: .high)
-    }
-    if statuses.contains(where: { if case .timeout = $0 { return true }; return false }) {
-        return title("拨测 超时", palette: .medium)
-    }
-    let maxLatency = statuses.compactMap { if case .normal(let ms) = $0 { return ms }; return nil }.max() ?? 0
-    return title(String(format: "拨测 %.0fms", maxLatency), palette: .low)
 }
 
 // E/P 通过条形图下标标签区分（P/E），条形颜色统一走 usagePalette 比例着色。

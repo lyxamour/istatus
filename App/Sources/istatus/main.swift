@@ -41,7 +41,7 @@ enum Shared {
     static let loadStore = LoadStore()
     static let diskStore = DiskStore()
     static let gpuStore = GPUStore()
-    static let probeStore = ProbeStore()
+    static let probeStore = ProbeStore(samples: ProbeSampleStore.shared)
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
@@ -411,11 +411,12 @@ struct ProbePanel: View {
 
     private func probeRow(_ target: ProbeTarget) -> some View {
         let status = store.results[target.id]
+        let rate = store.samples?.successRate(targetID: target.id)
         return HStack {
             Circle().fill(probeColor(status)).frame(width: 6, height: 6)
-            Text(target.host).font(.caption)
+            Text("\(target.proto.displayName) \(target.displayAddress)").font(.caption)
             Spacer()
-            Text(probeText(status))
+            Text(probeText(status, rate: rate))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(probeColor(status))
         }
@@ -430,13 +431,17 @@ struct ProbePanel: View {
         }
     }
 
-    private func probeText(_ status: ProbeStatus?) -> String {
+    private func probeText(_ status: ProbeStatus?, rate: Double?) -> String {
+        let base: String
         switch status {
-        case .normal(let ms): return String(format: "%.0f ms", ms)
-        case .timeout: return "超时"
-        case .failure(let reason): return "失败（\(reason)）"
-        case nil: return "—"
+        case .normal(let ms): base = String(format: "%.0f ms", ms)
+        case .timeout: base = "超时"
+        case .failure(let reason): base = "失败（\(reason)）"
+        case nil: base = "—"
         }
+        // 成功率：有样本才显示，无样本不加后缀
+        guard let rate else { return base }
+        return base + String(format: " · %.1f%%", rate * 100)
     }
 }
 

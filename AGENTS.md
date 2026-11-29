@@ -8,7 +8,7 @@ Issues live in this repo's GitHub Issues (`lyxamour/istatus`), accessed with the
 
 ### Triage labels
 
-The five canonical triage roles, each label string equal to its name (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
+The five canonical triage roles; label strings in `docs/agents/triage-labels.md`.
 
 ### Domain docs
 

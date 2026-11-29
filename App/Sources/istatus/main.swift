@@ -1,6 +1,6 @@
 import AppKit
 import SwiftUI
-import Charts
+import Network
 import IOKit.ps
 import IstatusCore
 import CPU
@@ -56,9 +56,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let scheduler = Shared.scheduler
     private var statusItems: [NSStatusItem] = []
     private var popovers: [NSPopover] = []
+    // R2：NSHostingController 懒创建——首次点开 popover 才加载 SwiftUI，稳态内存不入 SwiftUI/Charts 页
+    private var popoverModules: [AppSettings.Module] = []
     private var clock: DispatchSourceTimer?
     private var enabledModules: [AppSettings.Module] = []
     private var settingsObserver: NSObjectProtocol?
+    private var tierObserver: NSObjectProtocol?
+    private var mountObserver: NSObjectProtocol?
+    private var powerSourceRef: CFRunLoopSource?
+    private let netPathMonitor = NWPathMonitor()
+    // R1a：每模块上次 title 字符串，相同不 set
+    private var lastTitles: [AppSettings.Module: String] = [:]
     #if canImport(Sparkle)
     // 启动时即初始化 updater（自动周期检查）
     private let updaterWarmup = AppUpdater.isAvailable
@@ -86,19 +94,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return event
         }
 
-        // 驱动时钟：1s 粒度喂 tick，桶间隔由调度器按倍率/快档决定
+        // 驱动时钟：自适应间隔（= 各活动桶最小实际间隔），不再 1Hz 空唤醒（R1b）
         let clock = DispatchSource.makeTimerSource(queue: .main)
-        clock.schedule(deadline: .now() + 1, repeating: 1)
-        clock.setEventHandler { [weak scheduler] in
+        clock.setEventHandler { [weak self, weak scheduler] in
             guard let scheduler else { return }
-            if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
-               let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() {
-                scheduler.setPower(source as String == kIOPSBatteryPowerValue ? .battery : .ac)
-            }
             scheduler.tick(at: Double(DispatchTime.now().uptimeNanoseconds) / 1e9)
+            self?.scheduleClock()
         }
-        clock.resume()
         self.clock = clock
+        clock.resume()
+        // 档位变化（popover 开关/电源切换/倍率覆盖）时重排时钟
+        tierObserver = NotificationCenter.default.addObserver(
+            forName: .istatusTierChanged, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.scheduleClock()
+        }
+
+        // 事件驱动（R1c）：电源档位改 IOPS 通知、磁盘挂载改 NSWorkspace 通知、网络接口改 NWPathMonitor
+        startPowerMonitor()
+        mountObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didMountNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Shared.diskStore.updateCapacity()
+            self?.refreshMenuBar(module: .disk)
+        }
+        netPathMonitor.pathUpdateHandler = { [weak self] _ in
+            DispatchQueue.main.async {
+                Shared.netStore.update()
+                self?.refreshMenuBar(module: .net)
+            }
+        }
+        netPathMonitor.start(queue: DispatchQueue(label: "istatus.netpath"))
+
+        scheduleClock()
+    }
+
+    // 时钟按调度器下一次到期时刻单次调度，无活动到期或档位变化后重排
+    private func scheduleClock() {
+        guard let clock else { return }
+        let now = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
+        guard let delay = scheduler.nextDelay(after: now) else { return }
+        clock.schedule(deadline: .now() + delay, leeway: .milliseconds(100))
+    }
+
+    // IOPS 电源源变更通知（替代原 1Hz IOPS 轮询）
+    private func startPowerMonitor() {
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        guard let source = IOPSNotificationCreateRunLoopSource(
+            { context in
+                guard let context else { return }
+                Unmanaged<AppDelegate>.fromOpaque(context).takeUnretainedValue().powerSourceChanged()
+            },
+            context
+        )?.takeRetainedValue() else { return }
+        powerSourceRef = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, CFRunLoopMode.commonModes)
+        powerSourceChanged()
+    }
+
+    private func powerSourceChanged() {
+        if let info = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
+           let source = IOPSGetProvidingPowerSourceType(info)?.takeUnretainedValue() {
+            scheduler.setPower(source as String == kIOPSBatteryPowerValue ? .battery : .ac)
+        }
+        scheduleClock()
     }
 
     private func openSettings() {
@@ -107,7 +166,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     // 每模块一个具名调度器 handler：关闭模块 = unregister → Reader 停止采样
     private func registerModuleHandler(_ module: AppSettings.Module) {
-        let refresh = { [weak self] in self?.refreshMenuBar() }
+        let refresh = { [weak self] in self?.refreshMenuBar(module: module) }
         switch module {
         case .cpu: scheduler.register(.throughput, key: "cpu") { Shared.cpuStore.update(); refresh() }
         case .ram: scheduler.register(.capacity, key: "ram") { Shared.ramStore.update(); refresh() }
@@ -141,6 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusItems.forEach { NSStatusBar.system.removeStatusItem($0) }
         statusItems.removeAll()
         popovers.removeAll()
+        popoverModules.removeAll()
         for (index, module) in enabled.enumerated() {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             guard let button = item.button else { continue }
@@ -153,23 +213,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             let popover = NSPopover()
             popover.contentSize = NSSize(width: 300, height: 420)
             popover.behavior = .transient
-            popover.contentViewController = NSHostingController(rootView: PopoverRoot(module: module))
             popover.delegate = self
             popovers.append(popover)
+            popoverModules.append(module)
         }
-        refreshMenuBar()
+        refreshMenuBar(force: true)
     }
 
-    private func refreshMenuBar() {
+    private func refreshMenuBar(module: AppSettings.Module? = nil, force: Bool = false) {
         // 每模块独立项：CPU 进度条图形+百分比（填充按比例着色）、RAM 文字 GB、网络 ↑↓ 文字
-        for (index, module) in enabledModules.enumerated() where index < statusItems.count {
-            statusItems[index].button?.attributedTitle = (StatusItemRegistry.titles[module] ?? { NSAttributedString() })()
+        // R1a：内容字符串没变不 set title；force 用于状态项重建后回填
+        for (index, m) in enabledModules.enumerated() where index < statusItems.count && (module == nil || module == m) {
+            let title = (StatusItemRegistry.titles[m] ?? { NSAttributedString() })()
+            if !force, lastTitles[m] == title.string { continue }
+            lastTitles[m] = title.string
+            statusItems[index].button?.attributedTitle = title
         }
     }
 
     @objc private func togglePopover(_ sender: NSButton) {
         guard popovers.indices.contains(sender.tag) else { return }
         let popover = popovers[sender.tag]
+        if popover.contentViewController == nil {
+            popover.contentViewController = NSHostingController(rootView: PopoverRoot(module: popoverModules[sender.tag]))
+        }
         if popover.isShown {
             popover.performClose(nil)
         } else {
@@ -424,6 +491,57 @@ func curveWindowLabel(_ window: Int) -> String {
     window == 60 ? "60 秒" : "5 分钟"
 }
 
+// 轻量曲线：Canvas 自绘折线 + 首序列填充（替代 SwiftUI Charts，省掉 Charts 框架常驻内存）。
+// domain 缺省时 Y 轴从 0 到数据最大值。
+struct CurveCanvas: View {
+    let series: [[(Date, Double)]]
+    let colors: [Color]
+    var fillFirst = false
+    var domain: ClosedRange<Double>? = nil
+
+    var body: some View {
+        Canvas { context, size in
+            let lines = series.filter { $0.count > 1 }
+            guard !lines.isEmpty else { return }
+            let dates = lines.flatMap { [$0[0].0, $0[$0.count - 1].0] }
+            guard let minDate = dates.min(), let maxDate = dates.max(), maxDate > minDate else { return }
+            let lo: Double
+            let hi: Double
+            if let domain {
+                lo = domain.lowerBound
+                hi = domain.upperBound
+            } else {
+                let values = lines.flatMap { $0.map(\.1) }
+                let vmax = values.max() ?? 1
+                lo = 0
+                hi = vmax > 0 ? vmax : 1
+            }
+            func position(_ point: (Date, Double)) -> CGPoint {
+                CGPoint(
+                    x: size.width * point.0.timeIntervalSince(minDate) / maxDate.timeIntervalSince(minDate),
+                    y: size.height * (1 - (point.1 - lo) / (hi - lo))
+                )
+            }
+            for (i, line) in lines.enumerated() {
+                let color = colors[min(i, colors.count - 1)]
+                let points = line.map(position)
+                var path = Path()
+                path.move(to: points[0])
+                points.dropFirst().forEach { path.addLine(to: $0) }
+                if fillFirst && i == 0 {
+                    var area = path
+                    area.addLine(to: CGPoint(x: points[points.count - 1].x, y: size.height))
+                    area.addLine(to: CGPoint(x: points[0].x, y: size.height))
+                    area.closeSubpath()
+                    context.fill(area, with: .color(color.opacity(0.15)))
+                }
+                context.stroke(path, with: .color(color), lineWidth: 1.5)
+            }
+        }
+        .frame(height: 90)
+    }
+}
+
 struct CPUPanel: View {
     @ObservedObject var store: CPUStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
@@ -441,22 +559,12 @@ struct CPUPanel: View {
             }
             .padding(.bottom, 4)
             if let sample = store.sample {
-                Chart(store.series(window: TimeInterval(curveWindow)), id: \.date) { point in
-                    AreaMark(
-                        x: .value("时间", point.date),
-                        y: .value("CPU", point.percent)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(Theme.accent.opacity(0.15))
-                    LineMark(
-                        x: .value("时间", point.date),
-                        y: .value("CPU", point.percent)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(Theme.accent)
-                }
-                .chartYScale(domain: 0...100)
-                .frame(height: 90)
+                CurveCanvas(
+                    series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.percent) }],
+                    colors: [Theme.accent],
+                    fillFirst: true,
+                    domain: 0...100
+                )
 
                 // 每核条形图：高度按占比填充，颜色按比例着色
                 HStack(spacing: 2) {
@@ -514,22 +622,12 @@ struct RAMPanel: View {
             .padding(.bottom, 4)
             if let sample = store.sample {
                 let total = MemoryUsage.gigabytes(sample.totalBytes)
-                Chart(store.series(window: TimeInterval(curveWindow)), id: \.date) { point in
-                    AreaMark(
-                        x: .value("时间", point.date),
-                        y: .value("内存", MemoryUsage.gigabytes(point.usedBytes))
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(Theme.accent.opacity(0.15))
-                    LineMark(
-                        x: .value("时间", point.date),
-                        y: .value("内存", MemoryUsage.gigabytes(point.usedBytes))
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(Theme.accent)
-                }
-                .chartYScale(domain: 0...total)
-                .frame(height: 90)
+                CurveCanvas(
+                    series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, MemoryUsage.gigabytes($0.usedBytes)) }],
+                    colors: [Theme.accent],
+                    fillFirst: true,
+                    domain: 0...total
+                )
 
                 VStack(alignment: .leading, spacing: 4) {
                     detailRow("应用内存", sample.usage.application, total: total)
@@ -580,23 +678,13 @@ struct NetPanel: View {
                 }
             }
             if store.sample != nil {
-                Chart(store.series(window: TimeInterval(curveWindow)), id: \.date) { point in
-                    LineMark(
-                        x: .value("时间", point.date),
-                        y: .value("上行", point.up),
-                        series: .value("上行", "up")
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(upColor)
-                    LineMark(
-                        x: .value("时间", point.date),
-                        y: .value("下行", point.down),
-                        series: .value("下行", "down")
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(downColor)
-                }
-                .frame(height: 90)
+                CurveCanvas(
+                    series: [
+                        store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.up) },
+                        store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.down) },
+                    ],
+                    colors: [upColor, downColor]
+                )
                 HStack(spacing: 12) {
                     legendDot(upColor, "上行")
                     legendDot(downColor, "下行")
@@ -635,21 +723,11 @@ struct LoadPanel: View {
             .padding(.bottom, 4)
             if let sample = store.sample {
                 let tint = usagePalette(sample.usagePercent).color
-                Chart(store.series(window: TimeInterval(curveWindow)), id: \.date) { point in
-                    AreaMark(
-                        x: .value("时间", point.date),
-                        y: .value("负载", point.load1)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(Theme.accent.opacity(0.15))
-                    LineMark(
-                        x: .value("时间", point.date),
-                        y: .value("负载", point.load1)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(Theme.accent)
-                }
-                .frame(height: 90)
+                CurveCanvas(
+                    series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.load1) }],
+                    colors: [Theme.accent],
+                    fillFirst: true
+                )
 
                 VStack(alignment: .leading, spacing: 4) {
                     avgRow("1 分钟", sample.averages.load1, tint)
@@ -719,23 +797,13 @@ struct DiskPanel: View {
                 }
 
                 if !store.history.isEmpty {
-                    Chart(store.series(window: TimeInterval(curveWindow)), id: \.date) { point in
-                        LineMark(
-                            x: .value("时间", point.date),
-                            y: .value("写入", point.write),
-                            series: .value("写入", "write")
-                        )
-                        .interpolationMethod(.catmullRom)
-                        .foregroundStyle(writeColor)
-                        LineMark(
-                            x: .value("时间", point.date),
-                            y: .value("读取", point.read),
-                            series: .value("读取", "read")
-                        )
-                        .interpolationMethod(.catmullRom)
-                        .foregroundStyle(readColor)
-                    }
-                    .frame(height: 90)
+                    CurveCanvas(
+                        series: [
+                            store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.write) },
+                            store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.read) },
+                        ],
+                        colors: [writeColor, readColor]
+                    )
                     HStack(spacing: 12) {
                         legendDot(writeColor, "写入")
                         legendDot(readColor, "读取")
@@ -774,22 +842,12 @@ struct GPUPanel: View {
             }
             .padding(.bottom, 4)
             if let utilization = store.metrics?.utilizationPercent {
-                Chart(store.series(window: TimeInterval(curveWindow)), id: \.date) { point in
-                    AreaMark(
-                        x: .value("时间", point.date),
-                        y: .value("GPU", point.utilization)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(Theme.accent.opacity(0.15))
-                    LineMark(
-                        x: .value("时间", point.date),
-                        y: .value("GPU", point.utilization)
-                    )
-                    .interpolationMethod(.catmullRom)
-                    .foregroundStyle(Theme.accent)
-                }
-                .chartYScale(domain: 0...100)
-                .frame(height: 90)
+                CurveCanvas(
+                    series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.utilization) }],
+                    colors: [Theme.accent],
+                    fillFirst: true,
+                    domain: 0...100
+                )
                 HStack {
                     Spacer()
                     Text(curveWindowLabel(curveWindow)).font(.caption2).foregroundStyle(.secondary)

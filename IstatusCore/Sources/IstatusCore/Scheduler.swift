@@ -53,6 +53,18 @@ public final class Scheduler {
         NotificationCenter.default.post(name: .istatusTierChanged, object: nil)
     }
 
+    /// 适配调度：下一次应唤醒的延迟 = 各活动桶 (lastFire + interval) 距 now 的最近值。
+    /// 桶未初始化时返回极小值建立基线；无活动 handler 时无需唤醒。
+    public func nextDelay(after now: TimeInterval) -> TimeInterval? {
+        var next: TimeInterval?
+        for bucket in Bucket.allCases where handlers[bucket]?.isEmpty == false || keyed[bucket]?.isEmpty == false {
+            guard let last = lastFire[bucket] else { return 0.05 }
+            let due = max(0.05, last + interval(for: bucket) - now)
+            next = min(next ?? due, due)
+        }
+        return next
+    }
+
     /// Call from the app's single timer with a monotonic timestamp.
     public func tick(at now: TimeInterval) {
         for bucket in Bucket.allCases where handlers[bucket] != nil || keyed[bucket] != nil {

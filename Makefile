@@ -1,8 +1,26 @@
-.PHONY: install clean
+.PHONY: install clean build test
 
 BUILD_DIR ?= $(CURDIR)/build/release
 INSTALL_DIR ?= /Applications
 BUILD_SCRIPT ?= $(CURDIR)/Scripts/build-release.sh
+
+# Debug 构建：复用 build-release.sh 的 xcodebuild 参数（ad-hoc 签名），仅换 Debug 配置
+BUILD_DEBUG_DIR ?= $(CURDIR)/build/debug
+MODULES := CPU RAM Net Load Disk GPU Probe
+
+build:
+	xcodebuild -project "$(CURDIR)/istatus.xcodeproj" -scheme istatus -configuration Debug -derivedDataPath "$(BUILD_DEBUG_DIR)/DerivedData" -destination 'generic/platform=macOS' CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES build
+
+test:
+	@set -e; \
+	swift test --package-path "$(CURDIR)/IstatusCore"; \
+	for module in $(MODULES); do \
+		if [ "$$module" = "Load" ]; then \
+			swift test --package-path "$(CURDIR)/Modules/$$module" --enable-xctest; \
+		else \
+			swift test --package-path "$(CURDIR)/Modules/$$module"; \
+		fi; \
+	done
 
 install:
 	@"$(BUILD_SCRIPT)" "$(BUILD_DIR)"

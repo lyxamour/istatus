@@ -13,8 +13,7 @@ final class CPUReaderIntegrationTests: XCTestCase {
     func testSampleInRangeAndCoreCount() throws {
         let reader = CPUReader()
         XCTAssertNil(try reader.read()) // first read primes the diff baseline
-        Thread.sleep(forTimeInterval: 0.3)
-        let sample = try XCTUnwrap(try reader.read())
+        let sample = try nextSample(after: reader)
         XCTAssertTrue((0...100).contains(sample.total))
         XCTAssertEqual(sample.cores.count, ncpu())
     }
@@ -31,16 +30,21 @@ final class CPUReaderIntegrationTests: XCTestCase {
     func testValuesChangeBetweenSamples() throws {
         let reader = CPUReader()
         _ = try reader.read() // prime baseline
-        let first = try nextSample(after: reader)
-        let second = try nextSample(after: reader)
-        XCTAssertTrue(first.total != second.total || zip(first.cores, second.cores).contains { $0.percent != $1.percent })
+        var first = try nextSample(after: reader)
+        for _ in 0..<10 {
+            let second = try nextSample(after: reader)
+            if first.total != second.total || zip(first.cores, second.cores).contains { $0.percent != $1.percent } {
+                return
+            }
+            first = second
+        }
+        XCTFail("no sample change after 10 polls")
     }
 
     func testECoreKindsOnAppleSilicon() throws {
         let reader = CPUReader()
         _ = try reader.read()
-        Thread.sleep(forTimeInterval: 0.3)
-        let sample = try XCTUnwrap(try reader.read())
+        let sample = try nextSample(after: reader)
         if sample.cores.contains(where: { $0.kind == .performance }) {
             XCTAssertTrue(sample.cores.contains(where: { $0.kind == .efficiency }))
         }

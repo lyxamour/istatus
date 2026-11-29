@@ -20,6 +20,8 @@ packages:
     path: Modules/Disk
   GPU:
     path: Modules/GPU
+  Probe:
+    path: Modules/Probe
 schemes:
   istatus:
     build:
@@ -44,6 +46,7 @@ targets:
       - package: Load
       - package: Disk
       - package: GPU
+      - package: Probe
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.istatus.app

@@ -9,4 +9,4 @@ install:
 	@"$(CURDIR)/Scripts/install-local.sh" "$(BUILD_DIR)/DerivedData/Build/Products/Release/istatus.app" "$(INSTALL_DIR)"
 
 clean:
-	rm -rf -- "$(CURDIR)/build/release" "$(CURDIR)/.scratch/build" "$(CURDIR)/IstatusCore/.build" $(foreach module,CPU RAM Net Load Disk GPU,"$(CURDIR)/Modules/$(module)/.build")
+	rm -rf -- "$(CURDIR)/build/release" "$(CURDIR)/.scratch/build" "$(CURDIR)/IstatusCore/.build" $(foreach module,CPU RAM Net Load Disk GPU Probe,"$(CURDIR)/Modules/$(module)/.build")

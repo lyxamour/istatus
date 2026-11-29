@@ -4,7 +4,7 @@ import Foundation
 /// UserDefaults 持久；读端（菜单栏 title 闭包、调度器）直接读 UserDefaults，写端（SwiftUI @AppStorage）写同 key。
 public final class AppSettings {
     public enum Module: String, CaseIterable {
-        case cpu, ram, net, load, disk, gpu
+        case cpu, ram, net, load, disk, gpu, probe
     }
     public enum DisplayFormat: String {
         case text, graphic
@@ -48,7 +48,7 @@ public final class AppSettings {
 
     // MARK: 采样倍率覆盖
 
-    /// nil = 自适应三态（常规 ×2 / 省电·电池 ×5 / 空闲 ×15/×30），否则固定倍率（1/5/10）。空字符串哨兵存「自适应」。
+    /// nil = 自适应三态（常规 ×5 / 省电·电池 ×5 / 空闲 ×15/×30，空闲地板优先于固定倍率），否则固定倍率（1/5/10）。空字符串哨兵存「自适应」。
     public var rateOverride: Int? {
         get {
             guard let raw = defaults.string(forKey: "sampling.rateOverride"), let value = Int(raw) else { return nil }

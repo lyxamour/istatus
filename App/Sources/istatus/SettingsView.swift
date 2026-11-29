@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import IstatusCore
+import Probe
 
 // 设置窗口内容：分模块区（开关 + 显示格式）与全局区（采样倍率、默认曲线窗口）。
 // @AppStorage 与 AppSettings 写同一批 UserDefaults key，改即生效（AppDelegate 观察默认库变化）。
@@ -12,6 +13,7 @@ struct SettingsView: View {
     @AppStorage("module.enabled.load") private var loadEnabled = true
     @AppStorage("module.enabled.disk") private var diskEnabled = true
     @AppStorage("module.enabled.gpu") private var gpuEnabled = true
+    @AppStorage("module.enabled.probe") private var probeEnabled = true
 
     @AppStorage("module.format.cpu") private var cpuFormat = AppSettings.DisplayFormat.graphic.rawValue
     @AppStorage("module.format.ram") private var ramFormat = AppSettings.DisplayFormat.text.rawValue
@@ -32,10 +34,12 @@ struct SettingsView: View {
                 moduleRow("负载", $loadEnabled, $loadFormat)
                 moduleRow("磁盘", $diskEnabled, $diskFormat)
                 moduleRow("GPU", $gpuEnabled, $gpuFormat)
+                Toggle("拨测", isOn: $probeEnabled)
             }
+            ProbeSettingsSection()
             Section("全局") {
                 Picker("采样倍率", selection: $rateOverride) {
-                    Text("自适应（常规 ×2 / 省电·电池 ×5 / 空闲 ×15/×30）").tag("")
+                    Text("自适应（常规 ×5 / 省电·电池 ×5 / 空闲 ×15/×30）").tag("")
                     Text("固定 ×1").tag("1")
                     Text("固定 ×5").tag("5")
                     Text("固定 ×10").tag("10")
@@ -66,6 +70,45 @@ struct SettingsView: View {
             .frame(width: 140)
             .disabled(!enabled.wrappedValue)
         }
+    }
+}
+
+// 拨测目标增删改（地址、间隔、超时）：绑定 ProbeTargetBook.targets，编辑结束（失焦/回车）才落盘，
+// 避免逐键写 UserDefaults 触发探测重排。
+struct ProbeSettingsSection: View {
+    @ObservedObject private var book = ProbeTargetBook.shared
+
+    var body: some View {
+        Section("拨测目标") {
+            ForEach($book.targets) { $target in
+                HStack {
+                    TextField("地址", text: $target.host, onEditingChanged: commitOnEnd)
+                        .textFieldStyle(.roundedBorder)
+                    Text("间隔(s)").font(.caption)
+                    TextField("", value: $target.intervalSeconds, format: .number.grouping(.never))
+                        .frame(width: 44)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: target.intervalSeconds) { _ in book.touch() }
+                    Text("超时(s)").font(.caption)
+                    TextField("", value: $target.timeoutSeconds, format: .number.grouping(.never))
+                        .frame(width: 44)
+                        .textFieldStyle(.roundedBorder)
+                        .onChange(of: target.timeoutSeconds) { _ in book.touch() }
+                    Button {
+                        book.remove(target.id)
+                    } label: {
+                        Image(systemName: "trash")
+                    }
+                    .buttonStyle(.plain)
+                    .help("删除该目标")
+                }
+            }
+            Button("添加 icmp 目标") { book.add() }
+        }
+    }
+
+    private func commitOnEnd(editing: Bool) {
+        if !editing { book.save() }
     }
 }
 

@@ -22,6 +22,7 @@ final class AppSettingsTests: XCTestCase {
         for module in AppSettings.Module.allCases {
             XCTAssertTrue(settings.isEnabled(module), "\(module) 默认应开启")
         }
+        XCTAssertTrue(AppSettings.Module.allCases.contains(.probe)) // 第 7 项「拨测」
         XCTAssertEqual(settings.format(.cpu), .graphic) // CPU 默认图形（进度条）
         XCTAssertEqual(settings.format(.ram), .text) // 其余默认文字
         XCTAssertNil(settings.rateOverride) // 默认自适应

@@ -18,7 +18,10 @@
 		85AFCF23619EE5DACC6F20DF /* CPU in Frameworks */ = {isa = PBXBuildFile; productRef = 747304ECCA3A6F4FD570A9B6 /* CPU */; };
 		9C667D15EB83512AC5447D4C /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 87FC3DB5E10D5C56DCF5357A /* Sparkle */; };
 		AB7D51B7BD39839ED8D7945E /* Load in Frameworks */ = {isa = PBXBuildFile; productRef = 102B5EE0DD70E59A3E7B316B /* Load */; };
+		B6228C99783D34DF71333143 /* TrayItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDF934778D055D5AA38E67A9 /* TrayItemView.swift */; };
+		C767B8517ABD02E0DA962BEA /* TraySnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BD3FA888670C76E9B18AD4 /* TraySnapshots.swift */; };
 		E2ED4B88C28342F4A296CC74 /* RAM in Frameworks */ = {isa = PBXBuildFile; productRef = A3F5ADD20B6E618FA33CFEE8 /* RAM */; };
+		FD4CDE8D08D4C9815D21A2F4 /* Probe in Frameworks */ = {isa = PBXBuildFile; productRef = EF388CFB8EDB20EDEF6476BE /* Probe */; };
 		FD6B53045877E5A77C22D508 /* GPU in Frameworks */ = {isa = PBXBuildFile; productRef = 301A3E94296B452B88885B6A /* GPU */; };
 /* End PBXBuildFile section */
 
@@ -35,6 +38,7 @@
 /* Begin PBXFileReference section */
 		1B59257541A6A7EBCDCDDE47 /* SparkleUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SparkleUpdater.swift; sourceTree = "<group>"; };
 		3225F08AC7F6F88D46D74515 /* Load */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Load; path = Modules/Load; sourceTree = SOURCE_ROOT; };
+		39BD3FA888670C76E9B18AD4 /* TraySnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraySnapshots.swift; sourceTree = "<group>"; };
 		588EB993EDFB238ED6BEB523 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		66C18F010E7EA90FF794895B /* RAM */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RAM; path = Modules/RAM; sourceTree = SOURCE_ROOT; };
 		81FED2232FA3A9403C154346 /* StatusBarUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarUITests.swift; sourceTree = "<group>"; };
@@ -42,11 +46,13 @@
 		97FB7F7F01EC7C0255D4E709 /* Net */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Net; path = Modules/Net; sourceTree = SOURCE_ROOT; };
 		A734CBD37CF3A819109D051C /* Disk */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Disk; path = Modules/Disk; sourceTree = SOURCE_ROOT; };
 		D81A81ADA4BD3061DBCFBED2 /* IstatusCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = IstatusCore; path = IstatusCore; sourceTree = SOURCE_ROOT; };
+		D882EDF10EBA5DE79CCDB86B /* Probe */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Probe; path = Modules/Probe; sourceTree = SOURCE_ROOT; };
 		E57DDF1CA9B844BCA33E0E0B /* GPU */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GPU; path = Modules/GPU; sourceTree = SOURCE_ROOT; };
 		E584B7E8CD6B02826938246A /* CPU */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CPU; path = Modules/CPU; sourceTree = SOURCE_ROOT; };
 		F2D6628A1519C0ACBB919876 /* istatus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = istatus.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F58CB5E284F09BD642B78959 /* istatusUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = istatusUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FBB0B63B9742769100D0906A /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
+		FDF934778D055D5AA38E67A9 /* TrayItemView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrayItemView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -62,6 +68,7 @@
 				AB7D51B7BD39839ED8D7945E /* Load in Frameworks */,
 				7BB831C0DC2E6E3C964EC7B6 /* Disk in Frameworks */,
 				FD6B53045877E5A77C22D508 /* GPU in Frameworks */,
+				FD4CDE8D08D4C9815D21A2F4 /* Probe in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -86,6 +93,7 @@
 				D81A81ADA4BD3061DBCFBED2 /* IstatusCore */,
 				3225F08AC7F6F88D46D74515 /* Load */,
 				97FB7F7F01EC7C0255D4E709 /* Net */,
+				D882EDF10EBA5DE79CCDB86B /* Probe */,
 				66C18F010E7EA90FF794895B /* RAM */,
 			);
 			name = Packages;
@@ -108,6 +116,8 @@
 				92D2110355ED8F111E00107F /* main.swift */,
 				FBB0B63B9742769100D0906A /* SettingsView.swift */,
 				1B59257541A6A7EBCDCDDE47 /* SparkleUpdater.swift */,
+				FDF934778D055D5AA38E67A9 /* TrayItemView.swift */,
+				39BD3FA888670C76E9B18AD4 /* TraySnapshots.swift */,
 			);
 			name = istatus;
 			path = App/Sources/istatus;
@@ -165,6 +175,7 @@
 				102B5EE0DD70E59A3E7B316B /* Load */,
 				179E9E284017478469C70E4D /* Disk */,
 				301A3E94296B452B88885B6A /* GPU */,
+				EF388CFB8EDB20EDEF6476BE /* Probe */,
 			);
 			productName = istatus;
 			productReference = F2D6628A1519C0ACBB919876 /* istatus.app */;
@@ -201,6 +212,7 @@
 				25E0AAA2722DC596BFB44AE4 /* XCLocalSwiftPackageReference "IstatusCore" */,
 				9D6E7DE3845B8DB80BB04E39 /* XCLocalSwiftPackageReference "Modules/Load" */,
 				EBBF2AACBC43351FC0432AFA /* XCLocalSwiftPackageReference "Modules/Net" */,
+				1B36289231535DA9A08847D3 /* XCLocalSwiftPackageReference "Modules/Probe" */,
 				420B93DA85DA3063195CB335 /* XCLocalSwiftPackageReference "Modules/RAM" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -232,6 +244,8 @@
 			files = (
 				40DCE9A791A50770389E95D2 /* SettingsView.swift in Sources */,
 				62C00FE6380A6B7F4D057E27 /* SparkleUpdater.swift in Sources */,
+				B6228C99783D34DF71333143 /* TrayItemView.swift in Sources */,
+				C767B8517ABD02E0DA962BEA /* TraySnapshots.swift in Sources */,
 				2672798340F282108517543F /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -487,6 +501,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Modules/Disk;
 		};
+		1B36289231535DA9A08847D3 /* XCLocalSwiftPackageReference "Modules/Probe" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/Probe;
+		};
 		25E0AAA2722DC596BFB44AE4 /* XCLocalSwiftPackageReference "IstatusCore" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = IstatusCore;
@@ -557,6 +575,10 @@
 		B15EBE0FACD39B601B943C1A /* IstatusCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = IstatusCore;
+		};
+		EF388CFB8EDB20EDEF6476BE /* Probe */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Probe;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

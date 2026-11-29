@@ -38,7 +38,7 @@ jobs:
           curl -L --fail -o build/sparkle/sparkle-tools.zip \
             https://github.com/sparkle-project/Sparkle/releases/download/2.8.0/Sparkle-for-Swift-Package-Manager.zip
           unzip -q build/sparkle/sparkle-tools.zip -d build/sparkle/dist
-          SIG=$(build/sparkle/dist/bin/sign_update --ed-key-file build/sparkle/private.pem build/release/istatus.app.zip)
+          SIG=$(build/sparkle/dist/Sparkle/bin/sign_update --ed-key-file build/sparkle/private.pem build/release/istatus.app.zip)
           BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/release/DerivedData/Build/Products/Release/istatus.app/Contents/Info.plist)
           Scripts/make-appcast.sh "$VERSION" "$BUILD" '' "$SIG" > build/release/appcast.xml
           cat build/release/appcast.xml

@@ -82,8 +82,45 @@ struct ProbeSettingsSection: View {
         Section("拨测目标") {
             ForEach($book.targets) { $target in
                 HStack {
-                    TextField("地址", text: $target.host, onEditingChanged: commitOnEnd)
-                        .textFieldStyle(.roundedBorder)
+                    if target.proto != .http {
+                        TextField("地址", text: $target.host, onEditingChanged: commitOnEnd)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    Picker("", selection: $target.proto) {
+                        ForEach(ProbeProtocol.allCases, id: \.self) { proto in
+                            Text(proto.displayName).tag(proto)
+                        }
+                    }
+                    .frame(width: 84)
+                    .labelsHidden()
+                    .onChange(of: target.proto) { _ in
+                        target.port = nil
+                        book.touch()
+                    }
+                    if target.proto != .icmp && target.proto != .http {
+                        Text("端口").font(.caption)
+                        TextField("", value: Binding(
+                            get: { target.port ?? target.proto.defaultPort ?? 0 },
+                            set: { target.port = $0 > 0 && $0 <= 65535 ? $0 : nil }
+                        ), format: .number.grouping(.never))
+                            .frame(width: 54)
+                            .textFieldStyle(.roundedBorder)
+                            .onChange(of: target.port) { _ in book.touch() }
+                    }
+                    if target.proto == .http {
+                        TextField("URL", text: Binding(
+                            get: { target.url ?? "" },
+                            set: { target.url = $0.isEmpty ? nil : $0 }
+                        ), onEditingChanged: commitOnEnd)
+                            .textFieldStyle(.roundedBorder)
+                        Picker("", selection: $target.useGet) {
+                            Text("HEAD").tag(false)
+                            Text("GET").tag(true)
+                        }
+                        .frame(width: 70)
+                        .labelsHidden()
+                        .onChange(of: target.useGet) { _ in book.touch() }
+                    }
                     Text("间隔(s)").font(.caption)
                     TextField("", value: $target.intervalSeconds, format: .number.grouping(.never))
                         .frame(width: 44)
@@ -103,7 +140,7 @@ struct ProbeSettingsSection: View {
                     .help("删除该目标")
                 }
             }
-            Button("添加 icmp 目标") { book.add() }
+            Button("添加目标") { book.add() }
         }
     }
 

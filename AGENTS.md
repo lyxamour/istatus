@@ -13,3 +13,5 @@ The five canonical triage roles; label strings in `docs/agents/triage-labels.md`
 ### Domain docs
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
+
+When finalizing a spec or ADR, compare the entire document against the latest ticket resolution comments and user answers. Check every occurrence of changed values, units, UI defaults, and acceptance criteria; resolve contradictions before declaring it final.

@@ -92,6 +92,24 @@ final class TransportProbeTests: XCTestCase {
         XCTAssertEqual(ProbeTarget(host: "h").displayAddress, "h")
     }
 
+    // 回归（误报修复）：getaddrinfo hints 曾带 IPPROTO_ICMP 被 Darwin 27 拒（EAI_BADHINTS），
+    // 域名目标全报「无法解析地址」；现在域名也要能解析（localhost 走 /etc/hosts，不依赖外网）
+    func testResolveHostname() {
+        var addr = sockaddr_in()
+        XCTAssertTrue(ICMPPinger.resolve("localhost", into: &addr))
+        XCTAssertTrue(ICMPPinger.resolve("127.0.0.1", into: &addr))
+        XCTAssertFalse(ICMPPinger.resolve("nonexistent.invalid", into: &addr))
+    }
+
+    // 回归（误报修复）：域名 host 的 tcp 探测走到真实 connect（此前域名解析失败即红）
+    func testTCPIntegrationHostname() throws {
+        let listener = try makeListener()
+        defer { close(listener.fd) }
+        serveOnce(listener.fd) { _ in }
+        let outcome = TCPProbe.probe(host: "localhost", port: listener.port, timeout: 3)
+        guard case .reply = outcome else { return XCTFail("期望 localhost tcp 成功，实际 \(outcome)") }
+    }
+
     // ---- 集成测试：本机监听 socket / 本地 HTTP server ----
 
     /// 127.0.0.1 上的监听 socket，返回端口；accept 后回调由测试自行处理。

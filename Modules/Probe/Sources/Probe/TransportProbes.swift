@@ -174,7 +174,10 @@ public enum SocketProbes {
             return .failed(reason: "连接失败（errno \(errno)）")
         }
 
-        let payload = Array("istatus-udp-probe".utf8)
+        // 载荷用极简 DNS 查询（ID+RD+QDCOUNT=1, QNAME="a" A IN）：DNS 服务器丢弃非协议载荷必超时，
+        // 有回复才说明端口真实可达；UDP 默认端口即 53，非 DNS 服务对任意载荷都多半无响应。
+        let payload: [UInt8] = [0x00, 0x00, 0x01, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0,
+                                0x01, 0x61, 0x00, 0x00, 0x01, 0x00, 0x01]
         let start = DispatchTime.now()
         let sent = payload.withUnsafeBufferPointer { buf in
             send(fd, buf.baseAddress, buf.count, 0)

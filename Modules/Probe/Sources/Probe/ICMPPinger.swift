@@ -73,7 +73,8 @@ public enum ICMPPinger {
         var hints = addrinfo()
         hints.ai_family = AF_INET
         hints.ai_socktype = SOCK_DGRAM
-        hints.ai_protocol = IPPROTO_ICMP
+        // ai_protocol 留 0：Darwin 27 对 IPPROTO_ICMP hints 直接回 EAI_BADHINTS，域名全解析失败
+        hints.ai_protocol = 0
         var list: UnsafeMutablePointer<addrinfo>?
         guard getaddrinfo(host, nil, &hints, &list) == 0, let list else { return false }
         defer { freeaddrinfo(list) }

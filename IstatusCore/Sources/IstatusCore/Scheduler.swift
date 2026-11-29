@@ -17,8 +17,14 @@ public final class Scheduler {
     private var lastFire: [Bucket: TimeInterval] = [:]
     private var power: Power = .ac
     private var fast = false
-    // nil = 自适应（电源 ×5 / 电池 ×10），否则固定倍率覆盖
+    private var idle = false
+    private var lowPower = false
+    // nil = 自适应三态，否则固定倍率覆盖
     private var rateOverride: Int?
+    /// 系统空闲秒数探测（无键鼠输入时长），tick 时注入求值；nil 视为不空闲。测试注入时钟。
+    public var idleDetector: (() -> TimeInterval)?
+    /// 超过此时长无用户输入 → 后台空闲档。
+    public var idleThreshold: TimeInterval = 300
 
     public init() {}
     public func register(_ bucket: Bucket, handler: @escaping () -> Void) {
@@ -30,16 +36,40 @@ public final class Scheduler {
     public func unregister(key: String) {
         for bucket in Bucket.allCases { keyed[bucket]?.removeValue(forKey: key) }
     }
-    public func interval(for bucket: Bucket) -> TimeInterval {
-        bucket.baseInterval * (fast ? 1 : TimeInterval(rateOverride ?? (power == .ac ? 5 : 10)))
+    // 面板打开为 1s/10s；其余两桶统一：常规 2s、省电或电池 5s、空闲 15s/30s。
+    // 空闲档覆盖省电档；固定倍率设置优先于自适应档位。
+    private var multiplier: Int {
+        if fast { return 1 }
+        if let rateOverride { return rateOverride }
+        if idle { return power == .ac ? 15 : 30 }
+        if lowPower || power == .battery { return 5 }
+        return 2
     }
-    /// 档位提示文案：快档 1s/10s 或慢档 ×倍率。
+    public func interval(for bucket: Bucket) -> TimeInterval {
+        fast ? bucket.baseInterval : TimeInterval(multiplier)
+    }
+    /// 档位提示文案：快档 / 空闲档 / 省电档 / 常规档；固定倍率覆盖时显示 ×N。
     public var tierHint: String {
-        fast ? "快档 1s/10s" : "慢档 ×\(rateOverride ?? (power == .ac ? 5 : 10))"
+        if fast { return "快档 1s/10s" }
+        if let rateOverride { return "慢档 ×\(rateOverride)" }
+        if idle { return "空闲档 ×\(power == .ac ? 15 : 30)" }
+        if lowPower || power == .battery { return "省电档 ×5" }
+        return "常规档 ×2"
     }
     public func setPower(_ power: Power) {
         guard power != self.power else { return }
         self.power = power
+        NotificationCenter.default.post(name: .istatusTierChanged, object: nil)
+    }
+    /// 省电模式开关（macOS 低电量模式）。
+    public func setLowPower(_ low: Bool) {
+        guard low != lowPower else { return }
+        lowPower = low
+        NotificationCenter.default.post(name: .istatusTierChanged, object: nil)
+    }
+    private func setIdle(_ idle: Bool) {
+        guard idle != self.idle else { return }
+        self.idle = idle
         NotificationCenter.default.post(name: .istatusTierChanged, object: nil)
     }
     public func setPopoverOpen(_ open: Bool) {
@@ -67,6 +97,8 @@ public final class Scheduler {
 
     /// Call from the app's single timer with a monotonic timestamp.
     public func tick(at now: TimeInterval) {
+        // 空闲档切换随 tick 求值：无额外唤醒，用户回来后最迟一个空闲档周期回到常规档
+        if let detector = idleDetector { setIdle((detector() > idleThreshold)) }
         for bucket in Bucket.allCases where handlers[bucket] != nil || keyed[bucket] != nil {
             guard let last = lastFire[bucket] else {
                 lastFire[bucket] = now

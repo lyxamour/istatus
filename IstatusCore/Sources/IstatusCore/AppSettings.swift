@@ -48,7 +48,7 @@ public final class AppSettings {
 
     // MARK: 采样倍率覆盖
 
-    /// nil = 自适应（电源 ×5 / 电池 ×10），否则固定倍率（1/5/10）。空字符串哨兵存「自适应」。
+    /// nil = 自适应三态（常规 ×2 / 省电·电池 ×5 / 空闲 ×15/×30），否则固定倍率（1/5/10）。空字符串哨兵存「自适应」。
     public var rateOverride: Int? {
         get {
             guard let raw = defaults.string(forKey: "sampling.rateOverride"), let value = Int(raw) else { return nil }

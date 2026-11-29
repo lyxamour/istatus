@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Network
+import CoreGraphics
 import IOKit.ps
 import IstatusCore
 import CPU
@@ -62,6 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var enabledModules: [AppSettings.Module] = []
     private var settingsObserver: NSObjectProtocol?
     private var tierObserver: NSObjectProtocol?
+    private var powerStateObserver: NSObjectProtocol?
     private var mountObserver: NSObjectProtocol?
     private var powerSourceRef: CFRunLoopSource?
     private let netPathMonitor = NWPathMonitor()
@@ -98,7 +100,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let clock = DispatchSource.makeTimerSource(queue: .main)
         clock.setEventHandler { [weak self, weak scheduler] in
             guard let scheduler else { return }
-            scheduler.tick(at: Double(DispatchTime.now().uptimeNanoseconds) / 1e9)
+            // 采样读数与 title 构建多为短命对象，池内释放压低峰值驻留
+            autoreleasepool {
+                scheduler.tick(at: Double(DispatchTime.now().uptimeNanoseconds) / 1e9)
+            }
             self?.scheduleClock()
         }
         self.clock = clock
@@ -112,6 +117,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
         // 事件驱动（R1c）：电源档位改 IOPS 通知、磁盘挂载改 NSWorkspace 通知、网络接口改 NWPathMonitor
         startPowerMonitor()
+        // 三态档位输入：省电模式（系统低电量模式，事件驱动）+ 用户空闲秒数（tick 内注入求值）
+        scheduler.setLowPower(ProcessInfo.processInfo.isLowPowerModeEnabled)
+        powerStateObserver = NotificationCenter.default.addObserver(
+            forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main
+        ) { [weak self] _ in
+            self?.scheduler.setLowPower(ProcessInfo.processInfo.isLowPowerModeEnabled)
+        }
+        // kCGAnyInputEventType（~0）：任意键鼠事件距当前秒数；菜单栏 app 无窗口前台概念，以用户输入空闲度分「常规/后台空闲」
+        scheduler.idleDetector = {
+            CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
+        }
         mountObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didMountNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -267,7 +283,7 @@ final class TierMonitor: ObservableObject {
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 }
 
-// 面板顶部档位提示：快档 1s/10s 或慢档 ×5/×10。
+// 面板顶部档位提示：快档 1s/10s（popover 打开）/ 常规 ×2 / 省电·电池 ×5 / 空闲 ×15/×30。
 struct TierHint: View {
     @StateObject private var monitor = TierMonitor()
 

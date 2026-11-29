@@ -35,7 +35,7 @@ struct SettingsView: View {
             }
             Section("全局") {
                 Picker("采样倍率", selection: $rateOverride) {
-                    Text("自适应（电源 ×5 / 电池 ×10）").tag("")
+                    Text("自适应（常规 ×2 / 省电·电池 ×5 / 空闲 ×15/×30）").tag("")
                     Text("固定 ×1").tag("1")
                     Text("固定 ×5").tag("5")
                     Text("固定 ×10").tag("10")

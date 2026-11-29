@@ -1,0 +1,54 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-14
+    env:
+      SPARKLE_PUBLIC_ED_KEY: ${{ secrets.SPARKLE_PUBLIC_ED_KEY }}
+      SPARKLE_SIGNING_KEY: ${{ secrets.SPARKLE_SIGNING_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: brew install xcodegen && xcodegen generate
+
+      - name: Build release
+        run: Scripts/build-release.sh build/release
+
+      - name: Sign update package and generate appcast
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          # 正式发布必须有稳定 Ed25519 密钥；未配置则失败，不发未签名 feed
+          if [ -z "$SPARKLE_SIGNING_KEY" ]; then
+            echo "::error::正式发布需要 secrets.SPARKLE_SIGNING_KEY（generate_keys -x 导出的 PEM）与 secrets.SPARKLE_PUBLIC_ED_KEY（对应公钥）"
+            exit 1
+          fi
+          mkdir -p build/sparkle
+          printf '%s\n' "$SPARKLE_SIGNING_KEY" > build/sparkle/private.pem
+          chmod 600 build/sparkle/private.pem
+          curl -L --fail -o build/sparkle/sparkle-tools.zip \
+            https://github.com/sparkle-project/Sparkle/releases/download/2.8.0/Sparkle-for-Swift-Package-Manager.zip
+          unzip -q build/sparkle/sparkle-tools.zip -d build/sparkle/dist
+          SIG=$(build/sparkle/dist/bin/sign_update --ed-key-file build/sparkle/private.pem build/release/istatus.app.zip)
+          BUILD=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' build/release/DerivedData/Build/Products/Release/istatus.app/Contents/Info.plist)
+          Scripts/make-appcast.sh "$VERSION" "$BUILD" '' "$SIG" > build/release/appcast.xml
+          cat build/release/appcast.xml
+          rm build/sparkle/private.pem
+
+      - name: Upload to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            build/release/istatus.app.zip
+            build/release/istatus.dmg
+            build/release/appcast.xml
+          generate_release_notes: true

@@ -1,0 +1,23 @@
+<?xml version="1.0" standalone="yes"?>
+<rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>istatus</title>
+        <link>https://github.com/lyxamour/istatus/releases/latest/download/appcast.xml</link>
+        <description>istatus release feed</description>
+        <language>en</language>
+        <item>
+            <title>Version APPCAST_VERSION</title>
+            <pubDate>APPCAST_PUB_DATE</pubDate>
+            <link>https://github.com/lyxamour/istatus/releases/latest/download/appcast.xml</link>
+            <sparkle:version>APPCAST_VERSION</sparkle:version>
+            <sparkle:shortVersionString>APPCAST_SHORT_VERSION</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>13.0</sparkle:minimumSystemVersion>
+            <enclosure
+                url="https://github.com/lyxamour/istatus/releases/download/vAPPCAST_SHORT_VERSION/istatus.app.zip"
+                APPCAST_ED_SIGNATURE
+                sparkle:os="macos"
+                type="application/octet-stream"
+            />
+        </item>
+    </channel>
+</rss>

@@ -36,14 +36,13 @@ public final class Scheduler {
     public func unregister(key: String) {
         for bucket in Bucket.allCases { keyed[bucket]?.removeValue(forKey: key) }
     }
-    // 面板打开为 1s/10s；其余两桶统一：常规 2s、省电或电池 5s、空闲 15s/30s。
-    // 空闲档覆盖省电档；固定倍率设置优先于自适应档位。
+    // 面板打开为 1s/10s；其余两桶统一：常规 5s（省电/电池同值）、后台空闲地板 15s/30s。
+    // 空闲地板强制优先于固定倍率（含 ×1）；其余场景固定倍率优先于自适应档位。
     private var multiplier: Int {
         if fast { return 1 }
-        if let rateOverride { return rateOverride }
         if idle { return power == .ac ? 15 : 30 }
-        if lowPower || power == .battery { return 5 }
-        return 2
+        if let rateOverride { return rateOverride }
+        return 5
     }
     public func interval(for bucket: Bucket) -> TimeInterval {
         fast ? bucket.baseInterval : TimeInterval(multiplier)
@@ -51,10 +50,10 @@ public final class Scheduler {
     /// 档位提示文案：快档 / 空闲档 / 省电档 / 常规档；固定倍率覆盖时显示 ×N。
     public var tierHint: String {
         if fast { return "快档 1s/10s" }
-        if let rateOverride { return "慢档 ×\(rateOverride)" }
         if idle { return "空闲档 ×\(power == .ac ? 15 : 30)" }
+        if let rateOverride { return "慢档 ×\(rateOverride)" }
         if lowPower || power == .battery { return "省电档 ×5" }
-        return "常规档 ×2"
+        return "常规档 ×5"
     }
     public func setPower(_ power: Power) {
         guard power != self.power else { return }

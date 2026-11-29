@@ -1,0 +1,235 @@
+import AppKit
+import IstatusCore
+
+// 托盘两行菜单栏项（tray-B-final.html 定稿）：左迷你图 + 右两行文字（上行模块名 9px、下行带单位数值 11px）。
+// 轻量 NSView 自绘，不用 SwiftUI hosting（内存预算）；只在 apply(新快照) 时 needsDisplay 重绘，无常驻定时器。
+final class TrayItemView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    private var snapshot: TraySnapshot?
+    private static let sparkHeight: CGFloat = 17
+    private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+
+    func apply(_ snap: TraySnapshot) {
+        snapshot = snap
+        needsDisplay = true
+        invalidateIntrinsicContentSize()
+    }
+
+    // 菜单栏项宽度 = 左 4 + 迷你图 + 间距 5 + 文字宽 + 右 10；AppDelegate 据此设 item.length
+    var desiredWidth: CGFloat {
+        guard let snap = snapshot else { return 40 }
+        let textWidth = max(attributed(snap.top).size().width, attributed(snap.bottom).size().width)
+        let spark = sparkWidth(snap.spark)
+        let gap: CGFloat = spark > 0 ? 5 : 0
+        return (4 + spark + gap + textWidth + 10).rounded(.up)
+    }
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: desiredWidth, height: 24)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let snap = snapshot else { return }
+        var x: CGFloat = 4
+        let spark = sparkWidth(snap.spark)
+        if spark > 0 {
+            let rect = NSRect(
+                x: x,
+                y: (bounds.height - Self.sparkHeight) / 2,
+                width: spark,
+                height: Self.sparkHeight
+            )
+            drawSpark(snap.spark, in: rect)
+            x += spark + 5
+        }
+        let top = attributed(snap.top)
+        let bottom = attributed(snap.bottom)
+        let h1 = top.size().height
+        let h2 = bottom.size().height
+        let y0 = (bounds.height - (h1 + 1 + h2)) / 2
+        bottom.draw(at: NSPoint(x: x, y: y0))
+        top.draw(at: NSPoint(x: x, y: y0 + h2 + 1))
+    }
+
+    // MARK: - 文字
+
+    private func attributed(_ parts: [TraySnapshot.TextPart]) -> NSAttributedString {
+        let out = NSMutableAttributedString()
+        for part in parts {
+            let font: NSFont
+            let color: NSColor
+            switch (part.role, part.isUnit) {
+            case (.dim, _):
+                font = NSFont.systemFont(ofSize: 9)
+                color = NSColor.labelColor.withAlphaComponent(0.62)
+            case (_, true):
+                font = NSFont.systemFont(ofSize: 10)
+                color = NSColor.labelColor.withAlphaComponent(0.7)
+            case (.up, false), (.down, false):
+                font = Self.valueFont
+                color = sparkColor(part.role)
+            default:
+                font = Self.valueFont
+                color = .labelColor
+            }
+            // 行高压到字号（9/11px），两行 + 1px 间距控制在菜单栏 24px 内
+            let para = NSMutableParagraphStyle()
+            para.minimumLineHeight = font.pointSize
+            para.maximumLineHeight = font.pointSize
+            out.append(NSAttributedString(string: part.text, attributes: [
+                .font: font,
+                .foregroundColor: color,
+                .kern: part.role == .dim ? 0.7 : 0,
+                .paragraphStyle: para,
+            ]))
+        }
+        return out
+    }
+
+    // MARK: - 迷你图
+
+    // 浅色取定稿 HTML 亮部色；深色用项目 OneDark（IstatusCore.OneDark）
+    private func sparkColor(_ role: TraySnapshot.Role) -> NSColor {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        switch role {
+        case .up:
+            return dark ? hex(OneDark.yellow) : hex(0x9a6700)
+        case .down:
+            return dark ? hex(OneDark.green) : hex(0x1a7f37)
+        case .ink, .dim:
+            return .labelColor
+        }
+    }
+
+    private var neutralColor: NSColor {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return dark ? hex(OneDark.foreground) : hex(0x8c8878)
+    }
+
+    private var accentColor: NSColor {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return dark ? hex(OneDark.blue) : hex(0x4c7ed9)
+    }
+
+    private func hex(_ value: UInt32) -> NSColor {
+        NSColor(
+            srgbRed: Double((value >> 16) & 0xff) / 255,
+            green: Double((value >> 8) & 0xff) / 255,
+            blue: Double(value & 0xff) / 255,
+            alpha: 1
+        )
+    }
+
+    private func sparkWidth(_ spark: TraySnapshot.Spark) -> CGFloat {
+        switch spark {
+        case .line, .dual: return 36
+        case .blocks: return 33
+        case .bar: return 18
+        case .pins: return 38
+        case .hidden: return 0
+        }
+    }
+
+    private func drawSpark(_ spark: TraySnapshot.Spark, in rect: NSRect) {
+        switch spark {
+        case .hidden:
+            break
+        case .line(let data, let filled):
+            drawSeries(data, rect: rect, color: accentColor, filled: filled)
+        case .dual(let up, let down):
+            drawSeries(up, rect: rect, color: sparkColor(.up), filled: false)
+            drawSeries(down, rect: rect, color: sparkColor(.down), filled: false)
+        case .blocks(let fraction):
+            drawBlocks(fraction, in: rect)
+        case .bar(let fraction):
+            drawBar(fraction, in: rect, color: neutralColor)
+        case .pins(let write, let read):
+            drawPins(write: write, read: read, in: rect)
+        }
+    }
+
+    // 折线：近期数据窗归一（min ×0.75 / max ×1.3），端点亮点；filled 加 16% 面积填充
+    private func drawSeries(_ data: [Double], rect: NSRect, color: NSColor, filled: Bool) {
+        guard data.count > 1, let lo0 = data.min(), let hi0 = data.max() else { return }
+        let lo = lo0 * (1 - 0.25)
+        let hi = hi0 * (1 + 0.3)
+        let span = max(hi - lo, 0.001)
+        let step = rect.width / CGFloat(data.count - 1)
+        let pts = data.enumerated().map { i, v -> CGPoint in
+            CGPoint(
+                x: rect.minX + CGFloat(i) * step,
+                y: rect.minY + (rect.height - 1.5) - ((v - lo) / span) * (rect.height - 3)
+            )
+        }
+        if filled {
+            let area = NSBezierPath()
+            area.move(to: pts[0])
+            pts.dropFirst().forEach { area.line(to: $0) }
+            area.line(to: CGPoint(x: pts[pts.count - 1].x, y: rect.minY))
+            area.line(to: CGPoint(x: pts[0].x, y: rect.minY))
+            area.close()
+            color.withAlphaComponent(0.16).setFill()
+            area.fill()
+        }
+        let path = NSBezierPath()
+        path.move(to: pts[0])
+        pts.dropFirst().forEach { path.line(to: $0) }
+        path.lineWidth = 1.2
+        path.lineCapStyle = .round
+        path.lineJoinStyle = .round
+        color.setStroke()
+        path.stroke()
+        dot(at: pts[pts.count - 1], color: color)
+    }
+
+    private func dot(at point: CGPoint, color: NSColor) {
+        let r: CGFloat = 0.9
+        color.setFill()
+        NSBezierPath(ovalIn: NSRect(x: point.x - r, y: point.y - r, width: 2 * r, height: 2 * r)).fill()
+    }
+
+    // RAM 记忆块阵：块高随位置递增，活跃度（已用占比）向右平滑衰减（keep_soft，±2 块软边）
+    private func drawBlocks(_ fraction: Double, in rect: NSRect) {
+        let count = 14
+        let soft = 0.16
+        let color = neutralColor
+        for i in 0..<count {
+            let position = Double(i + 1) / Double(count)
+            let height = 4.0 + min(1.0, position) * 11.0
+            var activity = max(0, min(1, 0.5 + (fraction - position) / (2 * soft)))
+            activity = activity * activity * (3 - 2 * activity) // smoothstep 软边
+            let block = NSBezierPath(roundedRect: NSRect(
+                x: rect.minX + CGFloat(i) * 2.4,
+                y: rect.minY + (rect.height - 1.5 - height),
+                width: 1.7,
+                height: height
+            ), xRadius: 0.8, yRadius: 0.8)
+            color.withAlphaComponent(0.2 + activity * 0.75).setFill()
+            block.fill()
+        }
+    }
+
+    // GPU 细条：18×2 轨道 + 按占比填充
+    private func drawBar(_ fraction: Double, in rect: NSRect, color: NSColor) {
+        let track = NSRect(x: rect.minX, y: rect.midY - 1, width: rect.width, height: 2)
+        color.withAlphaComponent(0.32).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 1, yRadius: 1).fill()
+        let width = max(2.5, min(rect.width, fraction * rect.width))
+        color.setFill()
+        NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.midY - 1, width: width, height: 2), xRadius: 1, yRadius: 1).fill()
+    }
+
+    // 磁盘读写双针：写琥珀 / 读绿，16MB/s 满格
+    private func drawPins(write: Double, read: Double, in rect: NSRect) {
+        func pin(_ value: Double, x: CGFloat, color: NSColor) {
+            let width = max(2.5, min(18, value / 16_000_000 * 18))
+            color.withAlphaComponent(0.3).setFill()
+            NSBezierPath(roundedRect: NSRect(x: x, y: rect.midY - 1, width: 18, height: 2), xRadius: 1, yRadius: 1).fill()
+            color.setFill()
+            NSBezierPath(roundedRect: NSRect(x: x, y: rect.midY - 1, width: width, height: 2), xRadius: 1, yRadius: 1).fill()
+        }
+        pin(write, x: rect.minX, color: sparkColor(.up))
+        pin(read, x: rect.minX + 20, color: sparkColor(.down))
+    }
+}

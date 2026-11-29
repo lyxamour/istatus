@@ -10,6 +10,7 @@ import Net
 import Load
 import Disk
 import GPU
+import Probe
 
 // 菜单栏壳：每模块一个 NSStatusItem + 一个单模块 popover（变体 A），统一调度器驱动读数。
 // CPU 与 RAM Reader/Store 接入真实读数。
@@ -23,23 +24,12 @@ struct ModulePanelRegistry {
         AnyView(LoadPanel(store: Shared.loadStore)),
         AnyView(DiskPanel(store: Shared.diskStore)),
         AnyView(GPUPanel(store: Shared.gpuStore)),
+        AnyView(ProbePanel(store: Shared.probeStore)),
     ]
 
     static func panel(for module: AppSettings.Module) -> AnyView {
         panels[AppSettings.Module.allCases.firstIndex(of: module)!]
     }
-}
-
-// 每模块一个菜单栏项：title 产出该项文字/图形（读显示格式设置）。
-enum StatusItemRegistry {
-    static let titles: [AppSettings.Module: () -> NSAttributedString] = [
-        .cpu: cpuTitle,
-        .ram: ramTitle,
-        .net: netTitle,
-        .load: loadTitle,
-        .disk: diskTitle,
-        .gpu: gpuTitle,
-    ]
 }
 
 // 跨窗口共享的 Store 装配点（app target 持有）。
@@ -51,6 +41,7 @@ enum Shared {
     static let loadStore = LoadStore()
     static let diskStore = DiskStore()
     static let gpuStore = GPUStore()
+    static let probeStore = ProbeStore()
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
@@ -67,8 +58,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var mountObserver: NSObjectProtocol?
     private var powerSourceRef: CFRunLoopSource?
     private let netPathMonitor = NWPathMonitor()
-    // R1a：每模块上次 title 字符串，相同不 set
-    private var lastTitles: [AppSettings.Module: String] = [:]
+    // 两行托盘视图（TrayItemView），按模块索引；拨测项保持 attributedTitle 文字摘要（R2）
+    private var trayViews: [AppSettings.Module: TrayItemView] = [:]
+    // R3：按「视图模型快照」去重——数值不变但曲线推进时快照不等，仍更新
+    private var lastSnapshots: [AppSettings.Module: TraySnapshot] = [:]
+    private var lastProbeTitle: String = ""
     #if canImport(Sparkle)
     // 启动时即初始化 updater（自动周期检查）
     private let updaterWarmup = AppUpdater.isAvailable
@@ -141,6 +135,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             }
         }
         netPathMonitor.start(queue: DispatchQueue(label: "istatus.netpath"))
+        Shared.probeStore.onChange = { [weak self] in self?.refreshMenuBar(module: .probe) }
 
         scheduleClock()
     }
@@ -192,6 +187,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             scheduler.register(.throughput, key: "disk") { Shared.diskStore.updateIO(); refresh() }
             scheduler.register(.capacity, key: "disk") { Shared.diskStore.updateCapacity(); refresh() }
         case .gpu: scheduler.register(.throughput, key: "gpu") { Shared.gpuStore.update(); refresh() }
+        case .probe: break // 拨测自驱动（每目标单发计时器，ProbeStore.onChange 刷标题），不占模块采样桶
         }
     }
 
@@ -199,7 +195,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let settings = AppSettings.shared
         scheduler.setRateOverride(settings.rateOverride)
 
-        let enabled = AppSettings.Module.allCases.filter { settings.isEnabled($0) }
+        // 拨测目标每次设置变更都重载（增删改即时生效）；无目标时隐藏菜单栏项（R4）
+        let probeTargets = ProbeTargetBook.shared.targets
+        Shared.probeStore.reload(targets: probeTargets)
+        var enabled = AppSettings.Module.allCases.filter { settings.isEnabled($0) }
+        if probeTargets.isEmpty { enabled.removeAll { $0 == .probe } }
         // 开关集合没变时只刷新标题（显示格式切换），不动状态栏项
         guard enabled != enabledModules else {
             refreshMenuBar()
@@ -217,6 +217,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         statusItems.removeAll()
         popovers.removeAll()
         popoverModules.removeAll()
+        trayViews.removeAll()
+        lastSnapshots.removeAll()
+        lastProbeTitle = ""
         for (index, module) in enabled.enumerated() {
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
             guard let button = item.button else { continue }
@@ -224,6 +227,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             button.tag = index
             button.target = self
             button.action = #selector(togglePopover(_:))
+            if module != .probe {
+                // 两行托盘视图撑满按钮；宽度按快照内容算，写进 item.length（R1）
+                let tray = TrayItemView(frame: button.bounds)
+                tray.autoresizingMask = [.width, .height]
+                button.attributedTitle = NSAttributedString()
+                button.addSubview(tray)
+                trayViews[module] = tray
+            }
             statusItems.append(item)
 
             let popover = NSPopover()
@@ -237,13 +248,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     private func refreshMenuBar(module: AppSettings.Module? = nil, force: Bool = false) {
-        // 每模块独立项：CPU 进度条图形+百分比（填充按比例着色）、RAM 文字 GB、网络 ↑↓ 文字
-        // R1a：内容字符串没变不 set title；force 用于状态项重建后回填
+        // 拨测项保持文字摘要（R2）；其余模块两行视图按快照去重刷新（R1/R3）
+        // force 用于状态项重建后回填
         for (index, m) in enabledModules.enumerated() where index < statusItems.count && (module == nil || module == m) {
-            let title = (StatusItemRegistry.titles[m] ?? { NSAttributedString() })()
-            if !force, lastTitles[m] == title.string { continue }
-            lastTitles[m] = title.string
-            statusItems[index].button?.attributedTitle = title
+            if m == .probe {
+                let title = probeTitle()
+                if !force, lastProbeTitle == title.string { continue }
+                lastProbeTitle = title.string
+                statusItems[index].button?.attributedTitle = title
+                continue
+            }
+            let snap = TraySnapshots.snapshot(for: m)
+            if !force, lastSnapshots[m] == snap { continue }
+            lastSnapshots[m] = snap
+            if let tray = trayViews[m] {
+                tray.apply(snap)
+                statusItems[index].length = tray.desiredWidth
+            }
         }
     }
 
@@ -283,7 +304,7 @@ final class TierMonitor: ObservableObject {
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 }
 
-// 面板顶部档位提示：快档 1s/10s（popover 打开）/ 常规 ×2 / 省电·电池 ×5 / 空闲 ×15/×30。
+// 面板顶部档位提示：快档 1s/10s（popover 打开）/ 常规 ×5 / 省电·电池 ×5 / 空闲 ×15/×30。
 struct TierHint: View {
     @StateObject private var monitor = TierMonitor()
 
@@ -363,7 +384,63 @@ struct PlaceholderPanel: View {
     }
 }
 
-// ---- 菜单栏项文字：CPU（进度条图形+百分比，填充按比例着色）/ RAM / 网络 ----
+// 拨测面板：各目标 名称（地址）/ 延迟 / 状态三色。
+struct ProbePanel: View {
+    @ObservedObject var store: ProbeStore
+    @ObservedObject private var book = ProbeTargetBook.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                sectionTitle("拨测")
+                Spacer()
+                Text("\(book.targets.count) 个目标")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            ForEach(book.targets) { target in
+                probeRow(target)
+            }
+            if book.targets.isEmpty {
+                Text("无拨测目标，在设置（⌘,）中添加。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func probeRow(_ target: ProbeTarget) -> some View {
+        let status = store.results[target.id]
+        return HStack {
+            Circle().fill(probeColor(status)).frame(width: 6, height: 6)
+            Text(target.host).font(.caption)
+            Spacer()
+            Text(probeText(status))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(probeColor(status))
+        }
+    }
+
+    private func probeColor(_ status: ProbeStatus?) -> Color {
+        switch status {
+        case .normal: return Color(oneDarkHex: OneDark.green)
+        case .timeout: return Color(oneDarkHex: OneDark.yellow)
+        case .failure: return Color(oneDarkHex: OneDark.red)
+        case nil: return Color(oneDarkHex: OneDark.gray)
+        }
+    }
+
+    private func probeText(_ status: ProbeStatus?) -> String {
+        switch status {
+        case .normal(let ms): return String(format: "%.0f ms", ms)
+        case .timeout: return "超时"
+        case .failure(let reason): return "失败（\(reason)）"
+        case nil: return "—"
+        }
+    }
+}
+
+// ---- 菜单栏项文字：拨测摘要（其余模块两行视图见 TrayItemView / TraySnapshots）----
 
 private let menuBarFont = NSFont.monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
 
@@ -371,101 +448,32 @@ private func nsColor(_ palette: UsagePalette) -> NSColor {
     NSColor(srgbRed: palette.red, green: palette.green, blue: palette.blue, alpha: 1)
 }
 
-private func cpuTitle() -> NSAttributedString {
+// 拨测摘要：任一失败（红）/任一超时（黄）/全部正常显示最大延迟（绿），一眼看出是否有异常。
+private func probeTitle() -> NSAttributedString {
     let base: [NSAttributedString.Key: Any] = [
         .font: menuBarFont,
         .foregroundColor: NSColor.labelColor,
     ]
-    guard let cpu = Shared.cpuStore.sample?.total else {
-        return NSAttributedString(string: "CPU —", attributes: base)
+    let statuses = ProbeTargetBook.shared.targets.compactMap { Shared.probeStore.results[$0.id] }
+    func title(_ text: String, palette: UsagePalette?) -> NSAttributedString {
+        let text = NSMutableAttributedString(string: text, attributes: base)
+        if let palette {
+            // 着色「拨测 」之后的部分
+            text.addAttribute(.foregroundColor, value: nsColor(palette), range: NSRange(location: 3, length: text.length - 3))
+        }
+        return text
     }
-    // 文字格式：纯文字百分比，不带进度条图形
-    if AppSettings.shared.format(.cpu) == .text {
-        return NSAttributedString(string: "CPU \(String(format: "%.0f%%", cpu))", attributes: base)
+    guard !statuses.isEmpty else {
+        return title("拨测 —", palette: nil)
     }
-    let segments = 10
-    let filled = min(segments, Int((cpu / 100 * Double(segments)).rounded()))
-    let bar = String(repeating: "▰", count: filled) + String(repeating: "▱", count: segments - filled)
-    let text = NSMutableAttributedString(string: "\(bar) \(String(format: "%.0f%%", cpu))", attributes: base)
-    let range = (text.string as NSString).range(of: bar)
-    if range.location != NSNotFound {
-        text.addAttribute(.foregroundColor, value: nsColor(usagePalette(cpu)), range: range)
+    if statuses.contains(where: { if case .failure = $0 { return true }; return false }) {
+        return title("拨测 失败", palette: .high)
     }
-    return text
-}
-
-private func ramTitle() -> NSAttributedString {
-    let base: [NSAttributedString.Key: Any] = [
-        .font: menuBarFont,
-        .foregroundColor: NSColor.labelColor,
-    ]
-    guard let sample = Shared.ramStore.sample else {
-        return NSAttributedString(string: "RAM —", attributes: base)
+    if statuses.contains(where: { if case .timeout = $0 { return true }; return false }) {
+        return title("拨测 超时", palette: .medium)
     }
-    return NSAttributedString(string: "RAM \(String(format: "%.1f", MemoryUsage.gigabytes(sample.usage.used)))GB", attributes: base)
-}
-
-private func netTitle() -> NSAttributedString {
-    let base: [NSAttributedString.Key: Any] = [
-        .font: menuBarFont,
-        .foregroundColor: NSColor.labelColor,
-    ]
-    guard let rate = Shared.netStore.sample else {
-        return NSAttributedString(string: "↑— ↓—MB/s", attributes: base)
-    }
-    // 十进制 MB/s
-    return NSAttributedString(string: String(format: "↑%.1f ↓%.1fMB/s", rate.upBytesPerSecond / 1_000_000, rate.downBytesPerSecond / 1_000_000), attributes: base)
-}
-
-private func loadTitle() -> NSAttributedString {
-    let base: [NSAttributedString.Key: Any] = [
-        .font: menuBarFont,
-        .foregroundColor: NSColor.labelColor,
-    ]
-    guard let sample = Shared.loadStore.sample else {
-        return NSAttributedString(string: "负载 —", attributes: base)
-    }
-    let value = String(format: "%.1f", sample.averages.load1)
-    let text = NSMutableAttributedString(string: "负载 \(value)", attributes: base)
-    // 数值按 load1/核数 比例着色（文字格式不着色）
-    let range = AppSettings.shared.format(.load) == .graphic ? (text.string as NSString).range(of: value) : NSRange(location: NSNotFound, length: 0)
-    if range.location != NSNotFound {
-        text.addAttribute(.foregroundColor, value: nsColor(usagePalette(sample.usagePercent)), range: range)
-    }
-    return text
-}
-
-private func diskTitle() -> NSAttributedString {
-    let base: [NSAttributedString.Key: Any] = [
-        .font: menuBarFont,
-        .foregroundColor: NSColor.labelColor,
-    ]
-    // 有 IO 读数显示读写速率（写↑/读↓）；无读数回退容量百分比
-    if let rate = Shared.diskStore.rate {
-        return NSAttributedString(string: String(format: "磁盘 ↑%.1f ↓%.1fMB/s", rate.writeBytesPerSecond / 1_000_000, rate.readBytesPerSecond / 1_000_000), attributes: base)
-    }
-    guard let capacity = Shared.diskStore.capacity else {
-        return NSAttributedString(string: "磁盘 —", attributes: base)
-    }
-    return NSAttributedString(string: String(format: "磁盘 %.0f%%", capacity.usagePercent), attributes: base)
-}
-
-private func gpuTitle() -> NSAttributedString {
-    let base: [NSAttributedString.Key: Any] = [
-        .font: menuBarFont,
-        .foregroundColor: NSColor.labelColor,
-    ]
-    guard let utilization = Shared.gpuStore.metrics?.utilizationPercent else {
-        return NSAttributedString(string: "GPU —", attributes: base)
-    }
-    let value = String(format: "%.0f%%", utilization)
-    let text = NSMutableAttributedString(string: "GPU \(value)", attributes: base)
-    // 百分比按 usagePalette 比例着色（文字格式不着色）
-    let range = AppSettings.shared.format(.gpu) == .graphic ? (text.string as NSString).range(of: value) : NSRange(location: NSNotFound, length: 0)
-    if range.location != NSNotFound {
-        text.addAttribute(.foregroundColor, value: nsColor(usagePalette(utilization)), range: range)
-    }
-    return text
+    let maxLatency = statuses.compactMap { if case .normal(let ms) = $0 { return ms }; return nil }.max() ?? 0
+    return title(String(format: "拨测 %.0fms", maxLatency), palette: .low)
 }
 
 // E/P 通过条形图下标标签区分（P/E），条形颜色统一走 usagePalette 比例着色。

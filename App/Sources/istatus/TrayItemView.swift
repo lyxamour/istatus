@@ -94,9 +94,25 @@ final class TrayItemView: NSView {
 
     // MARK: - 迷你图
 
-    // 浅色取定稿 HTML 亮部色；深色用项目 OneDark（IstatusCore.OneDark）
+    // 浅色取定稿 HTML 亮部色；深色用项目 OneDark（IstatusCore.OneDark）；
+    // 选了固定主题（≠跟随系统）时按主题色板取色。
+    private var trayPalette: ThemePalette? {
+        let theme = AppSettings.shared.theme
+        return theme == .system ? nil : theme.trayPalette(darkAppearance: isDark)
+    }
+    private var isDark: Bool {
+        NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+
     private func sparkColor(_ role: TraySnapshot.Role) -> NSColor {
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        if let palette = trayPalette {
+            switch role {
+            case .up: return hex(palette.yellow)
+            case .down: return hex(palette.green)
+            case .ink, .dim: return .labelColor
+            }
+        }
+        let dark = isDark
         switch role {
         case .up:
             return dark ? hex(OneDark.yellow) : hex(0x9a6700)
@@ -108,13 +124,13 @@ final class TrayItemView: NSView {
     }
 
     private var neutralColor: NSColor {
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return dark ? hex(OneDark.foreground) : hex(0x8c8878)
+        if let palette = trayPalette { return hex(palette.foreground) }
+        return isDark ? hex(OneDark.foreground) : hex(0x8c8878)
     }
 
     private var accentColor: NSColor {
-        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-        return dark ? hex(OneDark.blue) : hex(0x4c7ed9)
+        if let palette = trayPalette { return hex(palette.accent) }
+        return isDark ? hex(OneDark.blue) : hex(0x4c7ed9)
     }
 
     private func hex(_ value: UInt32) -> NSColor {
@@ -243,12 +259,13 @@ final class TrayItemView: NSView {
 
     // 拨测块：状态色点（灰/绿/黄/红，同 ProbePanel 三色）+ 延迟文字
     private func drawProbe(status: Int, text: String, in rect: NSRect) {
+        let palette = trayPalette ?? .oneDark
         let color: NSColor
         switch status {
-        case 1: color = hex(OneDark.green)
-        case 2: color = hex(OneDark.yellow)
-        case 3: color = hex(OneDark.red)
-        default: color = hex(OneDark.gray)
+        case 1: color = hex(palette.green)
+        case 2: color = hex(palette.yellow)
+        case 3: color = hex(palette.red)
+        default: color = hex(palette.gray)
         }
         let dotR: CGFloat = 2.5
         let y = rect.midY

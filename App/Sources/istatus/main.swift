@@ -50,6 +50,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var popovers: [NSPopover] = []
     private var popoverModules: [AppSettings.Module] = []
     private var trayTimer: DispatchSourceTimer?
+    private var trayInterval = 0
+    private var appliedTheme: AppSettings.ThemeChoice?
     private var clock: DispatchSourceTimer?
     private var enabledModules: [AppSettings.Module] = []
     private var settingsObserver: NSObjectProtocol?
@@ -72,11 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSApplication.shared.setActivationPolicy(.accessory)
         applySettings()
 
-        let timer = DispatchSource.makeTimerSource(queue: .main)
-        timer.schedule(deadline: .now() + 15, repeating: 15, leeway: .milliseconds(100))
-        timer.setEventHandler { [weak self] in self?.refreshMenuBar() }
-        trayTimer = timer
-        timer.resume()
+        setupTrayTimer()
         NSLog("istatus: single status item created")
 
         // 设置变更（开关/格式/倍率）即时生效
@@ -177,6 +175,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         SettingsWindowOpener.open()
     }
 
+    // 托盘重绘节拍：间隔设置页可配（默认 15 秒），改动时重建计时器
+    private func setupTrayTimer() {
+        trayTimer?.cancel()
+        let seconds = AppSettings.shared.trayInterval
+        trayInterval = seconds
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        timer.schedule(deadline: .now() + .seconds(seconds), repeating: .seconds(seconds), leeway: .milliseconds(100))
+        timer.setEventHandler { [weak self] in self?.refreshMenuBar() }
+        trayTimer = timer
+        timer.resume()
+    }
+
     // 采样 handler：只更新 Store；菜单栏项由独立 15 秒节拍刷新（R2）
     private func registerModuleHandler(_ module: AppSettings.Module) {
         switch module {
@@ -195,6 +205,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private func applySettings() {
         let settings = AppSettings.shared
         scheduler.setRateOverride(settings.rateOverride)
+        scheduler.setSamplingIntervals(
+            normal: settings.normalInterval,
+            idleAC: settings.idleACInterval,
+            idleBattery: settings.idleBatteryInterval,
+            idleThreshold: TimeInterval(settings.idleThreshold)
+        )
+        if settings.trayInterval != trayInterval { setupTrayTimer() }
+        if settings.theme != appliedTheme {
+            appliedTheme = settings.theme
+            refreshMenuBar(force: true)
+        }
 
         Shared.probeStore.reload(targets: ProbeTargetBook.shared.targets)
         let enabled = AppSettings.Module.allCases.filter { settings.isEnabled($0) }
@@ -214,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func refreshMenuBar(module: AppSettings.Module? = nil, force: Bool = false) {
         guard module == nil, let item = statusItem, let button = item.button else { return }
-        let order: [AppSettings.Module] = [.cpu, .ram, .gpu, .load, .disk, .net, .probe]
+        let order: [AppSettings.Module] = AppSettings.shared.moduleOrder
         let modules = order.filter { enabledModules.contains($0) }
         let snapshots = Dictionary(uniqueKeysWithValues: modules.map { ($0, TraySnapshots.snapshot(for: $0)) })
         if !force, snapshots == lastSnapshots, modules == displayedModules.map({ $0.0 }) { return }
@@ -313,6 +334,7 @@ struct CurveWindowToggle: View {
 
 // 每项一个 popover：只渲染当前模块 + 设置齿轮入口，宽度收窄到 ~300pt。
 struct PopoverRoot: View {
+    @ObservedObject private var themeMgr = ThemeManager.shared
     let module: AppSettings.Module
 
     var body: some View {
@@ -366,6 +388,7 @@ struct PlaceholderPanel: View {
 
 // 拨测面板：各目标 名称（地址）/ 延迟 / 状态三色。
 struct ProbePanel: View {
+    @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var store: ProbeStore
     @ObservedObject private var book = ProbeTargetBook.shared
 
@@ -403,11 +426,12 @@ struct ProbePanel: View {
     }
 
     private func probeColor(_ status: ProbeStatus?) -> Color {
+        let palette = themeMgr.palette
         switch status {
-        case .normal: return Color(oneDarkHex: OneDark.green)
-        case .timeout: return Color(oneDarkHex: OneDark.yellow)
-        case .failure: return Color(oneDarkHex: OneDark.red)
-        case nil: return Color(oneDarkHex: OneDark.gray)
+        case .normal: return Color(paletteHex: palette.green)
+        case .timeout: return Color(paletteHex: palette.yellow)
+        case .failure: return Color(paletteHex: palette.red)
+        case nil: return Color(paletteHex: palette.gray)
         }
     }
 
@@ -448,15 +472,51 @@ extension Color {
     }
 }
 
-// App 层 One Dark 主题色（hex 常量见 IstatusCore.OneDark）。One Dark 为深色主题，
-// 面板底色深浅色模式同用一套深色，浅色适配留 v2；文字仍走 .primary/.secondary 语义色自动适配。
+// App 层主题色：跟随设置页主题（IstatusCore.ThemePalette），默认 One Dark 不变；
+// ObservableObject 订阅默认库变化，主题切换即时换面板色。
+final class ThemeManager: ObservableObject {
+    static let shared = ThemeManager()
+    @Published private(set) var palette: ThemePalette
+    private var observer: NSObjectProtocol?
+
+    private init() {
+        palette = AppSettings.shared.theme.panelPalette
+        observer = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            let new = AppSettings.shared.theme.panelPalette
+            if new != self?.palette { self?.palette = new }
+        }
+    }
+}
+
+// 比例着色：阈值设置页可配（默认 50/80 与现行为一致）。
+func usageTint(_ percent: Double) -> UsagePalette {
+    usagePalette(
+        percent,
+        medium: Double(AppSettings.shared.warningThreshold),
+        high: Double(AppSettings.shared.criticalThreshold)
+    )
+}
+
+private extension Color {
+    init(paletteHex hex: UInt32) {
+        self.init(
+            red: Double((hex >> 16) & 0xff) / 255,
+            green: Double((hex >> 8) & 0xff) / 255,
+            blue: Double(hex & 0xff) / 255
+        )
+    }
+}
+
+// 面板取色入口：读当前主题色板（面板默认 One Dark，选了固定主题随主题换）。
 private enum Theme {
-    static let accent = Color(oneDarkHex: OneDark.blue)          // #61afef 曲线 accent
-    static let down = Color(oneDarkHex: OneDark.cyan)            // #56b6c2 网络下行
-    static let write = Color(oneDarkHex: OneDark.green)          // #98c379 磁盘写入
-    static let sectionTitle = Color(oneDarkHex: OneDark.gray)    // #5c6370 分组标题
-    static let track = Color(oneDarkHex: OneDark.trackGray)      // #3e4451 进度条轨道
-    static let background = Color(oneDarkHex: OneDark.background) // #282c34 面板底色
+    static var accent: Color { Color(paletteHex: ThemeManager.shared.palette.accent) }
+    static var down: Color { Color(paletteHex: ThemeManager.shared.palette.cyan) }
+    static var write: Color { Color(paletteHex: ThemeManager.shared.palette.green) }
+    static var sectionTitle: Color { Color(paletteHex: ThemeManager.shared.palette.gray) }
+    static var track: Color { Color(paletteHex: ThemeManager.shared.palette.track) }
+    static var background: Color { Color(paletteHex: ThemeManager.shared.palette.background) }
 }
 
 // 曲线窗口档位标签（60 秒 / 5 分钟），面板底部 caption 与切换控件共用。
@@ -516,6 +576,7 @@ struct CurveCanvas: View {
 }
 
 struct CPUPanel: View {
+    @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var store: CPUStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
@@ -527,7 +588,7 @@ struct CPUPanel: View {
                 if let sample = store.sample {
                     Text("\(sample.total, format: .number.precision(.fractionLength(0)))%")
                         .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(usagePalette(sample.total).color)
+                        .foregroundStyle(usageTint(sample.total).color)
                 }
             }
             .padding(.bottom, 4)
@@ -546,7 +607,7 @@ struct CPUPanel: View {
                             ZStack(alignment: .bottom) {
                                 Capsule().fill(Theme.track)
                                 Capsule()
-                                    .fill(usagePalette(core.percent).color)
+                                    .fill(usageTint(core.percent).color)
                                     .frame(height: max(2, 30 * core.percent / 100))
                             }
                             .frame(height: 30)
@@ -578,6 +639,7 @@ struct CPUPanel: View {
 }
 
 struct RAMPanel: View {
+    @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var store: RAMStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
@@ -589,7 +651,7 @@ struct RAMPanel: View {
                 if let sample = store.sample {
                     Text("\(MemoryUsage.gigabytes(sample.usage.used), format: .number.precision(.fractionLength(1))) GB")
                         .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(usagePalette(ratio(sample)).color)
+                        .foregroundStyle(usageTint(ratio(sample)).color)
                 }
             }
             .padding(.bottom, 4)
@@ -633,6 +695,7 @@ struct RAMPanel: View {
 }
 
 struct NetPanel: View {
+    @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var store: NetStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
     // 上行蓝、下行青（One Dark：#61afef / #56b6c2）
@@ -679,6 +742,7 @@ struct NetPanel: View {
 }
 
 struct LoadPanel: View {
+    @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var store: LoadStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
@@ -690,12 +754,12 @@ struct LoadPanel: View {
                 if let sample = store.sample {
                     Text("\(sample.averages.load1, format: .number.precision(.fractionLength(2)))")
                         .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(usagePalette(sample.usagePercent).color)
+                        .foregroundStyle(usageTint(sample.usagePercent).color)
                 }
             }
             .padding(.bottom, 4)
             if let sample = store.sample {
-                let tint = usagePalette(sample.usagePercent).color
+                let tint = usageTint(sample.usagePercent).color
                 CurveCanvas(
                     series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.load1) }],
                     colors: [Theme.accent],
@@ -728,6 +792,7 @@ struct LoadPanel: View {
 }
 
 struct DiskPanel: View {
+    @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var store: DiskStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
     // 写入绿、读取蓝（One Dark：#98c379 / #61afef）
@@ -742,13 +807,13 @@ struct DiskPanel: View {
                 if let capacity = store.capacity {
                     Text("\(MemoryUsage.gigabytes(capacity.usedBytes), format: .number.precision(.fractionLength(1))) GB")
                         .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(usagePalette(capacity.usagePercent).color)
+                        .foregroundStyle(usageTint(capacity.usagePercent).color)
                 }
             }
             .padding(.bottom, 4)
             if let capacity = store.capacity {
                 let percent = capacity.usagePercent
-                let tint = usagePalette(percent).color
+                let tint = usageTint(percent).color
 
                 // 容量进度条：宽度按使用率填充，颜色按比例着色
                 GeometryReader { geo in
@@ -799,6 +864,7 @@ struct DiskPanel: View {
 }
 
 struct GPUPanel: View {
+    @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var store: GPUStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
@@ -810,7 +876,7 @@ struct GPUPanel: View {
                 if let utilization = store.metrics?.utilizationPercent {
                     Text("\(utilization, format: .number.precision(.fractionLength(0)))%")
                         .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(usagePalette(utilization).color)
+                        .foregroundStyle(usageTint(utilization).color)
                 }
             }
             .padding(.bottom, 4)

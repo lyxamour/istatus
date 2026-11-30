@@ -26,9 +26,9 @@ public struct UsagePalette: Equatable {
     public static let high = UsagePalette(hex: OneDark.red)
 }
 
-/// 比例（0–100）→ 色档：绿 <50%，黄 50–80%，红 >80%。
-public func usagePalette(_ percent: Double) -> UsagePalette {
-    if percent > 80 { return .high }
-    if percent >= 50 { return .medium }
+/// 比例（0–100）→ 色档：绿 <中阈值，黄之间，红 >高阈值；默认 50/80（设置页可配）。
+public func usagePalette(_ percent: Double, medium: Double = 50, high: Double = 80) -> UsagePalette {
+    if percent > high { return .high }
+    if percent >= medium { return .medium }
     return .low
 }

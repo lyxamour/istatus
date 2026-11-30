@@ -56,4 +56,113 @@ final class AppSettingsTests: XCTestCase {
         let reloaded = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
         XCTAssertEqual(reloaded.curveWindow, 300)
     }
+
+    // 新四组配置：缺省 = 现行为（默认值钉死）
+    func testNewGroupsDefaultsMatchCurrentBehavior() {
+        let settings = makeSettings()
+        XCTAssertEqual(settings.moduleOrder, AppSettings.defaultModuleOrder)
+        XCTAssertEqual(settings.theme, .system)
+        XCTAssertEqual(settings.warningThreshold, 50)
+        XCTAssertEqual(settings.criticalThreshold, 80)
+        XCTAssertEqual(settings.normalInterval, 5)
+        XCTAssertEqual(settings.idleACInterval, 15)
+        XCTAssertEqual(settings.idleBatteryInterval, 30)
+        XCTAssertEqual(settings.idleThreshold, 300)
+        XCTAssertEqual(settings.trayInterval, 15)
+    }
+
+    func testModuleOrderRoundTrip() {
+        let settings = makeSettings()
+        settings.moduleOrder = [.net, .cpu, .probe]
+        let reloaded = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
+        XCTAssertEqual(reloaded.moduleOrder, [.net, .cpu, .probe] + [.ram, .gpu, .load, .disk])
+    }
+
+    // 迁移：缺字段/非法值/重复项不影响读取，缺省项按默认顺序补齐
+    func testModuleOrderMigrationDropsInvalidAndDuplicates() {
+        let settings = makeSettings()
+        settings.defaults.set(["net", "bogus", "net", "cpu"], forKey: "tray.order")
+        XCTAssertEqual(settings.moduleOrder, [.net, .cpu] + [.ram, .gpu, .load, .disk, .probe])
+    }
+
+    func testThemeAndThresholdsRoundTrip() {
+        let settings = makeSettings()
+        settings.theme = .nord
+        settings.defaults.set(60, forKey: "appearance.warning")
+        settings.defaults.set(90, forKey: "appearance.critical")
+        let reloaded = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
+        XCTAssertEqual(reloaded.theme, .nord)
+        XCTAssertEqual(reloaded.warningThreshold, 60)
+        XCTAssertEqual(reloaded.criticalThreshold, 90)
+    }
+
+    // 阈值边界：中阈值封顶 99，高阈值不小于中阈值 + 1
+    func testThresholdClamps() {
+        let settings = makeSettings()
+        settings.defaults.set(0, forKey: "appearance.warning")
+        settings.defaults.set(120, forKey: "appearance.critical")
+        XCTAssertEqual(settings.warningThreshold, 50) // 非正数回默认
+        XCTAssertEqual(settings.criticalThreshold, 100)
+        settings.defaults.set(95, forKey: "appearance.warning")
+        settings.defaults.set(50, forKey: "appearance.critical")
+        XCTAssertEqual(settings.warningThreshold, 95)
+        XCTAssertEqual(settings.criticalThreshold, 96)
+    }
+
+    func testSamplingIntervalsRoundTripAndClamp() {
+        let settings = makeSettings()
+        settings.defaults.set(10, forKey: "sampling.normal")
+        settings.defaults.set(20, forKey: "sampling.idleAC")
+        settings.defaults.set(45, forKey: "sampling.idleBattery")
+        settings.defaults.set(600, forKey: "sampling.idleThreshold")
+        settings.defaults.set(5, forKey: "tray.interval")
+        let reloaded = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
+        XCTAssertEqual(reloaded.normalInterval, 10)
+        XCTAssertEqual(reloaded.idleACInterval, 20)
+        XCTAssertEqual(reloaded.idleBatteryInterval, 45)
+        XCTAssertEqual(reloaded.idleThreshold, 600)
+        XCTAssertEqual(reloaded.trayInterval, 5)
+        reloaded.defaults.set(0, forKey: "sampling.normal")
+        XCTAssertEqual(reloaded.normalInterval, 5) // 非正数回默认
+    }
+
+    // 阈值接线：usagePalette 按传入阈值分档，默认参数仍是 50/80
+    func testUsagePaletteCustomThresholds() {
+        XCTAssertEqual(usagePalette(55, medium: 60, high: 90), .low)
+        XCTAssertEqual(usagePalette(60, medium: 60, high: 90), .medium)
+        XCTAssertEqual(usagePalette(91, medium: 60, high: 90), .high)
+    }
+
+    // 主题解析：跟随系统面板恒 One Dark、托盘按外观切换；固定主题深浅一致
+    func testThemePaletteResolution() {
+        XCTAssertEqual(AppSettings.ThemeChoice.system.panelPalette, .oneDark)
+        XCTAssertEqual(AppSettings.ThemeChoice.system.trayPalette(darkAppearance: true), .oneDark)
+        XCTAssertEqual(AppSettings.ThemeChoice.system.trayPalette(darkAppearance: false), .light)
+        XCTAssertEqual(AppSettings.ThemeChoice.dark.trayPalette(darkAppearance: false), .oneDark)
+        XCTAssertEqual(AppSettings.ThemeChoice.light.trayPalette(darkAppearance: true), .light)
+        XCTAssertEqual(AppSettings.ThemeChoice.nord.panelPalette, .nord)
+    }
+
+    // 调度接线：设置档位间隔生效，空闲档保留插电/电池区分，快档不变
+    func testSchedulerConfigurableIntervals() {
+        let scheduler = Scheduler()
+        scheduler.setSamplingIntervals(normal: 8, idleAC: 20, idleBattery: 45, idleThreshold: 600)
+        XCTAssertEqual(scheduler.interval(for: .throughput), 8)
+        XCTAssertEqual(scheduler.interval(for: .capacity), 8)
+        scheduler.idleDetector = { 700 }
+        scheduler.tick(at: 0)
+        XCTAssertEqual(scheduler.interval(for: .throughput), 20)
+        scheduler.setPower(.battery)
+        XCTAssertEqual(scheduler.interval(for: .throughput), 45)
+        scheduler.setPopoverOpen(true)
+        XCTAssertEqual(scheduler.interval(for: .throughput), 1) // 快档不受设置影响
+        XCTAssertEqual(scheduler.interval(for: .capacity), 10)
+        XCTAssertEqual(scheduler.tierHint, "快档 1s/10s")
+        scheduler.setPopoverOpen(false)
+        scheduler.setPower(.ac)
+        scheduler.idleDetector = { 0 }
+        scheduler.tick(at: 1) // 用户回来 → 常规档用新间隔
+        XCTAssertEqual(scheduler.interval(for: .throughput), 8)
+        XCTAssertEqual(scheduler.tierHint, "常规档 ×8")
+    }
 }

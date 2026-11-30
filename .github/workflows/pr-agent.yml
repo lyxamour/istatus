@@ -1,0 +1,130 @@
+name: PR Agent
+
+# build-test（workflow「PR」）成功后触发；workflow_run 在基础仓库上下文运行，fork PR 也能拿到机密。
+# 本工作流不 checkout、不执行 PR 代码，只通过 API 读 PR 并发评论。
+on:
+  workflow_run:
+    workflows: [PR]
+    types: [completed]
+
+permissions: {}
+
+concurrency:
+  group: pr-agent-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    name: pr-agent-resolve
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+      statuses: write
+    outputs:
+      pr_number: ${{ steps.find.outputs.pr_number }}
+    steps:
+      # fork PR 的 workflow_run.pull_requests 为空，按 head 仓库 owner + 分支 + head_sha 查 PR 号
+      - name: Find PR number
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr=$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" \
+            --jq "map(select(.head.sha == \"$HEAD_SHA\")) | .[0].number // empty")
+          if [ -z "$pr" ]; then
+            echo "::error::找不到 head_sha=$HEAD_SHA 对应的 open PR（$HEAD_OWNER:$HEAD_BRANCH）"
+            exit 1
+          fi
+          echo "pr_number=$pr" >> "$GITHUB_OUTPUT"
+
+      # 审批前先挂 pending，分支保护的 required check「pr-agent」才有占位
+      - name: Mark pr-agent pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$REPO/statuses/$HEAD_SHA" -f state=pending -f context=pr-agent \
+            -f description="等待管理员批准 pr-agent" -f target_url="$RUN_URL"
+
+  review:
+    name: pr-agent-review
+    needs: resolve
+    # 管理员在 Settings > Environments > pr-agent 配置 Required reviewers，实现「仅管理员手动批准后运行」
+    environment: pr-agent
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      statuses: write
+    steps:
+      - name: Run pr-agent (review / describe / improve)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
+          # ---- AI 服务（自建网关，OpenAI 兼容协议；值由仓库管理员设置）----
+          MODEL: ${{ vars.PR_AGENT_MODEL }}
+          API_BASE: ${{ vars.PR_AGENT_API_BASE }}
+          API_KEY: ${{ secrets.PR_AGENT_API_KEY }}
+          # 网关模型不在 pr-agent/LiteLLM 内置表里时必须给输入 token 上限
+          MAX_TOKENS: ${{ vars.PR_AGENT_MAX_TOKENS }}
+        run: |
+          missing=""
+          [ -n "$MODEL" ] || missing="$missing vars.PR_AGENT_MODEL"
+          [ -n "$API_BASE" ] || missing="$missing vars.PR_AGENT_API_BASE"
+          [ -n "$API_KEY" ] || missing="$missing secrets.PR_AGENT_API_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::缺少配置:$missing。见 .github/workflows/pr-agent.yml 注释，用 gh variable set / gh secret set 设置"
+            exit 1
+          fi
+          # LiteLLM 走 OpenAI 兼容端点需要 openai/ 前缀
+          case "$MODEL" in openai/*) ;; *) MODEL="openai/$MODEL" ;; esac
+
+          dir="$RUNNER_TEMP/pr-agent"
+          mkdir -p "$dir"
+          # pr-agent 官方 workflow_run 分支不支持 fork PR，这里合成 pull_request 事件交给官方 runner
+          jq -n --arg url "https://api.github.com/repos/$REPO/pulls/$PR_NUMBER" \
+            '{action: "opened", pull_request: {url: $url}}' > "$dir/event.json"
+          umask 077
+          {
+            echo "GITHUB_EVENT_NAME=pull_request"
+            echo "GITHUB_EVENT_PATH=/pr-agent/event.json"
+            echo "GITHUB_TOKEN=$GITHUB_TOKEN"
+            echo "OPENAI.KEY=$API_KEY"
+            echo "OPENAI.API_BASE=$API_BASE"
+            echo "config.model=$MODEL"
+            echo "config.fallback_models=[]"
+            if [ -n "$MAX_TOKENS" ]; then echo "config.custom_model_max_tokens=$MAX_TOKENS"; fi
+            echo "github_action_config.auto_review=true"
+            echo "github_action_config.auto_describe=true"
+            echo "github_action_config.auto_improve=true"
+          } > "$dir/env"
+          status=0
+          # 版本锁定写法见 https://github.com/The-PR-Agent/pr-agent/blob/main/docs/docs/installation/github.md
+          docker run --rm --env-file "$dir/env" -v "$dir:/pr-agent:ro" \
+            pragent/pr-agent:0.50.0-github_action || status=$?
+          rm -f "$dir/env"
+          exit $status
+
+      - name: Report pr-agent status
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RESULT: ${{ job.status }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [ "$RESULT" = "success" ]; then state=success; else state=failure; fi
+          gh api "repos/$REPO/statuses/$HEAD_SHA" -f state="$state" -f context=pr-agent \
+            -f description="pr-agent $RESULT" -f target_url="$RUN_URL"

@@ -1,4 +1,5 @@
 import XCTest
+import Darwin
 import IstatusCore
 @testable import Load
 
@@ -27,10 +28,14 @@ final class LoadReaderIntegrationTests: XCTestCase {
         }
     }
 
-    /// load1 是 1 分钟指数平均，瞬时尖峰可短暂超过 5 分钟均值，故给 0.5 合理波动容差。
+    /// 负载爬坡段 load1 领先 load5 的差值与核数同量级（8 核实测超出 4.1），故容差取 hw.ncpu；
+    /// 断言语义仍是「load1 不显著高于 load5」，不恒真（issue #31）。
     func testLoad1RoughlyBelowLoad5() throws {
+        var cores: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        sysctlbyname("hw.ncpu", &cores, &size, nil, 0)
         let sample = try LoadReader().read()
-        XCTAssertLessThanOrEqual(sample.averages.load1, sample.averages.load5 + 0.5)
+        XCTAssertLessThanOrEqual(sample.averages.load1, sample.averages.load5 + Double(cores))
     }
 
     func testMatchesSysctlOutputWithinTolerance() throws {

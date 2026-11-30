@@ -38,16 +38,23 @@ final class LoadReaderIntegrationTests: XCTestCase {
         XCTAssertLessThanOrEqual(sample.averages.load1, sample.averages.load5 + Double(cores))
     }
 
-    func testMatchesSysctlOutputWithinTolerance() throws {
+    private func sysctlLoadavg() throws -> [Double] {
         // sysctl -n vm.loadavg 输出形如 "{ 1.75 2.10 3.20 }"
         let output = try sysctlLoadavgOutput()
         let values = output.split(whereSeparator: { "{} \n".contains($0) })
         XCTAssertEqual(values.count, 3, "sysctl 输出应为三个均值：\(output)")
-        let expected = try values.map { try XCTUnwrap(Double($0)) }
+        return try values.map { try XCTUnwrap(Double($0)) }
+    }
 
+    func testMatchesSysctlOutputWithinTolerance() throws {
+        // 内核每 5 秒刷新一次 loadavg，两次读取间可能跨刷新点；前后各读一次 sysctl 夹住 reader，容差只留两位小数舍入
+        let before = try sysctlLoadavg()
         let sample = try LoadReader().read()
-        XCTAssertEqual(sample.averages.load1, expected[0], accuracy: 0.01)
-        XCTAssertEqual(sample.averages.load5, expected[1], accuracy: 0.01)
-        XCTAssertEqual(sample.averages.load15, expected[2], accuracy: 0.01)
+        let after = try sysctlLoadavg()
+        let actual = [sample.averages.load1, sample.averages.load5, sample.averages.load15]
+        for i in 0..<3 {
+            XCTAssertGreaterThanOrEqual(actual[i], min(before[i], after[i]) - 0.01)
+            XCTAssertLessThanOrEqual(actual[i], max(before[i], after[i]) + 0.01)
+        }
     }
 }

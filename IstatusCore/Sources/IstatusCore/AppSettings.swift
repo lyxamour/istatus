@@ -28,6 +28,41 @@ public final class AppSettings {
 
     public static let shared = AppSettings()
 
+    public enum ThemeChoice: String, CaseIterable {
+        case system, dark, light, nord
+    }
+
+    public static let defaultModuleOrder: [Module] = [.cpu, .ram, .gpu, .load, .disk, .net, .probe]
+
+    public var moduleOrder: [Module] {
+        get {
+            let saved = defaults.stringArray(forKey: "tray.order") ?? []
+            var result: [Module] = []
+            for name in saved {
+                if let module = Module(rawValue: name), !result.contains(module) { result.append(module) }
+            }
+            return result + Self.defaultModuleOrder.filter { !result.contains($0) }
+        }
+        set { defaults.set(newValue.map(\.rawValue), forKey: "tray.order") }
+    }
+
+    public var theme: ThemeChoice {
+        get { ThemeChoice(rawValue: defaults.string(forKey: "appearance.theme") ?? "") ?? .system }
+        set { defaults.set(newValue.rawValue, forKey: "appearance.theme") }
+    }
+
+    private func positive(_ key: String, fallback: Int) -> Int {
+        let value = defaults.integer(forKey: key)
+        return value > 0 ? value : fallback
+    }
+    public var warningThreshold: Int { min(99, positive("appearance.warning", fallback: 50)) }
+    public var criticalThreshold: Int { max(warningThreshold + 1, min(100, positive("appearance.critical", fallback: 80))) }
+    public var normalInterval: Int { positive("sampling.normal", fallback: 5) }
+    public var idleACInterval: Int { positive("sampling.idleAC", fallback: 15) }
+    public var idleBatteryInterval: Int { positive("sampling.idleBattery", fallback: 30) }
+    public var idleThreshold: Int { positive("sampling.idleThreshold", fallback: 300) }
+    public var trayInterval: Int { positive("tray.interval", fallback: 15) }
+
     // MARK: 每模块开关
 
     public func isEnabled(_ module: Module) -> Bool {

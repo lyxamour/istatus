@@ -25,6 +25,9 @@ public final class Scheduler {
     public var idleDetector: (() -> TimeInterval)?
     /// 超过此时长无用户输入 → 后台空闲档。
     public var idleThreshold: TimeInterval = 300
+    public var normalInterval = 5
+    public var idleACInterval = 15
+    public var idleBatteryInterval = 30
 
     public init() {}
     public func register(_ bucket: Bucket, handler: @escaping () -> Void) {
@@ -40,9 +43,9 @@ public final class Scheduler {
     // 空闲地板强制优先于固定倍率（含 ×1）；其余场景固定倍率优先于自适应档位。
     private var multiplier: Int {
         if fast { return 1 }
-        if idle { return power == .ac ? 15 : 30 }
+        if idle { return power == .ac ? idleACInterval : idleBatteryInterval }
         if let rateOverride { return rateOverride }
-        return 5
+        return normalInterval
     }
     public func interval(for bucket: Bucket) -> TimeInterval {
         fast ? bucket.baseInterval : TimeInterval(multiplier)
@@ -50,10 +53,10 @@ public final class Scheduler {
     /// 档位提示文案：快档 / 空闲档 / 省电档 / 常规档；固定倍率覆盖时显示 ×N。
     public var tierHint: String {
         if fast { return "快档 1s/10s" }
-        if idle { return "空闲档 ×\(power == .ac ? 15 : 30)" }
+        if idle { return "空闲档 ×\(power == .ac ? idleACInterval : idleBatteryInterval)" }
         if let rateOverride { return "慢档 ×\(rateOverride)" }
-        if lowPower || power == .battery { return "省电档 ×5" }
-        return "常规档 ×5"
+        if lowPower || power == .battery { return "省电档 ×\(normalInterval)" }
+        return "常规档 ×\(normalInterval)"
     }
     public func setPower(_ power: Power) {
         guard power != self.power else { return }
@@ -79,6 +82,14 @@ public final class Scheduler {
     public func setRateOverride(_ multiplier: Int?) {
         guard multiplier != rateOverride else { return }
         rateOverride = multiplier
+        NotificationCenter.default.post(name: .istatusTierChanged, object: nil)
+    }
+    /// 设置页可配的采样档位（常规/空闲插电/空闲电池/空闲判定阈值），改后重排时钟。
+    public func setSamplingIntervals(normal: Int, idleAC: Int, idleBattery: Int, idleThreshold: TimeInterval) {
+        normalInterval = max(1, normal)
+        idleACInterval = max(1, idleAC)
+        idleBatteryInterval = max(1, idleBattery)
+        self.idleThreshold = idleThreshold
         NotificationCenter.default.post(name: .istatusTierChanged, object: nil)
     }
 

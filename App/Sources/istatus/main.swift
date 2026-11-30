@@ -278,7 +278,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let popover = popovers[index]
         if popover.isShown { popover.performClose(nil) }
         else {
-            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+            // 锚到被点击模块的小区间，而不是整个状态项按钮，否则箭头落在状态项中部。
+            let anchorRect = trayViews[module]?.frame ?? sender.bounds
+            popover.show(relativeTo: anchorRect, of: sender, preferredEdge: .minY)
             scheduler.setPopoverOpen(true)
         }
     }

@@ -40,6 +40,7 @@ struct SettingsView: View {
             .padding(20)
         }
         .frame(width: 700, height: 480)
+        .formStyle(.grouped)
         .background(Color(red: 0.12, green: 0.12, blue: 0.13))
         .preferredColorScheme(.dark)
     }
@@ -455,7 +456,19 @@ enum SettingsWindowOpener {
                 defer: false
             )
             w.title = "istatus 设置"
-            w.contentView = NSHostingView(rootView: SettingsView())
+            // hosting view 默认按 SwiftUI 理想宽度布局，Form 会撑到窗口外；
+            // 四边钉住 contentView 才能让 SwiftUI 拿到真实窗口宽度。
+            let host = NSHostingView(rootView: SettingsView())
+            host.translatesAutoresizingMaskIntoConstraints = false
+            w.contentView = host
+            if let content = host.superview {
+                NSLayoutConstraint.activate([
+                    host.leadingAnchor.constraint(equalTo: content.leadingAnchor),
+                    host.trailingAnchor.constraint(equalTo: content.trailingAnchor),
+                    host.topAnchor.constraint(equalTo: content.topAnchor),
+                    host.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+                ])
+            }
             w.isReleasedWhenClosed = false
             w.center()
             window = w

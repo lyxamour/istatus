@@ -15,7 +15,7 @@ concurrency:
 jobs:
   build-test:
     name: build-test
-    runs-on: macos-14 # 与 release.yml 一致
+    runs-on: macos-15 # 与 release.yml 一致
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4

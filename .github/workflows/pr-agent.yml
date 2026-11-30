@@ -73,16 +73,15 @@ jobs:
           REPO: ${{ github.repository }}
           PR_NUMBER: ${{ needs.resolve.outputs.pr_number }}
           # ---- AI 服务（自建网关，OpenAI 兼容协议；值由仓库管理员设置）----
-          MODEL: ${{ vars.PR_AGENT_MODEL }}
-          API_BASE: ${{ vars.PR_AGENT_API_BASE }}
-          API_KEY: ${{ secrets.PR_AGENT_API_KEY }}
-          # 网关模型不在 pr-agent/LiteLLM 内置表里时必须给输入 token 上限
-          MAX_TOKENS: ${{ vars.PR_AGENT_MAX_TOKENS }}
+          # OPENAI_BASE_URL / OPENAI_MODEL 放 variable 或 secret 均可
+          MODEL: ${{ vars.OPENAI_MODEL || secrets.OPENAI_MODEL }}
+          API_BASE: ${{ vars.OPENAI_BASE_URL || secrets.OPENAI_BASE_URL }}
+          API_KEY: ${{ secrets.OPENAI_API_KEY }}
         run: |
           missing=""
-          [ -n "$MODEL" ] || missing="$missing vars.PR_AGENT_MODEL"
-          [ -n "$API_BASE" ] || missing="$missing vars.PR_AGENT_API_BASE"
-          [ -n "$API_KEY" ] || missing="$missing secrets.PR_AGENT_API_KEY"
+          [ -n "$MODEL" ] || missing="$missing OPENAI_MODEL"
+          [ -n "$API_BASE" ] || missing="$missing OPENAI_BASE_URL"
+          [ -n "$API_KEY" ] || missing="$missing secrets.OPENAI_API_KEY"
           if [ -n "$missing" ]; then
             echo "::error::缺少配置:$missing。见 .github/workflows/pr-agent.yml 注释，用 gh variable set / gh secret set 设置"
             exit 1
@@ -104,7 +103,6 @@ jobs:
             echo "OPENAI.API_BASE=$API_BASE"
             echo "config.model=$MODEL"
             echo "config.fallback_models=[]"
-            if [ -n "$MAX_TOKENS" ]; then echo "config.custom_model_max_tokens=$MAX_TOKENS"; fi
             echo "github_action_config.auto_review=true"
             echo "github_action_config.auto_describe=true"
             echo "github_action_config.auto_improve=true"

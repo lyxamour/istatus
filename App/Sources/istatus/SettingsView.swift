@@ -1,19 +1,29 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import IstatusCore
 import Probe
+
+extension Color {
+    init(hexValue hex: UInt32) {
+        self.init(
+            red: Double((hex >> 16) & 0xff) / 255,
+            green: Double((hex >> 8) & 0xff) / 255,
+            blue: Double(hex & 0xff) / 255
+        )
+    }
+}
 
 // 设置窗口（方向二「命令台」版式）：近黑双栏，左分类右表单，数值右对齐。
 // @AppStorage 与 AppSettings 写同一批 UserDefaults key，改即生效（AppDelegate 观察默认库变化）。
 
 struct SettingsView: View {
     private enum Tab: String, CaseIterable, Identifiable {
-        case modules = "模块", tray = "托盘", appearance = "主题", scheduler = "调度", probe = "拨测"
+        case trayModules = "托盘模块", appearance = "主题", scheduler = "调度", probe = "拨测"
         var id: String { rawValue }
         var symbol: String {
             switch self {
-            case .modules: return "square.grid.2x2"
-            case .tray: return "menubar.dock.rectangle"
+            case .trayModules: return "menubar.dock.rectangle"
             case .appearance: return "paintpalette"
             case .scheduler: return "timer"
             case .probe: return "dot.radiowaves.left.and.right"
@@ -21,7 +31,7 @@ struct SettingsView: View {
         }
     }
 
-    @State private var tab: Tab = .modules
+    @State private var tab: Tab = .trayModules
 
     var body: some View {
         HStack(spacing: 0) {
@@ -29,8 +39,7 @@ struct SettingsView: View {
             Divider()
             Group {
                 switch tab {
-                case .modules: ModulesPage()
-                case .tray: TrayPage()
+                case .trayModules: TrayModulesPage()
                 case .appearance: AppearancePage()
                 case .scheduler: SchedulerPage()
                 case .probe: ProbePage()
@@ -39,7 +48,7 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .padding(20)
         }
-        .frame(width: 700, height: 480)
+        .frame(minWidth: 700, maxWidth: .infinity, minHeight: 400, maxHeight: .infinity)
         .formStyle(.grouped)
         .background(Color(red: 0.12, green: 0.12, blue: 0.13))
         .preferredColorScheme(.dark)
@@ -76,81 +85,48 @@ struct SettingsView: View {
     }
 }
 
-// MARK: - 模块页（开关 + 显示格式，现状保留）
-
-struct ModulesPage: View {
-    @AppStorage("module.enabled.cpu") private var cpuEnabled = true
-    @AppStorage("module.enabled.ram") private var ramEnabled = true
-    @AppStorage("module.enabled.net") private var netEnabled = true
-    @AppStorage("module.enabled.load") private var loadEnabled = true
-    @AppStorage("module.enabled.disk") private var diskEnabled = true
-    @AppStorage("module.enabled.gpu") private var gpuEnabled = true
-    @AppStorage("module.enabled.probe") private var probeEnabled = true
-
-    @AppStorage("module.format.cpu") private var cpuFormat = AppSettings.DisplayFormat.graphic.rawValue
-    @AppStorage("module.format.ram") private var ramFormat = AppSettings.DisplayFormat.text.rawValue
-    @AppStorage("module.format.net") private var netFormat = AppSettings.DisplayFormat.text.rawValue
-    @AppStorage("module.format.load") private var loadFormat = AppSettings.DisplayFormat.text.rawValue
-    @AppStorage("module.format.disk") private var diskFormat = AppSettings.DisplayFormat.text.rawValue
-    @AppStorage("module.format.gpu") private var gpuFormat = AppSettings.DisplayFormat.text.rawValue
-
-    var body: some View {
-        Form {
-            Section {
-                moduleRow("CPU", $cpuEnabled, $cpuFormat)
-                moduleRow("内存", $ramEnabled, $ramFormat)
-                moduleRow("网络", $netEnabled, $netFormat)
-                moduleRow("负载", $loadEnabled, $loadFormat)
-                moduleRow("磁盘", $diskEnabled, $diskFormat)
-                moduleRow("GPU", $gpuEnabled, $gpuFormat)
-                Toggle("拨测", isOn: $probeEnabled)
-            } header: {
-                pageHeader("模块开关与显示格式", "module.enabled.* / module.format.*")
-            }
-        }
-    }
-
-    private func moduleRow(_ name: String, _ enabled: Binding<Bool>, _ format: Binding<String>) -> some View {
-        HStack {
-            Toggle(name, isOn: enabled)
-            Spacer()
-            Picker("显示", selection: format) {
-                Text("文字").tag(AppSettings.DisplayFormat.text.rawValue)
-                Text("图形").tag(AppSettings.DisplayFormat.graphic.rawValue)
-            }
-            .labelsHidden()
-            .pickerStyle(.segmented)
-            .frame(width: 140)
-            .disabled(!enabled.wrappedValue)
-        }
-    }
-}
+// MARK: - 托盘模块页（每模块一行：启用 + 排序 + 显示格式 + 主色；页底托盘刷新间隔）
 
 func pageHeader(_ title: String, _ key: String? = nil) -> some View {
     VStack(alignment: .leading, spacing: 2) {
-        Text(title).font(.system(size: 13, weight: .semibold))
-        if let key {
-            Text(key).font(.caption2.monospaced()).foregroundStyle(.secondary)
+        Text(title).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary)
+        if let key, !key.contains(".") {
+            Text(key).font(.caption2).foregroundStyle(.secondary)
         }
     }
     .padding(.bottom, 2)
 }
 
-// MARK: - 托盘页（模块顺序 / 显隐 / 重绘节流）
+func colorSwatch(_ hex: UInt32) -> NSImage {
+    NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
+        NSColor(srgbRed: Double((hex >> 16) & 0xff) / 255, green: Double((hex >> 8) & 0xff) / 255,
+                blue: Double(hex & 0xff) / 255, alpha: 1).setFill()
+        NSBezierPath(ovalIn: rect).fill()
+        return true
+    }
+}
 
-// 顺序编辑模型：up/down 排列 + 显隐开关，写 tray.order 与 module.enabled.*
+// 预置主色板（One Dark 谱系）；「跟随主题」= color 为 nil
+let moduleColorPresets: [(UInt32, String)] = [
+    (0x61afef, "蓝"), (0x56b6c2, "青"), (0x1a7a34, "绿"), (0xe5c07b, "黄"),
+    (0xd19a66, "橙"), (0xe06c75, "红"), (0xc678dd, "紫"), (0xef8fa3, "粉"),
+]
+
+// 顺序编辑模型：up/down 排列 + 行内启用开关（写 module.enabled.*，语义不变）+ 格式与主色
 final class ModuleOrderModel: ObservableObject {
     struct Entry: Identifiable {
         let module: AppSettings.Module
         var visible: Bool
+        var format: AppSettings.DisplayFormat
+        var color: UInt32?
         var id: String { module.rawValue }
         var name: String {
             switch module {
             case .cpu: return "CPU"
-            case .ram: return "内存 RAM"
-            case .net: return "网络 NET"
-            case .load: return "负载 LOAD"
-            case .disk: return "磁盘 DISK"
+            case .ram: return "内存"
+            case .net: return "网络"
+            case .load: return "负载"
+            case .disk: return "磁盘"
             case .gpu: return "GPU"
             case .probe: return "拨测"
             }
@@ -158,18 +134,27 @@ final class ModuleOrderModel: ObservableObject {
     }
 
     @Published var entries: [Entry] {
-        didSet { persist() }
+        didSet { persist(previous: oldValue) }
     }
 
     init() {
         let settings = AppSettings.shared
-        entries = settings.moduleOrder.map { Entry(module: $0, visible: settings.isEnabled($0)) }
+        entries = settings.moduleOrder.map {
+            Entry(module: $0, visible: settings.isEnabled($0), format: settings.format($0), color: settings.colorHex(for: $0))
+        }
     }
 
-    private func persist() {
+    private func persist(previous: [Entry]) {
         let settings = AppSettings.shared
-        settings.moduleOrder = entries.map(\.module)
-        for entry in entries { settings.setEnabled(entry.module, entry.visible) }
+        if entries.map(\.id) != previous.map(\.id) {
+            settings.moduleOrder = entries.map(\.module)
+        }
+        for entry in entries {
+            guard let old = previous.first(where: { $0.id == entry.id }) else { continue }
+            if entry.visible != old.visible { settings.setEnabled(entry.module, entry.visible) }
+            if entry.format != old.format { settings.setFormat(entry.module, entry.format) }
+            if entry.color != old.color { settings.setColorHex(entry.color, for: entry.module) }
+        }
     }
 
     func move(_ entry: Entry, up: Bool) {
@@ -180,32 +165,49 @@ final class ModuleOrderModel: ObservableObject {
     }
 }
 
-struct TrayPage: View {
+private struct ModuleDropDelegate: DropDelegate {
+    let target: String
+    let order: ModuleOrderModel
+    @Binding var draggedModule: String?
+
+    func dropEntered(info: DropInfo) {
+        guard let draggedModule, draggedModule != target,
+              let from = order.entries.firstIndex(where: { $0.id == draggedModule }),
+              let to = order.entries.firstIndex(where: { $0.id == target }) else { return }
+        order.entries.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggedModule = nil
+        return true
+    }
+}
+
+struct TrayModulesPage: View {
     @StateObject private var order = ModuleOrderModel()
+    @State private var draggedModule: String?
     @AppStorage("tray.interval") private var trayInterval = 15
 
     var body: some View {
         Form {
             Section {
-                ForEach(order.entries) { entry in
-                    HStack {
-                        Toggle(entry.name, isOn: binding(for: entry))
-                        Spacer()
-                        Button {
-                            order.move(entry, up: true)
-                        } label: { Image(systemName: "chevron.up") }
-                            .buttonStyle(.plain)
-                            .disabled(order.entries.first?.id == entry.id)
-                        Button {
-                            order.move(entry, up: false)
-                        } label: { Image(systemName: "chevron.down") }
-                            .buttonStyle(.plain)
-                            .disabled(order.entries.last?.id == entry.id)
+                // 单行容器 + 固定 30pt 行高：grouped Form 每行自带上下内边距，逐行放会撑到 41pt
+                VStack(spacing: 0) {
+                    ForEach($order.entries) { $entry in
+                        moduleRow($entry)
+                            .frame(height: 30)
+                            .contentShape(Rectangle())
+                            .onDrop(of: [.text], delegate: ModuleDropDelegate(target: entry.id, order: order, draggedModule: $draggedModule))
+                        if entry.id != order.entries.last?.id { Divider() }
                     }
                 }
             } header: {
-                pageHeader("托盘模块顺序与显隐", "tray.order / module.enabled.*")
+                pageHeader("托盘模块", "tray.order / module.enabled.* / module.format.* / module.color.*")
             }
+            .controlSize(.small)
+            .environment(\.defaultMinListRowHeight, 28)
             Section {
                 HStack {
                     Text("托盘重绘节流")
@@ -222,15 +224,67 @@ struct TrayPage: View {
         }
     }
 
-    private func binding(for entry: ModuleOrderModel.Entry) -> Binding<Bool> {
-        Binding(
-            get: { order.entries.first { $0.id == entry.id }?.visible ?? true },
-            set: {
-                if let index = order.entries.firstIndex(where: { $0.id == entry.id }) {
-                    order.entries[index].visible = $0
+    // 每模块一行 = 启用 + 上下移 + 文字/图形 + 主色；拨测行只有启用 + 排序（无格式与主色）
+    private func moduleRow(_ entry: Binding<ModuleOrderModel.Entry>) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "line.3.horizontal")
+                .foregroundStyle(.secondary)
+                .help("拖动调整顺序")
+                .accessibilityLabel("拖动调整\(entry.wrappedValue.name)顺序")
+                .onDrag {
+                    draggedModule = entry.wrappedValue.id
+                    return NSItemProvider(object: entry.wrappedValue.id as NSString)
+                }
+            Toggle(entry.wrappedValue.name, isOn: entry.visible)
+            Spacer()
+            if entry.wrappedValue.module != .probe && entry.wrappedValue.module != .disk {
+                Picker("显示", selection: entry.format) {
+                    Text("文字").tag(AppSettings.DisplayFormat.text)
+                    Text("图形").tag(AppSettings.DisplayFormat.graphic)
+                }
+                .labelsHidden()
+                .pickerStyle(.segmented)
+                .frame(width: 90)
+            } else {
+                Color.clear.frame(width: 90, height: 1)
+            }
+            colorMenu(entry)
+            Button {
+                order.move(entry.wrappedValue, up: true)
+            } label: { Image(systemName: "chevron.up") }
+                .buttonStyle(.plain)
+                .disabled(order.entries.first?.id == entry.wrappedValue.id)
+            Button {
+                order.move(entry.wrappedValue, up: false)
+            } label: { Image(systemName: "chevron.down") }
+                .buttonStyle(.plain)
+                .disabled(order.entries.last?.id == entry.wrappedValue.id)
+        }
+    }
+
+    private func colorMenu(_ entry: Binding<ModuleOrderModel.Entry>) -> some View {
+        Menu {
+            Button("跟随主题") { entry.wrappedValue.color = nil }
+            ForEach(moduleColorPresets, id: \.0) { hex, name in
+                Button {
+                    entry.wrappedValue.color = hex
+                } label: {
+                    // 原生菜单不渲染 SwiftUI Circle，用位图色块作图标
+                    Label { Text(name) } icon: { Image(nsImage: colorSwatch(hex)) }
+                        .labelStyle(.titleAndIcon)
                 }
             }
-        )
+        } label: {
+            HStack(spacing: 3) {
+                Circle()
+                    .fill(entry.wrappedValue.color.map { Color(hexValue: $0) } ?? Color.secondary)
+                    .frame(width: 9, height: 9)
+                Text(entry.wrappedValue.color.flatMap { color in moduleColorPresets.first { $0.0 == color }?.1 } ?? "跟随主题")
+            }
+        }
+        .frame(width: 130)
+        .accessibilityLabel("\(entry.wrappedValue.name)主色：\(entry.wrappedValue.color.flatMap { color in moduleColorPresets.first { $0.0 == color }?.1 } ?? "跟随主题")")
+        .help("选择主色")
     }
 }
 
@@ -451,11 +505,12 @@ enum SettingsWindowOpener {
         if window == nil {
             let w = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 700, height: 480),
-                styleMask: [.titled, .closable],
+                styleMask: [.titled, .closable, .resizable],
                 backing: .buffered,
                 defer: false
             )
             w.title = "istatus 设置"
+            w.contentMinSize = NSSize(width: 700, height: 400)
             // hosting view 默认按 SwiftUI 理想宽度布局，Form 会撑到窗口外；
             // 四边钉住 contentView 才能让 SwiftUI 拿到真实窗口宽度。
             let host = NSHostingView(rootView: SettingsView())

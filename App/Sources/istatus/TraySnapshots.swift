@@ -2,6 +2,11 @@ import Foundation
 import IstatusCore
 import Probe
 
+func networkRate(_ bytesPerSecond: Double) -> String {
+    let megabytes = bytesPerSecond >= 1_000_000
+    return String(format: "%.1f %@/s", bytesPerSecond / (megabytes ? 1_000_000 : 1_000), megabytes ? "MB" : "KB")
+}
+
 // 每模块托盘快照构建（tray-B-final.html 定稿两行布局）：上行模块名、下行带单位数值、迷你图数据。
 // 曲线取 60s 窗口末 13 点（图宽 36px ÷ 3px/点）；显示格式 text = 不画迷你图（R4 开关照常生效）。
 enum TraySnapshots {
@@ -56,9 +61,9 @@ enum TraySnapshots {
     }
 
     private static func ram() -> TraySnapshot {
-        guard let sample = Shared.ramStore.sample else { return .placeholder("RAM") }
+        guard let sample = Shared.ramStore.sample else { return .placeholder("内存") }
         return TraySnapshot(
-            top: [TraySnapshot.TextPart("RAM", role: .dim)],
+            top: [TraySnapshot.TextPart("内存", role: .dim)],
             bottom: [
                 TraySnapshot.TextPart(String(format: "%.1f", MemoryUsage.gigabytes(sample.usage.used))),
                 TraySnapshot.TextPart("GB", unit: true),
@@ -77,41 +82,29 @@ enum TraySnapshots {
     }
 
     private static func load() -> TraySnapshot {
-        guard let sample = Shared.loadStore.sample else { return .placeholder("LOAD") }
+        guard let sample = Shared.loadStore.sample else { return .placeholder("负载") }
         return TraySnapshot(
-            top: [TraySnapshot.TextPart("LOAD", role: .dim)],
+            top: [TraySnapshot.TextPart("负载", role: .dim)],
             bottom: [TraySnapshot.TextPart(String(format: "%.2f", sample.averages.load1))],
             spark: spark(.load) { .line(tail(Shared.loadStore.series(window: 60).map(\.load1)), filled: false) }
         )
     }
 
     private static func disk() -> TraySnapshot {
-        guard let capacity = Shared.diskStore.capacity else { return .placeholder("DISK") }
-        let pins: TraySnapshot.Spark
-        if let rate = Shared.diskStore.rate {
-            pins = spark(.disk) { .pins(write: rate.writeBytesPerSecond, read: rate.readBytesPerSecond) }
-        } else {
-            pins = .hidden
-        }
+        guard let capacity = Shared.diskStore.capacity else { return .placeholder("磁盘") }
         return TraySnapshot(
-            top: [TraySnapshot.TextPart("DISK", role: .dim)],
+            top: [TraySnapshot.TextPart("磁盘", role: .dim)],
             bottom: [TraySnapshot.TextPart(String(format: "%.0f", capacity.usagePercent)), TraySnapshot.TextPart("%", unit: true)],
-            spark: pins
+            spark: .hidden
         )
     }
 
     private static func net() -> TraySnapshot {
-        guard let rate = Shared.netStore.sample else { return .placeholder("NET") }
+        guard let rate = Shared.netStore.sample else { return .placeholder("网络") }
         let series = Shared.netStore.series(window: 60)
         return TraySnapshot(
-            top: [
-                TraySnapshot.TextPart("NET", role: .dim),
-                TraySnapshot.TextPart(String(format: "↑%.1f", rate.upBytesPerSecond / 1_000_000), role: .up),
-            ],
-            bottom: [
-                TraySnapshot.TextPart(String(format: "↓%.1f", rate.downBytesPerSecond / 1_000_000), role: .down),
-                TraySnapshot.TextPart("MB/s", unit: true),
-            ],
+            top: [TraySnapshot.TextPart("↑ " + networkRate(rate.upBytesPerSecond), role: .up)],
+            bottom: [TraySnapshot.TextPart("↓ " + networkRate(rate.downBytesPerSecond), role: .down)],
             spark: spark(.net) { .dual(up: tail(series.map(\.up)), down: tail(series.map(\.down))) }
         )
     }

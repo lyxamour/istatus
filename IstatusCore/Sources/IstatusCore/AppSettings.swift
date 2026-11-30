@@ -81,6 +81,20 @@ public final class AppSettings {
         defaults.set(format.rawValue, forKey: "module.format.\(module.rawValue)")
     }
 
+    // MARK: 每模块主色（nil = 跟随主题；新键，缺字段即默认）
+
+    public func colorHex(for module: Module) -> UInt32? {
+        guard let raw = defaults.string(forKey: "module.color.\(module.rawValue)") else { return nil }
+        return UInt32(raw, radix: 16)
+    }
+    public func setColorHex(_ hex: UInt32?, for module: Module) {
+        if let hex {
+            defaults.set(String(format: "%06x", hex), forKey: "module.color.\(module.rawValue)")
+        } else {
+            defaults.removeObject(forKey: "module.color.\(module.rawValue)")
+        }
+    }
+
     // MARK: 采样倍率覆盖
 
     /// nil = 自适应三态（常规 ×5 / 省电·电池 ×5 / 空闲 ×15/×30，空闲地板优先于固定倍率），否则固定倍率（1/5/10）。空字符串哨兵存「自适应」。
@@ -99,5 +113,33 @@ public final class AppSettings {
     }
     public func setCurveWindow(_ seconds: TimeInterval) {
         defaults.set(Int(seconds), forKey: "popover.curveWindow")
+    }
+}
+
+/// 双色模块（NET 上/下、DISK 写/读）的次序列色：主色向白（深色底）或向黑（浅色底）混合 70%，
+/// 让暗主色（如 #1a7a34）在深色面板上仍与主色、底色可区分。
+public enum ModuleColor {
+    public static func secondaryVariant(of hex: UInt32, onDark: Bool) -> UInt32 {
+        let (target, t) = (onDark ? 255.0 : 0.0, 0.7)
+        func mix(_ shift: UInt32) -> UInt32 {
+            let c = Double((hex >> shift) & 0xff)
+            return UInt32(c + (target - c) * t + 0.5) << shift
+        }
+        return mix(16) | mix(8) | mix(0)
+    }
+
+    /// WCAG 相对亮度（0 黑 … 1 白）
+    public static func luminance(_ hex: UInt32) -> Double {
+        func channel(_ shift: UInt32) -> Double {
+            let c = Double((hex >> shift) & 0xff) / 255
+            return c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4)
+        }
+        return 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+    }
+
+    /// WCAG 对比度（1…21）
+    public static func contrastRatio(_ a: UInt32, _ b: UInt32) -> Double {
+        let (la, lb) = (luminance(a), luminance(b))
+        return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 }

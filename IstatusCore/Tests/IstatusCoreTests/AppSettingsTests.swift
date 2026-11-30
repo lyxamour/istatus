@@ -165,4 +165,43 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(scheduler.interval(for: .throughput), 8)
         XCTAssertEqual(scheduler.tierHint, "常规档 ×8")
     }
+
+    // 每模块主色：默认 nil（跟随主题）、往返持久、置 nil 清除回跟随主题
+    func testModuleColorDefaultNilAndRoundTrip() {
+        let settings = makeSettings()
+        for module in AppSettings.Module.allCases {
+            XCTAssertNil(settings.colorHex(for: module), "\(module) 默认应跟随主题")
+        }
+        settings.setColorHex(0x61afef, for: .net)
+        settings.setColorHex(0xe06c75, for: .disk)
+        let reloaded = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
+        XCTAssertEqual(reloaded.colorHex(for: .net), 0x61afef)
+        XCTAssertEqual(reloaded.colorHex(for: .disk), 0xe06c75)
+        XCTAssertNil(reloaded.colorHex(for: .cpu)) // 其他模块不受影响
+        reloaded.setColorHex(nil, for: .net)
+        let cleared = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
+        XCTAssertNil(cleared.colorHex(for: .net))
+    }
+
+    // 非法主色值回退跟随主题；次序列色深色底偏亮、浅色底偏暗
+    func testModuleColorInvalidAndSecondaryVariant() {
+        let settings = makeSettings()
+        settings.defaults.set("zzzzzz", forKey: "module.color.cpu")
+        XCTAssertNil(settings.colorHex(for: .cpu))
+        let primary = UInt32(0x61afef)
+        XCTAssertGreaterThan(ModuleColor.secondaryVariant(of: primary, onDark: true) & 0xff, primary & 0xff)
+        XCTAssertLessThan(ModuleColor.secondaryVariant(of: primary, onDark: false) & 0xff, primary & 0xff)
+    }
+
+    // 用户指定绿 #1a7a34：深色面板与浅色菜单栏上，下行色对底色、对上行色的对比度都 ≥ 3:1
+    func testSecondaryVariantContrastForDarkGreen() {
+        let primary = UInt32(0x1a7a34)
+        for (background, onDark) in [(OneDark.background, true), (UInt32(0xffffff), false)] {
+            let secondary = ModuleColor.secondaryVariant(of: primary, onDark: onDark)
+            let vsBackground = ModuleColor.contrastRatio(secondary, background)
+            let vsPrimary = ModuleColor.contrastRatio(secondary, primary)
+            XCTAssertGreaterThanOrEqual(vsBackground, 3, String(format: "onDark=%d secondary=%06x vsBackground=%.2f", onDark ? 1 : 0, secondary, vsBackground))
+            XCTAssertGreaterThanOrEqual(vsPrimary, 3, String(format: "onDark=%d secondary=%06x vsPrimary=%.2f", onDark ? 1 : 0, secondary, vsPrimary))
+        }
+    }
 }

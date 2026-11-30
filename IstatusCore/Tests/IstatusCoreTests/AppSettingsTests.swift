@@ -204,4 +204,31 @@ final class AppSettingsTests: XCTestCase {
             XCTAssertGreaterThanOrEqual(vsPrimary, 3, String(format: "onDark=%d secondary=%06x vsPrimary=%.2f", onDark ? 1 : 0, secondary, vsPrimary))
         }
     }
+
+    // 托盘文字：One Dark 黄在浅色菜单栏、暗绿在深色菜单栏都调到 ≥ 4.5:1；已达标色原样返回
+    func testReadableTrayColor() {
+        let yellow = ModuleColor.readable(OneDark.yellow, on: ModuleColor.menuBarLight, minimum: 4.5)
+        XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(yellow, ModuleColor.menuBarLight), 4.5, String(format: "%06x", yellow))
+        XCTAssertLessThan(yellow & 0xff, OneDark.yellow & 0xff) // 向黑调整
+        let green = ModuleColor.readable(0x1a7a34, on: ModuleColor.menuBarDark, minimum: 4.5)
+        XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(green, ModuleColor.menuBarDark), 4.5, String(format: "%06x", green))
+        XCTAssertGreaterThan(green & 0xff, 0x34) // 向白调整
+        XCTAssertEqual(ModuleColor.readable(OneDark.yellow, on: ModuleColor.menuBarDark, minimum: 4.5), OneDark.yellow)
+    }
+
+    // 托盘上/下行（文字 4.5、曲线 3）：One Dark 黄/绿在浅、深菜单栏上对比度达标且 OKLab ΔE ≥ 0.10；预置 #1a7a34 调整后色相不变
+    func testReadableTrayPairDistinct() {
+        for bg in [ModuleColor.menuBarLight, ModuleColor.menuBarDark] {
+            for minimum in [4.5, 3] {
+                let (up, down) = ModuleColor.readablePair(OneDark.yellow, OneDark.green, on: bg, minimum: minimum)
+                let info = String(format: "bg=%06x min=%.1f up=%06x down=%06x ΔE=%.3f", bg, minimum, up, down, ModuleColor.deltaE(up, down))
+                XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(up, bg), minimum, info)
+                XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(down, bg), minimum, info)
+                XCTAssertGreaterThanOrEqual(ModuleColor.deltaE(up, down), 0.10, info)
+            }
+            let preset = ModuleColor.readable(0x1a7a34, on: bg, minimum: 4.5)
+            let hueShift = abs(ModuleColor.oklch(preset).h - ModuleColor.oklch(0x1a7a34).h) * 180 / .pi
+            XCTAssertLessThan(hueShift, 2, String(format: "%06x", preset))
+        }
+    }
 }

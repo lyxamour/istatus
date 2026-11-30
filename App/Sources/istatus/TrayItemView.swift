@@ -1,7 +1,7 @@
 import AppKit
 import IstatusCore
 
-// 托盘两行菜单栏项（tray-B-final.html 定稿）：左迷你图 + 右两行文字（上行模块名 9px、下行带单位数值 11px）。
+// 托盘两行菜单栏项（tray-B-final.html 定稿）：左迷你图 + 右两行文字（上行模块名 9px、下行带单位数值 11px，均为粗体）。
 // 轻量 NSView 自绘，不用 SwiftUI hosting（内存预算）；只在 apply(新快照) 时 needsDisplay 重绘，无常驻定时器。
 final class TrayItemView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -10,7 +10,7 @@ final class TrayItemView: NSView {
     // 模块主色（设置页可配，nil = 跟随主题）：有值时曲线/色块/文字按主色，双色模块次序列取亮度派生变体
     var moduleAccent: NSColor?
     private static let sparkHeight: CGFloat = 17
-    private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+    private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold)
 
     func apply(_ snap: TraySnapshot) {
         snapshot = snap
@@ -72,17 +72,17 @@ final class TrayItemView: NSView {
             let color: NSColor
             switch (part.role, part.isUnit) {
             case (.dim, _):
-                font = NSFont.systemFont(ofSize: 9)
+                font = NSFont.systemFont(ofSize: 9, weight: .bold)
                 color = NSColor.labelColor.withAlphaComponent(0.62)
             case (_, true):
-                font = NSFont.systemFont(ofSize: 10)
+                font = NSFont.systemFont(ofSize: 10, weight: .bold)
                 color = NSColor.labelColor.withAlphaComponent(0.7)
             case (.up, false), (.down, false):
                 font = Self.valueFont
-                color = sparkColor(part.role)
+                color = trayColor(part.role, minimum: 4.5)
             default:
                 font = Self.valueFont
-                color = moduleAccent ?? .labelColor
+                color = moduleAccent.map { readable($0) } ?? .labelColor
             }
             // 行高压到字号（9/11px），两行 + 1px 间距控制在菜单栏 24px 内
             let para = NSMutableParagraphStyle()
@@ -108,6 +108,21 @@ final class TrayItemView: NSView {
     }
     private var isDark: Bool {
         NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    }
+
+    // 托盘显示色：按本视图（菜单栏）外观取底色，不足 minimum（文字 4.5、曲线/色点 3）时保持色相调亮度（面板不走此路径）
+    private var menuBarBackground: UInt32 {
+        effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? ModuleColor.menuBarDark : ModuleColor.menuBarLight
+    }
+
+    private func readable(_ color: NSColor, minimum: Double = 4.5) -> NSColor {
+        hex(ModuleColor.readable(color.rgbHex, on: menuBarBackground, minimum: minimum))
+    }
+
+    // 上/下行成对取色：两色并排显示，除对比度外还保证 OKLab ΔE ≥ 0.10
+    private func trayColor(_ role: TraySnapshot.Role, minimum: Double) -> NSColor {
+        let pair = ModuleColor.readablePair(sparkColor(.up).rgbHex, sparkColor(.down).rgbHex, on: menuBarBackground, minimum: minimum)
+        return hex(role == .up ? pair.0 : pair.1)
     }
 
     private func sparkColor(_ role: TraySnapshot.Role) -> NSColor {
@@ -170,10 +185,10 @@ final class TrayItemView: NSView {
         case .hidden:
             break
         case .line(let data, let filled):
-            drawSeries(data, rect: rect, color: accentColor, filled: filled)
+            drawSeries(data, rect: rect, color: readable(accentColor, minimum: 3), filled: filled)
         case .dual(let up, let down):
-            drawSeries(up, rect: rect, color: sparkColor(.up), filled: false)
-            drawSeries(down, rect: rect, color: sparkColor(.down), filled: false)
+            drawSeries(up, rect: rect, color: trayColor(.up, minimum: 3), filled: false)
+            drawSeries(down, rect: rect, color: trayColor(.down, minimum: 3), filled: false)
         case .blocks(let fraction):
             drawBlocks(fraction, in: rect)
         case .bar(let fraction):
@@ -265,8 +280,8 @@ final class TrayItemView: NSView {
             color.setFill()
             NSBezierPath(roundedRect: NSRect(x: x, y: rect.midY - 1, width: width, height: 2), xRadius: 1, yRadius: 1).fill()
         }
-        pin(write, x: rect.minX, color: sparkColor(.up))
-        pin(read, x: rect.minX + 20, color: sparkColor(.down)) // 主色模式下读针 = 亮度派生变体
+        pin(write, x: rect.minX, color: trayColor(.up, minimum: 3))
+        pin(read, x: rect.minX + 20, color: trayColor(.down, minimum: 3)) // 主色模式下读针 = 亮度派生变体
     }
 
     // 拨测块：状态色点（灰/绿/黄/红，同 ProbePanel 三色）+ 延迟文字
@@ -282,14 +297,14 @@ final class TrayItemView: NSView {
         let displayColor = moduleAccent ?? color
         let dotR: CGFloat = 2.5
         let y = rect.midY
-        displayColor.setFill()
+        readable(displayColor, minimum: 3).setFill()
         NSBezierPath(ovalIn: NSRect(x: rect.minX, y: y - dotR, width: dotR * 2, height: dotR * 2)).fill()
         let para = NSMutableParagraphStyle()
         para.minimumLineHeight = 11
         para.maximumLineHeight = 11
         NSAttributedString(string: text, attributes: [
             .font: Self.valueFont,
-            .foregroundColor: displayColor,
+            .foregroundColor: readable(displayColor),
             .paragraphStyle: para,
         ]).draw(at: NSPoint(x: rect.minX + dotR * 2 + 3, y: rect.minY))
     }
@@ -304,7 +319,7 @@ private extension NSColor {
                        blue: Double(hex & 0xff) / 255, alpha: 1)
     }
 
-    private var rgbHex: UInt32 {
+    var rgbHex: UInt32 {
         let c = usingColorSpace(.sRGB) ?? self
         return (UInt32(round(c.redComponent * 255)) << 16) | (UInt32(round(c.greenComponent * 255)) << 8) | UInt32(round(c.blueComponent * 255))
     }

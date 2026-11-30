@@ -142,4 +142,85 @@ public enum ModuleColor {
         let (la, lb) = (luminance(a), luminance(b))
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
+
+    /// 菜单栏底色（对比度计算用）：浅色取实测菜单栏最暗档 #e3e6e7（logs/r25/before-tray.png 采样）；
+    /// 深色无法在不改系统外观的前提下实测，取保守典型值 #333333。
+    public static let menuBarLight = UInt32(0xe3e6e7)
+    public static let menuBarDark = UInt32(0x333333)
+
+    /// 托盘显示色：对比度已达标原样返回；否则在 OKLCH 中保持色相与彩度、把亮度 L 每步 0.01 推离底色
+    /// （超出 sRGB 色域时只降彩度），直到 ≥ minimum。向黑/白混合会同时压低彩度，黄绿会收敛成同一种橄榄色。
+    public static func readable(_ hex: UInt32, on background: UInt32, minimum: Double) -> UInt32 {
+        let step = luminance(background) > 0.18 ? -0.01 : 0.01
+        var (l, c, h) = oklch(hex)
+        var out = hex
+        while contrastRatio(out, background) < minimum && l + step > 0 && l + step < 1 {
+            l += step
+            out = fromOKLCH(l, c, h)
+        }
+        return out
+    }
+
+    /// 双色（上/下行）托盘显示色：各自取 readable；OKLab ΔE 仍 < minimumDelta 时，把离底色更远的一色
+    /// 继续沿亮度推离底色（对比度只增不减），直到两色可区分。
+    public static func readablePair(_ first: UInt32, _ second: UInt32, on background: UInt32,
+                                    minimum: Double, minimumDelta: Double = 0.10) -> (UInt32, UInt32) {
+        var (a, b) = (readable(first, on: background, minimum: minimum), readable(second, on: background, minimum: minimum))
+        let light = luminance(background) > 0.18
+        let moveSecond = light ? oklch(b).l <= oklch(a).l : oklch(b).l >= oklch(a).l
+        var (l, c, h) = oklch(moveSecond ? b : a)
+        let step = light ? -0.01 : 0.01
+        while deltaE(a, b) < minimumDelta && l + step > 0 && l + step < 1 {
+            l += step
+            if moveSecond { b = fromOKLCH(l, c, h) } else { a = fromOKLCH(l, c, h) }
+        }
+        return (a, b)
+    }
+
+    // MARK: OKLab（Björn Ottosson, https://bottosson.github.io/posts/oklab/）
+
+    private static func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+    private static func gamma(_ c: Double) -> Double { c <= 0.0031308 ? 12.92 * c : 1.055 * pow(c, 1 / 2.4) - 0.055 }
+
+    public static func oklab(_ hex: UInt32) -> (l: Double, a: Double, b: Double) {
+        let r = linear(Double((hex >> 16) & 0xff) / 255)
+        let g = linear(Double((hex >> 8) & 0xff) / 255)
+        let bl = linear(Double(hex & 0xff) / 255)
+        let l = cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl)
+        let m = cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl)
+        let s = cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl)
+        return (0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+                1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+                0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s)
+    }
+
+    /// OKLab 欧氏距离 ΔEOK（CSS Color 4 取 0.02 为 JND）
+    public static func deltaE(_ x: UInt32, _ y: UInt32) -> Double {
+        let (p, q) = (oklab(x), oklab(y))
+        return ((p.l - q.l) * (p.l - q.l) + (p.a - q.a) * (p.a - q.a) + (p.b - q.b) * (p.b - q.b)).squareRoot()
+    }
+
+    static func oklch(_ hex: UInt32) -> (l: Double, c: Double, h: Double) {
+        let p = oklab(hex)
+        return (p.l, (p.a * p.a + p.b * p.b).squareRoot(), atan2(p.b, p.a))
+    }
+
+    /// OKLCH → sRGB hex；超出色域时保持 L、h，每步降彩度 0.002 直到落入色域
+    static func fromOKLCH(_ lightness: Double, _ chroma: Double, _ hue: Double) -> UInt32 {
+        var c = chroma
+        while true {
+            let (a, b) = (c * cos(hue), c * sin(hue))
+            let l = pow(lightness + 0.3963377774 * a + 0.2158037573 * b, 3)
+            let m = pow(lightness - 0.1055613458 * a - 0.0638541728 * b, 3)
+            let s = pow(lightness - 0.0894841775 * a - 1.2914855480 * b, 3)
+            let rgb = [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                       -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                       -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s]
+            if c > 0 && rgb.contains(where: { $0 < -1e-6 || $0 > 1 + 1e-6 }) {
+                c = max(0, c - 0.002)
+                continue
+            }
+            return rgb.reduce(UInt32(0)) { ($0 << 8) | UInt32((gamma(min(1, max(0, $1))) * 255).rounded()) }
+        }
+    }
 }

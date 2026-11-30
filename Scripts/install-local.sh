@@ -33,4 +33,13 @@ xattr -w "$marker" istatus "$stage/istatus.app"
 if [ -e "$target" ]; then mv "$target" "$backup"; fi
 mv "$stage/istatus.app" "$target"
 rm -rf -- "$backup"
+# 结束正在运行的旧版本：只认可执行路径正好是安装目标的 istatus 进程；SIGTERM 不需要自动化授权（AppleScript quit 会弹 TCC 提示）
+exe="$target/Contents/MacOS/istatus"
+for pid in $(pgrep -x istatus || :); do
+    [ "$(ps -o comm= -p "$pid" 2>/dev/null || :)" = "$exe" ] || continue
+    echo "结束旧进程 $pid"
+    kill -TERM "$pid" 2>/dev/null || continue
+    for _ in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+    if kill -0 "$pid" 2>/dev/null; then echo "旧进程 $pid 5 秒内未退出" >&2; exit 1; fi
+done
 open "$target"

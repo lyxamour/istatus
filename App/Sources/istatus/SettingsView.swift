@@ -97,13 +97,23 @@ func pageHeader(_ title: String, _ key: String? = nil) -> some View {
     .padding(.bottom, 2)
 }
 
-func colorSwatch(_ hex: UInt32) -> NSImage {
-    NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
+// hex == nil：「跟随主题」用空心灰环
+func colorSwatch(_ hex: UInt32?) -> NSImage {
+    let image = NSImage(size: NSSize(width: 10, height: 10), flipped: false) { rect in
+        guard let hex else {
+            NSColor.secondaryLabelColor.setStroke()
+            let ring = NSBezierPath(ovalIn: rect.insetBy(dx: 1, dy: 1))
+            ring.lineWidth = 1.5
+            ring.stroke()
+            return true
+        }
         NSColor(srgbRed: Double((hex >> 16) & 0xff) / 255, green: Double((hex >> 8) & 0xff) / 255,
                 blue: Double(hex & 0xff) / 255, alpha: 1).setFill()
         NSBezierPath(ovalIn: rect).fill()
         return true
     }
+    image.isTemplate = false
+    return image
 }
 
 // 预置主色板（One Dark 谱系）；「跟随主题」= color 为 nil
@@ -111,6 +121,43 @@ let moduleColorPresets: [(UInt32, String)] = [
     (0x61afef, "蓝"), (0x56b6c2, "青"), (0x1a7a34, "绿"), (0xe5c07b, "黄"),
     (0xd19a66, "橙"), (0xe06c75, "红"), (0xc678dd, "紫"), (0xef8fa3, "粉"),
 ]
+
+// SwiftUI Menu 在 macOS 上点开时才临时生成 NSMenu，菜单项图标实机不显示；
+// 直接用 NSPopUpButton，NSMenuItem.image 按原色绘制非模板位图
+struct ColorPopUp: NSViewRepresentable {
+    @Binding var color: UInt32?
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSPopUpButton {
+        let button = NSPopUpButton(frame: .zero, pullsDown: false)
+        button.controlSize = .small
+        button.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        for (hex, name) in [(UInt32?.none, "跟随主题")] + moduleColorPresets.map({ (Optional($0.0), $0.1) }) {
+            let item = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            item.image = colorSwatch(hex)
+            button.menu?.addItem(item)
+        }
+        button.target = context.coordinator
+        button.action = #selector(Coordinator.changed(_:))
+        return button
+    }
+
+    func updateNSView(_ button: NSPopUpButton, context: Context) {
+        context.coordinator.parent = self
+        // 0 =「跟随主题」；不在预置里的颜色同样落到 0，与旧标签显示一致
+        button.selectItem(at: color.flatMap { c in moduleColorPresets.firstIndex { $0.0 == c }.map { $0 + 1 } } ?? 0)
+    }
+
+    final class Coordinator: NSObject {
+        var parent: ColorPopUp
+        init(_ parent: ColorPopUp) { self.parent = parent }
+        @objc func changed(_ sender: NSPopUpButton) {
+            let index = sender.indexOfSelectedItem
+            parent.color = index <= 0 ? nil : moduleColorPresets[index - 1].0
+        }
+    }
+}
 
 // 顺序编辑模型：up/down 排列 + 行内启用开关（写 module.enabled.*，语义不变）+ 格式与主色
 final class ModuleOrderModel: ObservableObject {
@@ -263,25 +310,7 @@ struct TrayModulesPage: View {
     }
 
     private func colorMenu(_ entry: Binding<ModuleOrderModel.Entry>) -> some View {
-        Menu {
-            Button("跟随主题") { entry.wrappedValue.color = nil }
-            ForEach(moduleColorPresets, id: \.0) { hex, name in
-                Button {
-                    entry.wrappedValue.color = hex
-                } label: {
-                    // 原生菜单不渲染 SwiftUI Circle，用位图色块作图标
-                    Label { Text(name) } icon: { Image(nsImage: colorSwatch(hex)) }
-                        .labelStyle(.titleAndIcon)
-                }
-            }
-        } label: {
-            HStack(spacing: 3) {
-                Circle()
-                    .fill(entry.wrappedValue.color.map { Color(hexValue: $0) } ?? Color.secondary)
-                    .frame(width: 9, height: 9)
-                Text(entry.wrappedValue.color.flatMap { color in moduleColorPresets.first { $0.0 == color }?.1 } ?? "跟随主题")
-            }
-        }
+        ColorPopUp(color: entry.color)
         .frame(width: 130)
         .accessibilityLabel("\(entry.wrappedValue.name)主色：\(entry.wrappedValue.color.flatMap { color in moduleColorPresets.first { $0.0 == color }?.1 } ?? "跟随主题")")
         .help("选择主色")

@@ -267,10 +267,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if let existing = popoverModules.firstIndex(of: module) { index = existing }
         else {
             let popover = NSPopover()
-            popover.contentSize = NSSize(width: 300, height: 420)
             popover.behavior = .transient
             popover.delegate = self
-            popover.contentViewController = NSHostingController(rootView: PopoverRoot(module: module))
+            // 首展前预排版取实际高度：contentSize 占位过高时窗口首展后按底边收缩，顶边悬空。
+            let hosting = NSHostingController(rootView: PopoverRoot(module: module))
+            popover.contentViewController = hosting
+            popover.contentSize = hosting.view.fittingSize
             popovers.append(popover)
             popoverModules.append(module)
             index = popovers.count - 1

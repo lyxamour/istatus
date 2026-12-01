@@ -73,16 +73,16 @@ final class TrayItemView: NSView {
             switch (part.role, part.isUnit) {
             case (.dim, _):
                 font = NSFont.systemFont(ofSize: 9, weight: .bold)
-                color = NSColor.labelColor.withAlphaComponent(0.62)
+                color = readableLabel(alpha: 0.62)
             case (_, true):
                 font = NSFont.systemFont(ofSize: 10, weight: .bold)
-                color = NSColor.labelColor.withAlphaComponent(0.7)
+                color = readableLabel(alpha: 0.7)
             case (.up, false), (.down, false):
                 font = Self.valueFont
-                color = trayColor(part.role, minimum: 4.5)
+                color = trayColor(part.role, minimum: ModuleColor.trayTextMinimum)
             default:
                 font = Self.valueFont
-                color = moduleAccent.map { readable($0) } ?? .labelColor
+                color = moduleAccent.map { readable($0) } ?? readableLabel(alpha: 1)
             }
             // 行高压到字号（9/11px），两行 + 1px 间距控制在菜单栏 24px 内
             let para = NSMutableParagraphStyle()
@@ -110,13 +110,25 @@ final class TrayItemView: NSView {
         NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
-    // 托盘显示色：按本视图（菜单栏）外观取底色，不足 minimum（文字 4.5、曲线/色点 3）时保持色相调亮度（面板不走此路径）
+    // 托盘显示色：按本视图（菜单栏）外观 + 显示模式取稿参照底色（合并模式叠 12% 灰），
+    // 不足 minimum（文字 4.6、曲线/色点 3）时保持色相调亮度（面板不走此路径）
     private var menuBarBackground: UInt32 {
-        effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? ModuleColor.menuBarDark : ModuleColor.menuBarLight
+        ModuleColor.trayBackground(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
+                                   combined: AppSettings.shared.barMode == .combined)
     }
 
-    private func readable(_ color: NSColor, minimum: Double = 4.5) -> NSColor {
+    private func readable(_ color: NSColor, minimum: Double = ModuleColor.trayTextMinimum) -> NSColor {
         hex(ModuleColor.readable(color.rgbHex, on: menuBarBackground, minimum: minimum))
+    }
+
+    // 系统标签色（按本视图外观解析）乘 alpha 合成到参照底色后再过可读性校正
+    private func readableLabel(alpha: Double) -> NSColor {
+        var label = NSColor.black
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            label = NSColor.labelColor.usingColorSpace(.sRGB) ?? .black
+        }
+        let shown = ModuleColor.composite(label.rgbHex, alpha: alpha * label.alphaComponent, over: menuBarBackground)
+        return hex(ModuleColor.readable(shown, on: menuBarBackground, minimum: ModuleColor.trayTextMinimum))
     }
 
     // 上/下行成对取色：两色并排显示，除对比度外还保证 OKLab ΔE ≥ 0.10
@@ -152,8 +164,9 @@ final class TrayItemView: NSView {
         }
     }
 
+    // 中性色（RAM 块阵 / GPU 细条）同文字门槛 4.6（稿：#8c8878 → #706d60）
     private var neutralColor: NSColor {
-        moduleAccent ?? (trayPalette.map { hex($0.foreground) } ?? (isDark ? hex(OneDark.foreground) : hex(0x8c8878)))
+        readable(moduleAccent ?? (trayPalette.map { hex($0.foreground) } ?? (isDark ? hex(OneDark.foreground) : hex(0x8c8878))))
     }
 
     private var accentColor: NSColor {

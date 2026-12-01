@@ -218,6 +218,62 @@ public struct MenuBarConfig: Codable, Equatable {
         guard let i = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[i].blocks.insert(items[i].blocks.remove(at: from), at: to)
     }
+
+    /// 编辑一个展示块，改完按 DisplayBlock.normalized 规整；换指标时下拉规则同 addBlock。
+    public mutating func updateBlock(id: UUID, in itemID: UUID, _ edit: (inout DisplayBlock) -> Void) {
+        guard let i = items.firstIndex(where: { $0.id == itemID }),
+              let j = items[i].blocks.firstIndex(where: { $0.id == id }) else { return }
+        let old = items[i].blocks[j]
+        var block = old
+        edit(&block)
+        items[i].blocks[j] = block.normalized(from: old)
+        let module = block.metric.module
+        if module != old.metric.module, !items[i].dropdown.contains(where: { $0.module == module }),
+           let first = DropdownSection.first(of: module) {
+            items[i].dropdown.append(first)
+        }
+    }
+
+    /// 下拉分区开关：开 = 追加到末尾（已开不变），关 = 移除。
+    public mutating func setSection(_ section: DropdownSection, enabled: Bool, in itemID: UUID) {
+        guard let i = items.firstIndex(where: { $0.id == itemID }) else { return }
+        if !enabled {
+            items[i].dropdown.removeAll { $0 == section }
+        } else if !items[i].dropdown.contains(section) {
+            items[i].dropdown.append(section)
+        }
+    }
+
+    public mutating func moveSection(in itemID: UUID, from: Int, to: Int) {
+        guard let i = items.firstIndex(where: { $0.id == itemID }) else { return }
+        items[i].dropdown.insert(items[i].dropdown.remove(at: from), at: to)
+    }
+}
+
+extension DisplayBlock {
+    /// 字号范围：两行（文案 fontSize−2 + 读数 fontSize + 1px 间距）须放进 24px 菜单栏，上限 12。
+    public static let fontSizeRange = 8...12
+    /// 固定宽度范围（0 = 自动）；非 0 时不小于 24，避免过窄只剩省略号。
+    public static let widthRange = 0...160
+    public static let minFixedWidth = 24
+
+    /// 规整编辑结果：形式限于指标支持的形式（否则用文字），字号、宽度夹到范围；
+    /// 换指标时，文案仍是旧默认文案则换成新默认文案，拨测目标随指标补上或清掉。
+    public func normalized(from old: DisplayBlock) -> DisplayBlock {
+        var block = self
+        if !metric.forms.contains(form) { block.form = .text }
+        block.fontSize = min(max(fontSize, Self.fontSizeRange.lowerBound), Self.fontSizeRange.upperBound)
+        block.width = width <= 0 ? 0 : min(max(width, Self.minFixedWidth), Self.widthRange.upperBound)
+        if metric != old.metric {
+            if label == old.metric.defaultLabel { block.label = metric.defaultLabel }
+            if metric.module == .probe {
+                if block.probe == nil { block.probe = ProbeTarget(host: ProbeTarget.defaultTargets[0].host) }
+            } else {
+                block.probe = nil
+            }
+        }
+        return block
+    }
 }
 
 extension AppSettings {

@@ -72,6 +72,7 @@ struct SettingsView: View {
             sidebar
             Group {
                 switch page {
+                case .menuBar: MenuBarPage()
                 case .general: GeneralPage(order: order)
                 case .schedule: SchedulePage()
                 case .module(let module): ModulePage(order: order, module: module)
@@ -91,9 +92,9 @@ struct SettingsView: View {
     private var sidebar: some View {
         let pages = SettingsPage.sidebar(order: order.entries.map(\.module))
         return VStack(spacing: 4) {
-            ForEach(pages.prefix(2), id: \.self) { sideButton($0) }
+            ForEach(pages.prefix(3), id: \.self) { sideButton($0) }
             Rectangle().fill(Color.gray.opacity(0.3)).frame(width: 30, height: 1).padding(.vertical, 4)
-            ForEach(pages.dropFirst(2).dropLast(), id: \.self) { sideButton($0) }
+            ForEach(pages.dropFirst(3).dropLast(), id: \.self) { sideButton($0) }
             Rectangle().fill(Color.gray.opacity(0.3)).frame(width: 30, height: 1).padding(.vertical, 4)
             ForEach(pages.suffix(1), id: \.self) { sideButton($0) }
             Spacer()
@@ -142,6 +143,7 @@ struct SettingsView: View {
 extension SettingsPage {
     var symbol: String {
         switch self {
+        case .menuBar: return "menubar.rectangle"
         case .general: return "gearshape"
         case .schedule: return "timer"
         case .module(let module):
@@ -160,6 +162,7 @@ extension SettingsPage {
 
     var identifier: String {
         switch self {
+        case .menuBar: return "menubar"
         case .general: return "general"
         case .schedule: return "schedule"
         case .module(let module): return module.rawValue

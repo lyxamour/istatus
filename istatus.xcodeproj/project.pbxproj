@@ -16,6 +16,7 @@
 		7BB831C0DC2E6E3C964EC7B6 /* Disk in Frameworks */ = {isa = PBXBuildFile; productRef = 179E9E284017478469C70E4D /* Disk */; };
 		7FBB2D1910AD056908538785 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 588EB993EDFB238ED6BEB523 /* Assets.xcassets */; };
 		85AFCF23619EE5DACC6F20DF /* CPU in Frameworks */ = {isa = PBXBuildFile; productRef = 747304ECCA3A6F4FD570A9B6 /* CPU */; };
+		95248C14E1142B279FC7ED46 /* MenuBarPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A7686ABF6E735C8574C5A60 /* MenuBarPage.swift */; };
 		9C667D15EB83512AC5447D4C /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 87FC3DB5E10D5C56DCF5357A /* Sparkle */; };
 		AB7D51B7BD39839ED8D7945E /* Load in Frameworks */ = {isa = PBXBuildFile; productRef = 102B5EE0DD70E59A3E7B316B /* Load */; };
 		B6228C99783D34DF71333143 /* TrayItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDF934778D055D5AA38E67A9 /* TrayItemView.swift */; };
@@ -41,6 +42,7 @@
 		39BD3FA888670C76E9B18AD4 /* TraySnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraySnapshots.swift; sourceTree = "<group>"; };
 		588EB993EDFB238ED6BEB523 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		66C18F010E7EA90FF794895B /* RAM */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RAM; path = Modules/RAM; sourceTree = SOURCE_ROOT; };
+		7A7686ABF6E735C8574C5A60 /* MenuBarPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPage.swift; sourceTree = "<group>"; };
 		81FED2232FA3A9403C154346 /* StatusBarUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarUITests.swift; sourceTree = "<group>"; };
 		92D2110355ED8F111E00107F /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		97FB7F7F01EC7C0255D4E709 /* Net */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Net; path = Modules/Net; sourceTree = SOURCE_ROOT; };
@@ -114,6 +116,7 @@
 			children = (
 				588EB993EDFB238ED6BEB523 /* Assets.xcassets */,
 				92D2110355ED8F111E00107F /* main.swift */,
+				7A7686ABF6E735C8574C5A60 /* MenuBarPage.swift */,
 				FBB0B63B9742769100D0906A /* SettingsView.swift */,
 				1B59257541A6A7EBCDCDDE47 /* SparkleUpdater.swift */,
 				FDF934778D055D5AA38E67A9 /* TrayItemView.swift */,
@@ -242,6 +245,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				95248C14E1142B279FC7ED46 /* MenuBarPage.swift in Sources */,
 				40DCE9A791A50770389E95D2 /* SettingsView.swift in Sources */,
 				62C00FE6380A6B7F4D057E27 /* SparkleUpdater.swift in Sources */,
 				B6228C99783D34DF71333143 /* TrayItemView.swift in Sources */,

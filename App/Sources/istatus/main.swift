@@ -237,8 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func refreshMenuBar(module: AppSettings.Module? = nil, force: Bool = false) {
         guard module == nil, let item = statusItem, let button = item.button else { return }
-        let order: [AppSettings.Module] = AppSettings.shared.moduleOrder
-        let modules = order.filter { enabledModules.contains($0) }
+        let modules = MenuBarLayout.modules(order: AppSettings.shared.moduleOrder, enabled: enabledModules)
         let snapshots = Dictionary(uniqueKeysWithValues: modules.map { ($0, TraySnapshots.snapshot(for: $0)) })
         if !force, snapshots == lastSnapshots, modules == displayedModules.map({ $0.0 }) { return }
         lastSnapshots = snapshots

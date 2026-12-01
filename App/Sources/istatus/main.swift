@@ -917,12 +917,13 @@ final class ThemeManager: ObservableObject {
     }
 }
 
-// 比例着色：阈值设置页可配（默认 50/80 与现行为一致）。
+// 比例着色：阈值设置页可配（默认 50/80 与现行为一致）；三档颜色跟当前主题色板。
 func usageTint(_ percent: Double) -> UsagePalette {
     usagePalette(
         percent,
         medium: Double(AppSettings.shared.warningThreshold),
-        high: Double(AppSettings.shared.criticalThreshold)
+        high: Double(AppSettings.shared.criticalThreshold),
+        palette: ThemeManager.shared.palette
     )
 }
 

@@ -9,7 +9,7 @@ BUILD_DEBUG_DIR ?= $(CURDIR)/build/debug
 MODULES := CPU RAM Net Load Disk GPU Probe
 
 build:
-	xcodebuild -project "$(CURDIR)/istatus.xcodeproj" -scheme istatus -configuration Debug -derivedDataPath "$(BUILD_DEBUG_DIR)/DerivedData" -destination 'generic/platform=macOS' CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES build
+	CONFIGURATION=Debug "$(BUILD_SCRIPT)" "$(BUILD_DEBUG_DIR)"
 
 test:
 	@set -e; \

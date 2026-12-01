@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<!-- PROTOTYPE (throwaway) — istatus v1 菜单栏+popover UI 原型，三变体经 ?variant= 切换，回答「长什么样」，不进产品代码 -->
+<html lang="zh-SG">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>istatus v1 UI 原型</title>
+<style>
+  :root { --bg:#f5f5f7; --panel:#fff; --text:#1d1d1f; --muted:#86868b; --accent:#0a84ff; --line:#e5e5ea; }
+  * { box-sizing:border-box; margin:0; }
+  body { font-family:-apple-system,"PingFang SC",sans-serif; background:var(--bg); color:var(--text); padding-bottom:90px; }
+  .stage { max-width:860px; margin:0 auto; padding:32px 16px; }
+  .q { color:var(--muted); font-size:13px; margin:6px 0 18px; }
+
+  /* ===== macOS 菜单栏模拟 ===== */
+  .menubar { background:rgba(28,28,30,.92); color:#e8e8ed; height:26px; display:flex; align-items:center; padding:0 12px; font-size:12.5px; border-radius:6px; justify-content:space-between; }
+  .menubar .sys { display:flex; gap:14px; opacity:.85; }
+  .menubar .items { display:flex; gap:14px; align-items:center; }
+  .mitem { padding:2px 6px; border-radius:4px; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:5px; }
+  .mitem:hover, .mitem.active { background:rgba(255,255,255,.14); }
+  .mitem .spark { display:inline-block; width:34px; height:12px; vertical-align:-2px; }
+  .bar7 { display:inline-block; width:26px; height:11px; background:#2c2c2e; border-radius:2px; vertical-align:-2px; position:relative; overflow:hidden; }
+  .bar7 i { position:absolute; left:0; top:0; bottom:0; background:#32d74b; }
+
+  /* ===== popover 模拟 ===== */
+  .pop-wrap { margin-top:14px; display:flex; }
+  .pop { background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:0 10px 34px rgba(0,0,0,.16); padding:16px 18px; width:100%; max-width:430px; }
+  .pop h3 { font-size:13px; color:var(--muted); font-weight:600; margin-bottom:10px; display:flex; justify-content:space-between; }
+  .pop h3 .switcher { display:inline-flex; border:1px solid var(--line); border-radius:6px; overflow:hidden; }
+  .pop h3 .switcher span { padding:2px 8px; font-size:11px; cursor:pointer; color:var(--muted); }
+  .pop h3 .switcher span.on { background:var(--accent); color:#fff; }
+  .big { font-size:30px; font-weight:700; letter-spacing:-.5px; }
+  .big small { font-size:14px; color:var(--muted); font-weight:500; }
+  .curve { width:100%; height:74px; margin:10px 0 4px; }
+  .rows { margin-top:12px; border-top:1px solid var(--line); padding-top:10px; display:grid; gap:6px; }
+  .row { display:flex; align-items:center; gap:8px; font-size:12px; color:var(--muted); }
+  .row .lbl { width:58px; }
+  .cores { display:grid; grid-template-columns:repeat(auto-fill,minmax(14px,1fr)); gap:3px; margin-top:4px; }
+  .cores b { height:22px; border-radius:2px; background:#e5e5ea; position:relative; overflow:hidden; display:block; }
+  .cores b i { position:absolute; left:0; right:0; bottom:0; }
+  .p { background:#0a84ff; } .e { background:#30d158; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .card { border:1px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer; }
+  .card.on { border-color:var(--accent); }
+  .card .t { font-size:12px; color:var(--muted); }
+  .card .v { font-size:19px; font-weight:700; margin:2px 0; }
+  .card .curve { height:38px; margin:0; }
+  .netpair { display:flex; gap:16px; font-size:13px; margin:4px 0 8px; }
+  .netpair b { font-weight:600; }
+
+  /* 变体 B/C 布局 */
+  .pop.wide { max-width:640px; }
+  .tabs { display:flex; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+  .tabs span { font-size:12px; padding:4px 10px; border:1px solid var(--line); border-radius:14px; cursor:pointer; color:var(--muted); }
+  .tabs span.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .split { display:grid; grid-template-columns:130px 1fr; gap:14px; }
+  .modlist div { font-size:13px; padding:7px 10px; border-radius:8px; cursor:pointer; color:var(--muted); display:flex; justify-content:space-between; }
+  .modlist div.on { background:var(--accent); color:#fff; }
+
+  /* ===== 变体切换条 ===== */
+  .switchbar { position:fixed; bottom:18px; left:50%; transform:translateX(-50%); background:#1c1c1e; color:#fff; border-radius:999px; display:flex; align-items:center; gap:10px; padding:8px 16px; box-shadow:0 6px 24px rgba(0,0,0,.35); font-size:13px; z-index:99; }
+  .switchbar button { background:none; border:none; color:#fff; font-size:16px; cursor:pointer; padding:2px 6px; }
+</style>
+</head>
+<body>
+<div class="stage">
+  <h2>istatus v1 UI 原型 <span style="font-size:12px;color:var(--muted)">PROTOTYPE · 假数据每秒随机走</span></h2>
+  <p class="q">问题：菜单栏项和 popover 长什么样？点菜单栏项切换关注的模块；底部条或 ← → 键切变体。</p>
+  <div class="menubar" id="menubar"></div>
+  <div class="pop-wrap"><div class="pop" id="pop"></div></div>
+</div>
+
+<div class="switchbar">
+  <button onclick="cycle(-1)">←</button>
+  <span id="vlabel"></span>
+  <button onclick="cycle(1)">→</button>
+</div>
+
+<script>
+"use strict";
+// ---- 假数据（随机游走，内存态，无持久化） ----
+const MODULES = [
+  { id:"cpu",  name:"CPU",  unit:"%" },
+  { id:"ram",  name:"内存", unit:"GB" },
+  { id:"disk", name:"磁盘", unit:"MB/s" },
+  { id:"net",  name:"网络", unit:"MB/s" },
+  { id:"gpu",  name:"GPU",  unit:"%" },
+];
+const N = 60; // 60 秒窗口 @1s
+const hist = {}; MODULES.forEach(m => hist[m.id] = Array.from({length:N}, () => rnd(m.id, 40)));
+function rnd(id, v) { // 读写分开的网络给两条曲线；其余单条
+  const base = id==="ram" ? 62 : id==="disk" ? 12 : 35;
+  return Math.max(0, Math.min(100, base + (Math.random()*30-15)));
+}
+setInterval(() => { MODULES.forEach(m => { hist[m.id].push(rnd(m.id)); hist[m.id].shift(); }); if(!document.hidden) render(); }, 1000);
+
+let variant = new URLSearchParams(location.search).get("variant") || "A";
+let sel = "cpu", win = 60, active = "cpu";
+
+// ---- 迷你 sparkline（菜单栏用） ----
+function spark(data, color, bg) {
+  const w=34,h=12, max=100;
+  const pts = data.map((v,i)=>`${(i/(N-1)*w).toFixed(1)},${(h-v/max*h).toFixed(1)}`).join(" ");
+  return `<svg class="spark" width="${w}" height="${h}"><polyline fill="none" stroke="${color}" stroke-width="1.2" points="${pts}"/></svg>`;
+}
+function curveSVG(data, h, color) {
+  const w=380, max=100;
+  const pts = data.map((v,i)=>`${(i/(data.length-1)*w).toFixed(1)},${(h-v/max*h).toFixed(1)}`).join(" ");
+  return `<svg class="curve" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline fill="none" stroke="${color}" stroke-width="1.6" points="${pts}"/></svg>`;
+}
+function agg(id) { return hist[id][N-1]; }
+function fmt(id) {
+  const v = agg(id);
+  if (id==="ram") return v.toFixed(1)+" <small>/ 24 GB</small>";
+  if (id==="net") return `↑ <b>${(v/6).toFixed(1)}</b> ↓ <b>${v.toFixed(1)}</b> <small>MB/s</small>`;
+  if (id==="disk") return `读 <b>${(v/4).toFixed(1)}</b> 写 <b>${(v/8).toFixed(1)}</b> <small>MB/s</small>`;
+  return v.toFixed(0)+"<small>%</small>";
+}
+
+// ---- 菜单栏 ----
+function renderMenubar() {
+  const el = document.getElementById("menubar");
+  const items = MODULES.map(m => {
+    if (variant==="C") return `<span class="mitem ${active===m.id?"active":""}" onclick="pick('${m.id}')">${spark(hist[m.id], m.id==="gpu"?"#bf5af2":"#0a84ff")}</span>`;
+    if (variant==="B") return active===m.id ? `<span class="mitem active" onclick="pick('${m.id}')">${m.name} ${fmt(m.id)}</span>` : "";
+    const show = m.id==="cpu" ? `CPU <span class="bar7"><i style="width:${agg("cpu")}%;background:#0a84ff"></i></span>`
+      : m.id==="net" ? `↑${(agg("net")/6).toFixed(1)} ↓${agg("net").toFixed(1)}MB/s`
+      : `${m.name} ${m.id==="ram"?agg("ram").toFixed(0)+"GB":m.id==="gpu"?agg("gpu").toFixed(0)+"%":m.id==="disk"?(agg("disk")/4).toFixed(1)+"MB/s":""}`;
+    return `<span class="mitem ${active===m.id?"active":""}" onclick="pick('${m.id}')">${show}</span>`;
+  }).filter(Boolean).join("");
+  el.innerHTML = `<span class="sys"><span></span><span></span><span>文件 编辑 显示</span></span><span class="items">${items}<span class="mitem">控制和中心</span></span>`;
+}
+
+// ---- popover：三个结构变体 ----
+function popA() { // A：单模块纵向详情（Stats 式）
+  const m = MODULES.find(x=>x.id===sel);
+  let extra = "";
+  if (sel==="cpu") extra = `<div class="row"><span class="lbl">每核</span></div>
+    <div class="cores">${Array.from({length:10},(_,i)=>`<b><i class="${i<3?"e":"p"}" style="height:${(hist.cpu[N-1-i]*.9).toFixed(0)}%"></i></b>`).join("")}</div>
+    <div class="row"><span class="lbl"></span><span>■ P 核 ×7&nbsp;&nbsp;<span style="color:#30d158">■</span> E 核 ×3</span></div>`;
+  if (sel==="net") extra = `<div class="netpair"><span>↑ 发送 <b>${(agg("net")/6).toFixed(1)} MB/s</b></span><span>↓ 接收 <b>${agg("net").toFixed(1)} MB/s</b></span></div>`;
+  if (sel==="ram") extra = `<div class="rows"><div class="row"><span class="lbl">应用</span><span>8.1 GB</span></div><div class="row"><span class="lbl">联动</span><span>4.2 GB</span></div><div class="row"><span class="lbl">已压缩</span><span>2.9 GB</span></div></div>`;
+  if (sel==="gpu") extra = `<div class="row"><span class="lbl">显存</span><span>GPU 使用的系统内存（估算）4.6 GB</span></div>`;
+  if (sel==="disk") extra = `<div class="row"><span class="lbl">容量</span><span>已用 482 GB / 994 GB（十进制）</span></div>`;
+  return `<h3>${m.name} · 60 秒<span class="switcher"><span class="on">60s</span><span onclick="setWin(300)">5m</span></span></h3>
+    <div class="big">${fmt(sel)}</div>
+    ${curveSVG(win===60?hist[sel]:down(hist[sel]), 74, "#0a84ff")}
+    ${extra}`;
+}
+function popB() { // B：五模块卡片仪表盘
+  const d = MODULES.map(m=>`<div class="card ${sel===m.id?"on":""}" onclick="pick('${m.id}')">
+    <div class="t">${m.name}</div><div class="v">${fmt(m.id)}</div>${curveSVG(hist[m.id],38,m.id==="gpu"?"#bf5af2":"#0a84ff")}</div>`).join("");
+  return `<h3>仪表盘 · 60 秒<span class="switcher"><span class="on">60s</span><span onclick="setWin(300)">5m</span></span></h3>
+    <div class="grid2">${d}</div>
+    <div class="rows"><div class="row"><span class="lbl">采样</span><span>popover 打开 → 快档 1s（吞吐类）/ 10s（容量类）</span></div></div>`;
+}
+function popC() { // C：左列表右大图
+  const m = MODULES.find(x=>x.id===sel);
+  const list = MODULES.map(x=>`<div class="${sel===x.id?"on":""}" onclick="pick('${x.id}')"><span>${x.name}</span><span>${agg(x.id).toFixed(0)}${x.id==="ram"?"GB":"%"}</span></div>`).join("");
+  return `<div class="split"><div class="modlist">${list}</div>
+    <div><h3 style="margin-bottom:6px">${m.name} · <span class="switcher" style="display:inline-flex"><span class="${win===60?"on":""}" onclick="setWin(60)">60s</span><span class="${win===300?"on":""}" onclick="setWin(300)">5m</span></span></h3>
+    <div class="big">${fmt(sel)}</div>
+    ${curveSVG(win===60?hist[sel]:down(hist[sel]),74,"#0a84ff")}</div></div>`;
+}
+function down(data) { // 5 分钟视图 = 60 点降采样（每点=5 秒均值，示意）
+  const out=[]; for(let i=0;i<N;i+=5){ const s=data.slice(i,i+5); out.push(s.reduce((a,b)=>a+b,0)/s.length); } return out;
+}
+
+function pick(id){ active=id; sel=id; render(); }
+function setWin(w){ win=w; render(); }
+function render(){
+  renderMenubar();
+  const pop = document.getElementById("pop");
+  pop.className = "pop" + (variant==="B"||variant==="C" ? " wide":"");
+  pop.innerHTML = variant==="A" ? popA() : variant==="B" ? popB() : popC();
+  document.getElementById("vlabel").textContent =
+    {A:"A（Stats 式·单模块纵向）",B:"B（仪表盘·卡片矩阵）",C:"C（左右分栏·模块列表）"}[variant];
+}
+function cycle(d){
+  const order=["A","B","C"], i=(order.indexOf(variant)+d+3)%3;
+  variant=order[i];
+  const u=new URL(location); u.searchParams.set("variant",variant); history.replaceState(null,"",u);
+  render();
+}
+document.addEventListener("keydown",e=>{
+  if (e.target.matches("input,textarea,[contenteditable]")) return;
+  if (e.key==="ArrowLeft") cycle(-1);
+  if (e.key==="ArrowRight") cycle(1);
+});
+render();
+</script>
+</body>
+</html>

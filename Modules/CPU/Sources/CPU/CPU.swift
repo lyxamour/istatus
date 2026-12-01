@@ -44,23 +44,27 @@ public final class CPUReader: Reader {
         }
         guard result == KERN_SUCCESS else { throw CPUReaderError.systemCall(result) }
         let total = CPUTicks(user: info.cpu_ticks.0, system: info.cpu_ticks.1, idle: info.cpu_ticks.2, nice: info.cpu_ticks.3)
-
-        var processorCount: natural_t = 0
-        var buffer: processor_info_array_t?
-        var bufferCount: mach_msg_type_number_t = 0
-        let processorResult = host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &processorCount, &buffer, &bufferCount)
-        guard processorResult == KERN_SUCCESS, let buffer else { throw CPUReaderError.systemCall(processorResult) }
-        defer { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: buffer), vm_size_t(bufferCount) * vm_size_t(MemoryLayout<integer_t>.stride)) }
-        let cores = (0..<Int(processorCount)).map { index in
-            let offset = index * Int(CPU_STATE_MAX)
-            return CPUTicks(user: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_USER)]), system: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_SYSTEM)]), idle: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_IDLE)]), nice: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_NICE)]))
-        }
+        let cores = try coreTicks()
         defer { previousTotal = total; previousCores = cores }
         guard let previousTotal, let previousCores, previousCores.count == cores.count,
               let usage = total.usage(since: previousTotal) else { return nil }
         return CPUSample(total: usage, cores: cores.enumerated().map { index, ticks in
             CoreUsage(kind: index < kinds.count ? kinds[index] : .unknown, percent: ticks.usage(since: previousCores[index]) ?? 0)
         })
+    }
+
+    /// Raw cumulative per-core ticks; internal so tests can check the counters advance.
+    func coreTicks() throws -> [CPUTicks] {
+        var processorCount: natural_t = 0
+        var buffer: processor_info_array_t?
+        var bufferCount: mach_msg_type_number_t = 0
+        let processorResult = host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &processorCount, &buffer, &bufferCount)
+        guard processorResult == KERN_SUCCESS, let buffer else { throw CPUReaderError.systemCall(processorResult) }
+        defer { vm_deallocate(mach_task_self_, vm_address_t(bitPattern: buffer), vm_size_t(bufferCount) * vm_size_t(MemoryLayout<integer_t>.stride)) }
+        return (0..<Int(processorCount)).map { index in
+            let offset = index * Int(CPU_STATE_MAX)
+            return CPUTicks(user: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_USER)]), system: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_SYSTEM)]), idle: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_IDLE)]), nice: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_NICE)]))
+        }
     }
 }
 

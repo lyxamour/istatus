@@ -103,6 +103,9 @@ jobs:
             echo "OPENAI.API_BASE=$API_BASE"
             echo "config.model=$MODEL"
             echo "config.fallback_models=[]"
+            # MiniMax-M3 不在 pr-agent / LiteLLM 内置表；上下文窗口 1,000,000 见 https://platform.minimaxi.com/docs/guides/text-generation
+            # 实际预算仍受 config.max_model_tokens（默认 32000）截断
+            echo "config.custom_model_max_tokens=1000000"
             echo "github_action_config.auto_review=true"
             echo "github_action_config.auto_describe=true"
             echo "github_action_config.auto_improve=true"

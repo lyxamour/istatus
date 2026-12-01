@@ -344,9 +344,7 @@ private extension NSColor {
     // 次序列色：按菜单栏明暗向白/黑混合（IstatusCore.ModuleColor 派生，保证面板/托盘同规则）
     func derivedSecondary(onDark: Bool) -> NSColor {
         let hex = ModuleColor.secondaryVariant(of: rgbHex, onDark: onDark)
-        return NSColor(srgbRed: Double((hex >> 16) & 0xff) / 255,
-                       green: Double((hex >> 8) & 0xff) / 255,
-                       blue: Double(hex & 0xff) / 255, alpha: 1)
+        return NSColor(hex: hex)
     }
 
     var rgbHex: UInt32 {

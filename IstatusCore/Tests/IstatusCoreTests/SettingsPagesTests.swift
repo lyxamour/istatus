@@ -58,4 +58,13 @@ final class SettingsPagesTests: XCTestCase {
     func testFormatChoiceOnlyForGraphicModules() {
         XCTAssertEqual(AppSettings.Module.allCases.filter { !$0.hasFormatChoice }, [.disk, .probe])
     }
+
+    // 拖动预览：向后拖占到目标位置（目标前移一位），向前拖同理；自身 / 未知模块不变
+    func testReorderMovesOntoTargetPosition() {
+        let order: [AppSettings.Module] = [.cpu, .ram, .net, .load]
+        XCTAssertEqual(AppSettings.Module.reorder(order, moving: .cpu, onto: .net), [.ram, .net, .cpu, .load])
+        XCTAssertEqual(AppSettings.Module.reorder(order, moving: .load, onto: .ram), [.cpu, .load, .ram, .net])
+        XCTAssertEqual(AppSettings.Module.reorder(order, moving: .ram, onto: .ram), order)
+        XCTAssertEqual(AppSettings.Module.reorder(order, moving: .gpu, onto: .ram), order)
+    }
 }

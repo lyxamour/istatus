@@ -44,6 +44,11 @@ public enum MenuBarLayout {
         order.filter { enabled.contains($0) }
     }
 
+    /// 可见项相对顺序是否变了：只比两次都可见的模块，启用 / 关闭（增删）和已关闭模块挪位都不算。
+    public static func visibleOrderChanged(from old: [AppSettings.Module], to new: [AppSettings.Module]) -> Bool {
+        old.filter(new.contains) != new.filter(old.contains)
+    }
+
     /// 状态项的固定自动保存名：单独模式按模块 id（⌘ 拖动后系统按此名记住位置），合并模式只有一项。
     public static func autosaveName(for plan: StatusItemPlan, mode: Mode) -> String {
         mode == .single ? "istatus.\(plan.segments[0].module.rawValue)" : "istatus.combined"

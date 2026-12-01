@@ -12,10 +12,11 @@ import Disk
 import GPU
 import Probe
 
-// 菜单栏壳：每模块一个 NSStatusItem + 一个单模块 popover（变体 A），统一调度器驱动读数。
-// CPU 与 RAM Reader/Store 接入真实读数。
+// 菜单栏壳：单独模式每个启用模块一个 NSStatusItem + 单模块 popover，合并模式只有一项 + 合并卡片
+// （见 MenuBarLayout）；统一调度器驱动读数。
 
-// popover 面板注册表：模块在这里登记即可；顺序即菜单栏项顺序（CPU→RAM→网络→负载→磁盘→GPU）。
+// popover 面板注册表：顺序须与 AppSettings.Module.allCases 一致（按下标取）；
+// 菜单栏顺序取设置 tray.order，与本表顺序无关。
 struct ModulePanelRegistry {
     static let panels: [AnyView] = [
         AnyView(CPUPanel(store: Shared.cpuStore)),
@@ -50,7 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItems: [String: NSStatusItem] = [:]
     private var itemModules: [String: [AppSettings.Module]] = [:]
     private var chipViews: [NSView] = []
-    private var appliedOrder: [AppSettings.Module]?
+    private var appliedOrder: [AppSettings.Module]? // 上次刷新时可见模块顺序
     private var appliedMode: MenuBarLayout.Mode?
     private var popovers: [NSPopover] = []
     private var popoverModules: [AppSettings.Module] = []
@@ -59,9 +60,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let combinedModel = CombinedCardModel()
     private var flyoutPanel: NSPanel?
     private var flyoutModule: AppSettings.Module?
+    private var flyoutHosting: NSHostingController<PopoverRoot>?
+    private var flyoutSizeObservation: NSKeyValueObservation?
+    private var previousFrontApp: NSRunningApplication?
     private var trayTimer: DispatchSourceTimer?
     private var trayInterval = 0
-    private var appliedTheme: AppSettings.ThemeChoice?
     private var clock: DispatchSourceTimer?
     private var enabledModules: [AppSettings.Module] = []
     private var settingsObserver: NSObjectProtocol?
@@ -100,8 +103,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 self?.openSettings()
                 return nil
             }
-            // 合并卡片键盘（D3）：↑↓ 选行、→ 展开、Esc 收起；未消费的键（如已收起时的 Esc）照常下发
+            // 合并卡片键盘（D3）：↑↓ 选行、→ 展开、Esc 收起；只吃合并卡片 / 子卡片自己窗口的键，
+            // 设置窗口等其它窗口的方向键照常下发；未消费的键（如已收起时的 Esc）照常下发
             if let self, self.combinedPopover?.isShown == true,
+               let window = event.window,
+               window === self.combinedPopover?.contentViewController?.view.window || window === self.flyoutPanel,
                let key = CombinedCard.Key(keyCode: event.keyCode), self.combinedModel.card.handle(key) {
                 return nil
             }
@@ -227,10 +233,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             idleThreshold: TimeInterval(settings.idleThreshold)
         )
         if settings.trayInterval != trayInterval { setupTrayTimer() }
-        if settings.theme != appliedTheme {
-            appliedTheme = settings.theme
-            refreshMenuBar(force: true)
-        }
 
         Shared.probeStore.reload(targets: ProbeTargetBook.shared.targets)
         let enabled = AppSettings.Module.allCases.filter { settings.isEnabled($0) }
@@ -265,11 +267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         for module in modules {
             guard let snap = snapshots[module] else { continue }
             let tray = TrayItemView(frame: .zero)
-            tray.moduleAccent = settings.colorHex(for: module).map { color in
-                NSColor(srgbRed: Double((color >> 16) & 0xff) / 255,
-                        green: Double((color >> 8) & 0xff) / 255,
-                        blue: Double(color & 0xff) / 255, alpha: 1)
-            }
+            tray.moduleAccent = settings.colorHex(for: module).map { NSColor(hex: $0) }
             tray.apply(snap)
             trayViews[module] = tray
             widths[module] = tray.desiredWidth
@@ -278,8 +276,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let plans = MenuBarLayout.plan(order: order, enabled: enabledModules, widths: widths, mode: mode)
         let names = plans.map { MenuBarLayout.autosaveName(for: $0, mode: mode) }
         let sync = MenuBarLayout.sync(current: Array(statusItems.keys), target: names,
-                                      orderChanged: appliedOrder.map { $0 != order } ?? false)
-        appliedOrder = order
+                                      orderChanged: appliedOrder.map { MenuBarLayout.visibleOrderChanged(from: $0, to: modules) } ?? false)
+        appliedOrder = modules
         appliedMode = mode
         for name in sync.remove {
             if let item = statusItems.removeValue(forKey: name) { NSStatusBar.system.removeStatusItem(item) }
@@ -367,7 +365,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentViewController = hosting
         popover.contentSize = hosting.view.fittingSize
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
-        // 菜单栏 App 需激活并让弹窗成为 key，键盘（↑↓→Esc）才送到本进程
+        // 菜单栏 App 需激活并让弹窗成为 key，键盘（↑↓→Esc）才送到本进程；关闭时把前台还给原 App（popoverDidClose）
+        previousFrontApp = NSApp.isActive ? nil : NSWorkspace.shared.frontmostApplication
         NSApp.activate(ignoringOtherApps: true)
         hosting.view.window?.makeKey()
         scheduler.setPopoverOpen(true)
@@ -392,18 +391,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             flyoutPanel = panel
             return panel
         }()
-        if flyoutModule != module || panel.contentView == nil {
-            let hosting = NSHostingView(rootView: PopoverRoot(module: module))
-            hosting.wantsLayer = true
-            hosting.layer?.cornerRadius = PanelMetrics.cardCornerRadius
-            hosting.layer?.masksToBounds = true
-            panel.contentView = hosting
+        if flyoutModule != module || flyoutHosting == nil {
+            let hosting = NSHostingController(rootView: PopoverRoot(module: module))
+            // 内容随采样变高 / 变矮（「采样中…」→ 曲线、拨测目标增减）时按新尺寸重摆，顶边仍对齐行顶
+            hosting.sizingOptions = .preferredContentSize
+            hosting.view.wantsLayer = true
+            hosting.view.layer?.cornerRadius = PanelMetrics.cardCornerRadius
+            hosting.view.layer?.masksToBounds = true
+            panel.contentView = hosting.view
+            flyoutHosting = hosting
+            flyoutSizeObservation = hosting.observe(\.preferredContentSize, options: [.old, .new]) { [weak self] _, change in
+                guard change.oldValue != change.newValue else { return }
+                DispatchQueue.main.async { self?.updateFlyout() }
+            }
             flyoutModule = module
         }
         let size = panel.contentView?.fittingSize ?? .zero
         let cardFrame = window.convertToScreen(view.convert(view.bounds, to: nil))
-        panel.setFrame(CombinedCard.flyoutFrame(card: cardFrame, rowIndex: index, size: size,
-                                                screen: window.screen?.visibleFrame), display: true)
+        let frame = CombinedCard.flyoutFrame(card: cardFrame, rowIndex: index, size: size, screen: window.screen?.visibleFrame)
+        if panel.frame != frame { panel.setFrame(frame, display: true) }
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
         panel.orderFront(nil)
     }
@@ -423,6 +429,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func popoverWillClose(_ notification: Notification) {
         if (notification.object as? NSPopover) === combinedPopover { closeFlyout() }
         scheduler.setPopoverOpen(false)
+    }
+
+    // 合并卡片关闭后仍是本 App 在前台、且没有别的窗口接着成为 key（如经 ⌘, 打开的设置窗口）时，激活打开前的 App
+    func popoverDidClose(_ notification: Notification) {
+        guard (notification.object as? NSPopover) === combinedPopover, let app = previousFrontApp else { return }
+        previousFrontApp = nil
+        if NSApp.isActive, NSApp.keyWindow == nil { app.activate(options: []) }
     }
 }
 
@@ -491,6 +504,8 @@ struct PanelKebab: View {
         .fixedSize()
         .frame(width: 18, height: 20)
         .help("更多")
+        .accessibilityLabel("更多")
+        .accessibilityIdentifier("panel.more")
     }
 }
 
@@ -625,7 +640,7 @@ struct CombinedPanel: View {
         // 高亮行及其下一行不画分隔线（稿 `.crow[aria-expanded=true]+.crow`）
         let divider = index > 0 && !highlighted && selected != index - 1
         return HStack(spacing: 10) {
-            Text(name(module))
+            Text(module.displayName)
                 .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
                 .tracking(PanelMetrics.headerTracking)
                 .foregroundStyle(Theme.secondary)
@@ -651,20 +666,8 @@ struct CombinedPanel: View {
         .onHover { if $0 { model.card.open(index) } }
         .onTapGesture { model.card.open(index) }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(name(module))，打开完整卡片")
+        .accessibilityLabel("\(module.displayName)，打开完整卡片")
         .accessibilityAddTraits(.isButton)
-    }
-
-    private func name(_ module: AppSettings.Module) -> String {
-        switch module {
-        case .cpu: return "CPU"
-        case .ram: return "内存"
-        case .net: return "网络"
-        case .load: return "负载"
-        case .disk: return "磁盘"
-        case .gpu: return "GPU"
-        case .probe: return "拨测"
-        }
     }
 
     private func color(_ module: AppSettings.Module, fallback: Color, secondary: Bool = false) -> Color {
@@ -718,7 +721,7 @@ struct CombinedPanel: View {
         case .failure: hex = palette.red
         case nil: hex = palette.gray
         }
-        return Color(paletteHex: hex)
+        return Color(hexValue: hex)
     }
 
     @ViewBuilder
@@ -727,7 +730,7 @@ struct CombinedPanel: View {
         case .cpu:
             if let total = cpu.sample?.total { bigValue("\(Int(total.rounded()))", "%", usageTint(total).color) } else { bigValue("—") }
         case .ram:
-            if let sample = ram.sample {
+            if let sample = ram.sample, sample.totalBytes > 0 {
                 let percent = Double(sample.usage.used) / Double(sample.totalBytes) * 100
                 bigValue("\(Int(percent.rounded()))", "%", usageTint(percent).color)
             } else { bigValue("—") }
@@ -799,13 +802,6 @@ struct MiniBarsView: View {
     }
 }
 
-struct PlaceholderPanel: View {
-    let text: String
-    var body: some View {
-        Text(text).foregroundStyle(.secondary)
-    }
-}
-
 // 拨测面板：各目标 名称（地址）/ 延迟 / 状态三色。
 struct ProbePanel: View {
     @AppStorage("module.color.probe") private var colorKey = ""
@@ -849,12 +845,12 @@ struct ProbePanel: View {
 
     private func probeColor(_ status: ProbeStatus?) -> Color {
         let palette = themeMgr.palette
-        if !colorKey.isEmpty { return moduleAccent(colorKey, fallback: Color(paletteHex: palette.gray)) }
+        if !colorKey.isEmpty { return moduleAccent(colorKey, fallback: Color(hexValue: palette.gray)) }
         switch status {
-        case .normal: return Color(paletteHex: palette.green)
-        case .timeout: return Color(paletteHex: palette.yellow)
-        case .failure: return Color(paletteHex: palette.red)
-        case nil: return Color(paletteHex: palette.gray)
+        case .normal: return Color(hexValue: palette.green)
+        case .timeout: return Color(hexValue: palette.yellow)
+        case .failure: return Color(hexValue: palette.red)
+        case nil: return Color(hexValue: palette.gray)
         }
     }
 
@@ -876,16 +872,6 @@ struct ProbePanel: View {
 
 extension UsagePalette {
     var color: Color { Color(red: red, green: green, blue: blue) }
-}
-
-extension Color {
-    init(oneDarkHex hex: UInt32) {
-        self.init(
-            red: Double((hex >> 16) & 0xff) / 255,
-            green: Double((hex >> 8) & 0xff) / 255,
-            blue: Double(hex & 0xff) / 255
-        )
-    }
 }
 
 // App 层主题色：跟随设置页主题（IstatusCore.ThemePalette），默认 One Dark 不变；
@@ -927,31 +913,21 @@ func usageTint(_ percent: Double) -> UsagePalette {
     )
 }
 
-private extension Color {
-    init(paletteHex hex: UInt32) {
-        self.init(
-            red: Double((hex >> 16) & 0xff) / 255,
-            green: Double((hex >> 8) & 0xff) / 255,
-            blue: Double(hex & 0xff) / 255
-        )
-    }
-}
-
 // 面板取色入口：读当前主题色板（面板默认 One Dark，选了固定主题随主题换）。
 private enum Theme {
-    static var accent: Color { Color(paletteHex: ThemeManager.shared.palette.accent) }
-    static var down: Color { Color(paletteHex: ThemeManager.shared.palette.cyan) }
-    static var write: Color { Color(paletteHex: ThemeManager.shared.palette.green) }
-    static var track: Color { Color(paletteHex: ThemeManager.shared.palette.track) }
-    static var background: Color { Color(paletteHex: ThemeManager.shared.palette.background) }
-    static var block: Color { Color(paletteHex: ThemeManager.shared.palette.block) }
+    static var accent: Color { Color(hexValue: ThemeManager.shared.palette.accent) }
+    static var down: Color { Color(hexValue: ThemeManager.shared.palette.cyan) }
+    static var write: Color { Color(hexValue: ThemeManager.shared.palette.green) }
+    static var track: Color { Color(hexValue: ThemeManager.shared.palette.track) }
+    static var background: Color { Color(hexValue: ThemeManager.shared.palette.background) }
+    static var block: Color { Color(hexValue: ThemeManager.shared.palette.block) }
     // line 高字节是 alpha（稿 rgba 描边）
     static var line: Color {
         let hex = ThemeManager.shared.palette.line
-        return Color(paletteHex: hex).opacity(Double(hex >> 24) / 255)
+        return Color(hexValue: hex).opacity(Double(hex >> 24) / 255)
     }
-    static var text: Color { Color(paletteHex: ThemeManager.shared.palette.text) }
-    static var secondary: Color { Color(paletteHex: ThemeManager.shared.palette.secondary) }
+    static var text: Color { Color(hexValue: ThemeManager.shared.palette.text) }
+    static var secondary: Color { Color(hexValue: ThemeManager.shared.palette.secondary) }
 }
 
 // 曲线窗口档位标签（60 秒 / 5 分钟），面板底部 caption 与切换控件共用。
@@ -1076,11 +1052,6 @@ struct CPUPanel: View {
         case .efficiency: return "E\(index)"
         case .unknown: return "\(index)"
         }
-    }
-    private func coreSummary(_ cores: [CoreUsage]) -> String {
-        let p = cores.filter { $0.kind == .performance }.count
-        let e = cores.filter { $0.kind == .efficiency }.count
-        return p + e > 0 ? "\(p + e) 核（P \(p) · E \(e)）" : "\(cores.count) 核"
     }
 }
 

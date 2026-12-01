@@ -34,6 +34,15 @@ extension AppSettings.Module {
 
     /// 托盘可选「文字 / 图形」；磁盘、拨测只有文字格式（稿 MODS.fmt）。
     public var hasFormatChoice: Bool { self != .disk && self != .probe }
+
+    /// 顺序条拖动预览：被拖模块占到经过的 target 当前位置，其余顺延；只算不写，松手时才落盘。
+    public static func reorder(_ order: [AppSettings.Module], moving module: AppSettings.Module,
+                               onto target: AppSettings.Module) -> [AppSettings.Module] {
+        guard module != target, order.contains(module), let to = order.firstIndex(of: target) else { return order }
+        var result = order.filter { $0 != module }
+        result.insert(module, at: to)
+        return result
+    }
 }
 
 extension AppSettings {

@@ -14,9 +14,11 @@ extension Color {
     }
 }
 
-private func nsColor(_ hex: UInt32, alpha: Double = 1) -> NSColor {
-    NSColor(srgbRed: Double((hex >> 16) & 0xff) / 255, green: Double((hex >> 8) & 0xff) / 255,
-            blue: Double(hex & 0xff) / 255, alpha: alpha)
+extension NSColor {
+    convenience init(hex: UInt32, alpha: Double = 1) {
+        self.init(srgbRed: Double((hex >> 16) & 0xff) / 255, green: Double((hex >> 8) & 0xff) / 255,
+                  blue: Double(hex & 0xff) / 255, alpha: alpha)
+    }
 }
 
 // 设置窗口（v3.1 稿）：68pt 图标侧栏 9 页（通用、调度、7 个模块页），模块页右侧 300pt 检查器。
@@ -27,7 +29,7 @@ private enum Palette {
     static func adaptive(_ dark: NSColor, _ light: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light })
     }
-    static func adaptive(_ dark: UInt32, _ light: UInt32) -> Color { adaptive(nsColor(dark), nsColor(light)) }
+    static func adaptive(_ dark: UInt32, _ light: UInt32) -> Color { adaptive(NSColor(hex: dark), NSColor(hex: light)) }
 
     static let side = adaptive(0x2f313c, 0xdcdde3)
     static let sideIcon = adaptive(0xe9e9ee, 0x3a3b42)
@@ -37,9 +39,9 @@ private enum Palette {
     static let midNote = adaptive(0xc3c8d6, 0x4d5260)
     // 浮层与下拉条底色不透明（稿 dragtest「浮层底色不透明」）
     static let bar = adaptive(0x3a3a3d, 0xffffff)
-    static let barBorder = adaptive(nsColor(0, alpha: 0.35), nsColor(0, alpha: 0.16))
+    static let barBorder = adaptive(NSColor(hex: 0, alpha: 0.35), NSColor(hex: 0, alpha: 0.16))
     static let box = adaptive(0x1f1f20, 0xffffff)
-    static let field = adaptive(nsColor(0, alpha: 0.28), nsColor(0xffffff))
+    static let field = adaptive(NSColor(hex: 0, alpha: 0.28), NSColor(hex: 0xffffff))
     static let fullBackground = adaptive(0x0f0f10, 0xeceef2)
     static let blue = adaptive(0x0a84ff, 0x007aff)
     static let moduleTop = adaptive(0x121a2e, 0xeef1f7)
@@ -231,8 +233,10 @@ private struct NumberBar: View {
     }
 }
 
-/// 开关 38×22（稿 .pill）。
+/// 开关 38×22（稿 .pill）。不画标题，故读屏名由调用方传入（与 Toggle 标题一致）。
 private struct PillToggleStyle: ToggleStyle {
+    let accessibilityName: String
+
     func makeBody(configuration: Configuration) -> some View {
         Button {
             configuration.isOn.toggle()
@@ -249,7 +253,7 @@ private struct PillToggleStyle: ToggleStyle {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text("启用"))
+        .accessibilityLabel(Text(accessibilityName))
         .accessibilityValue(Text(configuration.isOn ? "开" : "关"))
     }
 }
@@ -264,7 +268,7 @@ func colorSwatch(_ hex: UInt32?) -> NSImage {
             ring.stroke()
             return true
         }
-        nsColor(hex).setFill()
+        NSColor(hex: hex).setFill()
         NSBezierPath(ovalIn: rect).fill()
         return true
     }
@@ -439,6 +443,13 @@ final class ModuleOrderModel: ObservableObject {
         reloadIfChanged()
     }
 
+    /// 顺序条松手时一次写 tray.order；拖动途中只改预览，避免菜单栏逐格整组重建。
+    func commitOrder(_ modules: [AppSettings.Module]) {
+        guard modules != entries.map(\.module) else { return }
+        AppSettings.shared.moduleOrder = modules
+        reloadIfChanged()
+    }
+
     func toggleEnabled(_ module: AppSettings.Module) {
         AppSettings.shared.toggleEnabled(module)
         reloadIfChanged()
@@ -446,22 +457,23 @@ final class ModuleOrderModel: ObservableObject {
 }
 
 private struct ModuleDropDelegate: DropDelegate {
-    let target: String
+    let target: AppSettings.Module
     let order: ModuleOrderModel
-    @Binding var draggedModule: String?
+    @Binding var draggedModule: AppSettings.Module?
+    @Binding var preview: [AppSettings.Module]?
 
     func dropEntered(info: DropInfo) {
-        guard let draggedModule, draggedModule != target,
-              let from = order.entries.firstIndex(where: { $0.id == draggedModule }),
-              let to = order.entries.firstIndex(where: { $0.id == target }) else { return }
+        guard let draggedModule else { return }
         withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
-            order.entries.move(fromOffsets: IndexSet(integer: from), toOffset: to > from ? to + 1 : to)
+            preview = AppSettings.Module.reorder(preview ?? order.entries.map(\.module), moving: draggedModule, onto: target)
         }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func performDrop(info: DropInfo) -> Bool {
+        if let preview { order.commitOrder(preview) }
+        preview = nil
         draggedModule = nil
         return true
     }
@@ -471,7 +483,9 @@ private struct ModuleDropDelegate: DropDelegate {
 
 struct GeneralPage: View {
     @ObservedObject var order: ModuleOrderModel
-    @State private var draggedModule: String?
+    @State private var draggedModule: AppSettings.Module?
+    // 拖动中的预览顺序；nil = 显示已存顺序
+    @State private var dragPreview: [AppSettings.Module]?
     @AppStorage("tray.interval") private var trayInterval = 15
     @AppStorage("appearance.theme") private var theme = AppSettings.ThemeChoice.system.rawValue
     @AppStorage("appearance.warning") private var warning = 50
@@ -512,17 +526,34 @@ struct GeneralPage: View {
         .background(Palette.fullBackground)
     }
 
+    private var stripEntries: [ModuleOrderModel.Entry] {
+        dragPreview?.compactMap { order.entry($0) } ?? order.entries
+    }
+
     // 合并模式：连体胶囊、模块间 0.5pt 竖线（稿 .ostrip.combo）
     private var orderStrip: some View {
         HStack(spacing: combined ? 0 : 6) {
-            ForEach(order.entries) { entry in
+            ForEach(stripEntries) { entry in
                 chip(entry)
                     .onDrag {
-                        draggedModule = entry.id
+                        dragPreview = nil
+                        draggedModule = entry.module
                         return NSItemProvider(object: entry.id as NSString)
                     }
-                    .onDrop(of: [.text], delegate: ModuleDropDelegate(target: entry.id, order: order, draggedModule: $draggedModule))
+                    .onDrop(of: [.text], delegate: ModuleDropDelegate(target: entry.module, order: order,
+                                                                      draggedModule: $draggedModule, preview: $dragPreview))
             }
+        }
+        .task(id: draggedModule) {
+            // 松手在芯片外（条外 / 窗口外）不会调 performDrop：鼠标抬起后仍处拖动态即视为取消，丢弃预览（已存顺序未写过）
+            guard draggedModule != nil else { return }
+            while !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0 {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000) // 给 performDrop 先走完
+            guard !Task.isCancelled else { return }
+            dragPreview = nil
+            draggedModule = nil
         }
         .background(RoundedRectangle(cornerRadius: 6).fill(combined ? Color.gray.opacity(0.12) : Color.clear))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -544,13 +575,13 @@ struct GeneralPage: View {
         .frame(height: 28)
         .background(RoundedRectangle(cornerRadius: 6).fill(entry.visible && !combined ? Palette.bar : Color.clear))
         .overlay(alignment: .leading) {
-            if combined && entry.id != order.entries.first?.id {
+            if combined && entry.id != stripEntries.first?.id {
                 Rectangle().fill(Color.gray.opacity(0.4)).frame(width: 0.5, height: 14)
             }
         }
         .overlay(RoundedRectangle(cornerRadius: 6)
             .strokeBorder(Palette.sub.opacity(entry.visible ? 0 : 0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
-        .opacity(draggedModule == entry.id ? 0.6 : 1)
+        .opacity(draggedModule == entry.module ? 0.6 : 1)
         .contentShape(Rectangle())
         .help("拖动调整\(entry.name)位置")
         .accessibilityLabel("\(entry.name)\(entry.visible ? "" : "，已关闭")")
@@ -694,7 +725,7 @@ struct ModulePage: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
                     Toggle("启用\(module.displayName)", isOn: entry.visible)
-                        .toggleStyle(PillToggleStyle())
+                        .toggleStyle(PillToggleStyle(accessibilityName: "启用\(module.displayName)"))
                         .accessibilityIdentifier("settings.module.enabled")
                     pageTitle(module.displayName)
                 }

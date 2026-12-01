@@ -73,4 +73,13 @@ final class MenuBarLayoutTests: XCTestCase {
         XCTAssertEqual(sync, MenuBarLayout.ItemSync(remove: ["istatus.net", "istatus.cpu"],
                                                     create: ["istatus.net", "istatus.cpu"], resetPositions: true))
     }
+
+    // 只比可见项相对顺序：挪已关闭模块、启用 / 关闭都不算顺序变化（不清 ⌘ 拖动位置）
+    func testVisibleOrderChangedIgnoresHiddenModulesAndToggles() {
+        XCTAssertFalse(MenuBarLayout.visibleOrderChanged(from: [.cpu, .ram, .net], to: [.cpu, .ram, .net]))
+        XCTAssertFalse(MenuBarLayout.visibleOrderChanged(from: [.cpu, .ram, .net], to: [.cpu, .gpu, .ram, .net]))
+        XCTAssertFalse(MenuBarLayout.visibleOrderChanged(from: [.cpu, .ram, .net], to: [.cpu, .net]))
+        XCTAssertTrue(MenuBarLayout.visibleOrderChanged(from: [.cpu, .ram, .net], to: [.ram, .cpu, .net]))
+        XCTAssertTrue(MenuBarLayout.visibleOrderChanged(from: [.cpu, .ram, .net], to: [.net, .gpu, .cpu]))
+    }
 }

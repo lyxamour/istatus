@@ -359,6 +359,7 @@ struct AppearancePage: View {
     @AppStorage("appearance.theme") private var theme = AppSettings.ThemeChoice.system.rawValue
     @AppStorage("appearance.warning") private var warning = 50
     @AppStorage("appearance.critical") private var critical = 80
+    @ObservedObject private var themeMgr = ThemeManager.shared
 
     var body: some View {
         Form {
@@ -368,7 +369,8 @@ struct AppearancePage: View {
                         Text(choice.displayName).tag(choice.rawValue)
                     }
                 }
-                swatches((AppSettings.ThemeChoice(rawValue: theme) ?? .system).panelPalette)
+                // 当前主题实际面板色：跟随系统时随外观变化
+                swatches(themeMgr.palette)
             } header: {
                 pageHeader("主题", "appearance.theme")
             }

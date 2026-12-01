@@ -572,20 +572,31 @@ extension Color {
 }
 
 // App 层主题色：跟随设置页主题（IstatusCore.ThemePalette），默认 One Dark 不变；
-// ObservableObject 订阅默认库变化，主题切换即时换面板色。
+// ObservableObject 订阅默认库变化与系统外观变化，主题或深浅切换即时换面板色。
 final class ThemeManager: ObservableObject {
     static let shared = ThemeManager()
     @Published private(set) var palette: ThemePalette
     private var observer: NSObjectProtocol?
+    private var appearanceObservation: NSKeyValueObservation?
+
+    private static var current: ThemePalette {
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+        return AppSettings.shared.theme.panelPalette(darkAppearance: dark)
+    }
 
     private init() {
-        palette = AppSettings.shared.theme.panelPalette
+        palette = Self.current
         observer = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            let new = AppSettings.shared.theme.panelPalette
-            if new != self?.palette { self?.palette = new }
+        ) { [weak self] _ in self?.refresh() }
+        appearanceObservation = NSApp.observe(\.effectiveAppearance) { [weak self] _, _ in
+            DispatchQueue.main.async { self?.refresh() }
         }
+    }
+
+    private func refresh() {
+        let new = Self.current
+        if new != palette { palette = new }
     }
 }
 

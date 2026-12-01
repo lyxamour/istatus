@@ -46,6 +46,14 @@ extension ThemePalette {
         red: 0xc23b22, gray: 0x9aa0a6, track: 0xdedede,
         block: 0xffffff, line: 0x17000000, text: 0x1f2328, secondary: 0x57606a
     )
+    // 系统浅色（v3.1 稿 THEMES.syslight，仅「跟随系统」+ 浅色外观时的面板用）；
+    // gray / track 稿里没有，沿用高对比亮色
+    public static let systemLight = ThemePalette(
+        background: 0xefeff1, foreground: 0x3c3c43, accent: 0x3478f6,
+        cyan: 0x00788a, green: 0x1d7a33, yellow: 0xa95f00,
+        red: 0xc7000f, gray: 0x9aa0a6, track: 0xdedede,
+        block: 0xffffff, line: 0x14000000, text: 0x1d1d1f, secondary: 0x636366
+    )
     // Nord（One Dark 之外的成套深色）
     public static let nord = ThemePalette(
         background: 0x2e3440, foreground: 0xeceff4, accent: 0x88c0d0,
@@ -55,8 +63,8 @@ extension ThemePalette {
     )
 }
 
-/// 主题选择：跟随系统（现状：深色 One Dark / 浅色高对比亮色托盘线，面板恒 One Dark），
-/// 或固定一套成套配色。
+/// 主题选择：跟随系统（托盘深色 One Dark / 浅色高对比亮色线；面板深色 One Dark / 浅色系统浅色），
+/// 或固定一套成套配色（不随系统，决策 D2）。
 extension AppSettings.ThemeChoice {
     public var displayName: String {
         switch self {
@@ -67,10 +75,11 @@ extension AppSettings.ThemeChoice {
         }
     }
 
-    /// 面板配色；跟随系统时面板恒 One Dark（现状行为）。
-    public var panelPalette: ThemePalette {
+    /// 面板配色；跟随系统按外观取 One Dark / 系统浅色，显式主题固定。
+    public func panelPalette(darkAppearance: Bool) -> ThemePalette {
         switch self {
-        case .system, .dark: return .oneDark
+        case .system: return darkAppearance ? .oneDark : .systemLight
+        case .dark: return .oneDark
         case .light: return .light
         case .nord: return .nord
         }

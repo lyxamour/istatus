@@ -143,19 +143,19 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(usagePalette(91, medium: 60, high: 90), .high)
     }
 
-    // 主题解析：跟随系统面板恒 One Dark、托盘按外观切换；固定主题深浅一致
+    // 主题解析：托盘跟随系统按外观切换；固定主题深浅一致
     func testThemePaletteResolution() {
-        XCTAssertEqual(AppSettings.ThemeChoice.system.panelPalette, .oneDark)
         XCTAssertEqual(AppSettings.ThemeChoice.system.trayPalette(darkAppearance: true), .oneDark)
         XCTAssertEqual(AppSettings.ThemeChoice.system.trayPalette(darkAppearance: false), .light)
         XCTAssertEqual(AppSettings.ThemeChoice.dark.trayPalette(darkAppearance: false), .oneDark)
         XCTAssertEqual(AppSettings.ThemeChoice.light.trayPalette(darkAppearance: true), .light)
-        XCTAssertEqual(AppSettings.ThemeChoice.nord.panelPalette, .nord)
+        XCTAssertEqual(AppSettings.ThemeChoice.nord.panelPalette(darkAppearance: true), .nord)
         // 面色字段取 v3.1 稿 THEMES 值；line 为 0xAARRGGBB（稿 rgba，alpha = round(a*255)）
         let expected: [(ThemePalette, block: UInt32, line: UInt32, text: UInt32, secondary: UInt32)] = [
             (.oneDark, 0x2f343e, 0x12ffffff, 0xdfe3ea, 0xa0a8b7),
             (.light, 0xffffff, 0x17000000, 0x1f2328, 0x57606a),
             (.nord, 0x3b4252, 0x12ffffff, 0xeceff4, 0xb9c1cf),
+            (.systemLight, 0xffffff, 0x14000000, 0x1d1d1f, 0x636366),
         ]
         for (p, block, line, text, secondary) in expected {
             XCTAssertEqual(p.block, block)
@@ -167,9 +167,33 @@ final class AppSettingsTests: XCTestCase {
 
     // 正文 / 次要色对区块底色达 WCAG AA（≥4.5:1）
     func testPanelTextContrastOnBlock() {
-        for p in [ThemePalette.oneDark, .light, .nord] {
+        for p in [ThemePalette.oneDark, .light, .nord, .systemLight] {
             XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(p.text, p.block), 4.5)
             XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(p.secondary, p.block), 4.5)
+        }
+    }
+
+    // #38：跟随系统面板随外观深浅（深 One Dark / 浅系统浅色）；显式主题不随系统（D2）
+    func testSystemPanelFollowsAppearance() {
+        XCTAssertEqual(AppSettings.ThemeChoice.system.panelPalette(darkAppearance: true), .oneDark)
+        XCTAssertEqual(AppSettings.ThemeChoice.system.panelPalette(darkAppearance: false), .systemLight)
+        XCTAssertEqual(AppSettings.ThemeChoice.nord.panelPalette(darkAppearance: false), .nord)
+        XCTAssertEqual(AppSettings.ThemeChoice.dark.panelPalette(darkAppearance: false), .oneDark)
+        XCTAssertEqual(AppSettings.ThemeChoice.light.panelPalette(darkAppearance: true), .light)
+        // 浅色面板外圈 18% 黑按 isLight 判定，系统浅色须命中
+        XCTAssertTrue(ThemePalette.systemLight.isLight)
+    }
+
+    // #38：系统浅色的低 / 中 / 高、正文、次要文字对区块底和面板底 ≥4.5:1；
+    // 例外：稿值中档 #a95f00 对面板底 #efeff1 仅 4.23，按 24px 大数字门槛 3:1 验
+    func testSystemLightContrast() {
+        let p = ThemePalette.systemLight
+        for fg in [p.green, p.yellow, p.red, p.text, p.secondary] {
+            for bg in [p.block, p.background] {
+                let min = (fg == p.yellow && bg == p.background) ? 3.0 : 4.5
+                XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(fg, bg), min,
+                                            String(format: "%06x on %06x", fg, bg))
+            }
         }
     }
 

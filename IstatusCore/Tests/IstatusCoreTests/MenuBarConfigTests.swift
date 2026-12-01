@@ -117,6 +117,18 @@ final class MenuBarConfigTests: XCTestCase {
         XCTAssertEqual(config.sampledModules, [])
     }
 
+    // #49: probe blocks carry their target; the config's probe targets are every probe block's target in order
+    func testProbeBlockCreatedWithTargetAndListedInProbeTargets() {
+        var config = MenuBarConfig(items: [])
+        let item = config.addItem(metric: .cpuUsage)
+        let target = ProbeTarget(host: "1.1.1.1", proto: .tcp, port: 443)
+        config.addBlock(metric: .probeRTT, to: item, probe: target)
+        config.addBlock(metric: .cpuUsage, to: item, probe: target) // ignored for non-probe metric
+        config.addItem(metric: .probeRTT)
+        XCTAssertEqual(config.items[0].blocks.map(\.probe), [nil, target, nil])
+        XCTAssertEqual(config.probeTargets.map(\.host), ["1.1.1.1", "119.29.29.29"])
+    }
+
     // MARK: dropdown
 
     func testAddingBlockEnablesFirstSectionOfModuleWithoutOne() {

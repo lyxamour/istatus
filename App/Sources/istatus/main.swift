@@ -236,7 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         )
         if settings.trayInterval != trayInterval { setupTrayTimer() }
 
-        Shared.probeStore.reload(targets: ProbeTargetBook.shared.targets)
+        Shared.probeStore.reload(targets: settings.menuBarConfig.probeTargets) // 拨测目标 = 拨测展示块自带目标（#49）
         // 只采任一展示块用到的模块（菜单栏项的面板 / 合并下拉分区也只来自这些模块）
         let sampled = settings.menuBarConfig.sampledModules
         if sampled != sampledModules {
@@ -256,9 +256,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         defer { isRefreshing = false }
         // 菜单栏只按 menubar.config 渲染（#47）：每个菜单栏项一个状态项，展示块按配置顺序排开
         let config = AppSettings.shared.menuBarConfig
-        let readings = Dictionary(uniqueKeysWithValues: Set(config.items.flatMap { $0.blocks.map(\.metric) }).map { ($0, MetricReadings.reading(for: $0)) })
+        // 读数按块取：拨测块各读自己的目标（#49）
         let models = Dictionary(uniqueKeysWithValues: config.items.flatMap(\.blocks).map {
-            ($0.id, MenuBarRender.model(for: $0, reading: readings[$0.metric] ?? nil))
+            ($0.id, MenuBarRender.model(for: $0, reading: MetricReadings.reading(for: $0)))
         })
         if !force, models == lastModels, config == displayedConfig { return }
         lastModels = models
@@ -646,7 +646,6 @@ struct CombinedPanel: View {
     @ObservedObject private var disk = Shared.diskStore
     @ObservedObject private var gpu = Shared.gpuStore
     @ObservedObject private var probe = Shared.probeStore
-    @ObservedObject private var book = ProbeTargetBook.shared
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
     var body: some View {
@@ -796,11 +795,8 @@ struct CombinedPanel: View {
         }
     }
 
-    // shortcut: 拨测只跑目标簿（ProbeTargetBook）里的目标，块自带目标按 id 取不到结果时借用目标簿里同协议同地址目标的结果；#49 按块探测后去掉回退
     private func probeStatus(_ target: ProbeTarget) -> ProbeStatus? {
-        probe.results[target.id] ?? book.targets
-            .first { $0.proto == target.proto && $0.displayAddress == target.displayAddress }
-            .flatMap { probe.results[$0.id] }
+        probe.status(for: target)
     }
 
     private var sampling: some View { Text("采样中…").foregroundStyle(Theme.secondary) }
@@ -866,20 +862,20 @@ struct ProbePanel: View {
     @AppStorage("module.color.probe") private var colorKey = ""
     @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var store: ProbeStore
-    @ObservedObject private var book = ProbeTargetBook.shared
 
+    // 列出全部拨测展示块的目标（去重后，即正在探测的集合，#49）
     var body: some View {
         PanelBlock {
             blockHeader("拨测", kebab: true) {
-                Text("\(book.targets.count) 个目标")
+                Text("\(store.targets.count) 个目标")
                     .font(.system(size: PanelMetrics.headerFontSize))
                     .foregroundStyle(Theme.secondary)
             }
-            ForEach(book.targets) { target in
+            ForEach(store.targets) { target in
                 probeRow(target)
             }
-            if book.targets.isEmpty {
-                Text("无拨测目标，在设置（⌘,）中添加。")
+            if store.targets.isEmpty {
+                Text("无拨测目标，在设置（⌘,）中添加拨测展示块。")
                     .font(.system(size: PanelMetrics.headerFontSize))
                     .foregroundStyle(Theme.secondary)
             }
@@ -887,7 +883,7 @@ struct ProbePanel: View {
     }
 
     private func probeRow(_ target: ProbeTarget) -> some View {
-        let status = store.results[target.id]
+        let status = store.status(for: target)
         let rate = store.samples?.successRate(targetID: target.id)
         return HStack(spacing: 6) {
             Circle().fill(probeColor(status)).frame(width: 8, height: 8)

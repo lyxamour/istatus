@@ -4,39 +4,52 @@ import IstatusCore
 
 /// 拨测调度与结果：每目标独立单发计时器（探测完成 → 延 interval 重排，不并入模块采样桶）。
 /// 探测跑在目标专属后台队列；计时器、结果、generation 只在主线程动，不阻塞主线程。
+/// 目标来自拨测展示块（MenuBarConfig.probeTargets）：除 id 外全部字段相同的目标只探一次，
+/// 各块按自己的目标经 status(for:) 取同一份结果。
 public final class ProbeStore: ObservableObject {
-    @Published public private(set) var results: [UUID: ProbeStatus] = [:]
+    @Published private var results: [ProbeTarget: ProbeStatus] = [:]
     /// 结果变化后主线程回调（菜单栏刷新用）。
     public var onChange: (() -> Void)?
 
-    /// 24h 样本存储（票三成功率）；nil 则不记录（测试用）。
+    /// 24h 样本存储（票三成功率）；nil 则不记录（测试用）。样本记在去重后保留的目标 id 下。
     public let samples: ProbeSampleStore?
-    private var targetsByID: [UUID: ProbeTarget] = [:]
-    private var timers: [UUID: DispatchSourceTimer] = [:]
+    /// 当前调度中的目标（去重后，保留首次出现的那个，按传入顺序）。
+    public private(set) var targets: [ProbeTarget] = []
+    private var timers: [ProbeTarget: DispatchSourceTimer] = [:]
     // reload 递增：旧探测链回主线程时 generation 不匹配即丢弃，不会重排
     private var generation = 0
+    private let run: (ProbeTarget) -> ProbeOutcome
 
-    public init(samples: ProbeSampleStore? = nil) {
+    public init(samples: ProbeSampleStore? = nil, run: @escaping (ProbeTarget) -> ProbeOutcome = ProbeEngine.run) {
         self.samples = samples
+        self.run = run
     }
 
-    /// 目标集变更（设置增删改 / 首启预置）：旧链作废、重建计时器，未变目标的结果保留。
+    /// 某展示块目标的最新结果（与其同址同参的块共享）；未调度或未出结果为 nil。
+    public func status(for target: ProbeTarget) -> ProbeStatus? {
+        results[target.endpoint]
+    }
+
+    /// 目标集变更（展示块增删改）：集合未变不动；否则旧链作废、重建计时器，仍在的目标保留结果，移除的停止探测。
     public func reload(targets: [ProbeTarget]) {
+        var seen = Set<ProbeTarget>()
+        let next = targets.filter { seen.insert($0.endpoint).inserted }
+        guard next.map(\.endpoint) != self.targets.map(\.endpoint) else { return }
         generation += 1
         timers.values.forEach { $0.cancel() }
         timers.removeAll()
-        let next = Dictionary(uniqueKeysWithValues: targets.map { ($0.id, $0) })
-        results = results.filter { next[$0.key] == targetsByID[$0.key] }
-        targetsByID = next
-        for target in targets where target.proto == .http ? !(target.url ?? "").isEmpty : !target.host.isEmpty {
+        results = results.filter { seen.contains($0.key) }
+        self.targets = next
+        for target in next where target.proto == .http ? !(target.url ?? "").isEmpty : !target.host.isEmpty {
             probeNow(target)
         }
     }
 
     private func probeNow(_ target: ProbeTarget) {
         let generation = self.generation
+        let run = self.run
         DispatchQueue(label: "istatus.probe.\(target.id.uuidString)").async { [weak self] in
-            let outcome = ProbeEngine.run(target: target)
+            let outcome = run(target)
             DispatchQueue.main.async { [weak self] in
                 self?.finish(target: target, outcome: outcome, generation: generation)
             }
@@ -44,8 +57,8 @@ public final class ProbeStore: ObservableObject {
     }
 
     private func finish(target: ProbeTarget, outcome: ProbeOutcome, generation: Int) {
-        guard generation == self.generation, targetsByID[target.id] == target else { return }
-        results[target.id] = probeStatus(outcome)
+        guard generation == self.generation else { return }
+        results[target.endpoint] = probeStatus(outcome)
         if case .reply = outcome {
             samples?.record(targetID: target.id, success: true)
         } else {
@@ -55,11 +68,20 @@ public final class ProbeStore: ObservableObject {
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + TimeInterval(target.intervalSeconds))
         timer.setEventHandler { [weak self] in self?.probeNow(target) }
-        timers[target.id] = timer
+        timers[target.endpoint] = timer
         timer.resume()
     }
 
     deinit {
         timers.values.forEach { $0.cancel() }
+    }
+}
+
+private extension ProbeTarget {
+    /// 去重键：id 置零，其余字段（协议、地址、端口、URL、方法、间隔、超时）相同即同一探测。
+    var endpoint: ProbeTarget {
+        var key = self
+        key.id = UUID(uuidString: "00000000-0000-0000-0000-000000000000")!
+        return key
     }
 }

@@ -4,6 +4,7 @@ import IstatusCore
 
 /// 拨测目标配置存储：UserDefaults JSON 数组（key probe.targets）。
 /// 首次启动 register(defaults:) 预置 icmp 119.29.29.29 / 30 秒 / 超时 5 秒；删空后写入空数组，预置不复活。
+/// #49 起不再是拨测来源（调度、菜单栏、下拉、拨测面板都读拨测展示块的目标），只剩旧设置拨测页读写；#51 随旧页一起移除。
 public final class ProbeTargetBook: ObservableObject {
     static let storageKey = "probe.targets"
     public static let shared = ProbeTargetBook()

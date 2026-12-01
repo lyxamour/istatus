@@ -24,7 +24,8 @@ enum MetricReadings {
         return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 ? level : nil
     }
 
-    static func reading(for metric: Metric) -> MetricReading? {
+    static func reading(for block: DisplayBlock) -> MetricReading? {
+        let metric = block.metric
         switch metric {
         case .cpuUsage:
             guard let sample = Shared.cpuStore.sample else { return nil }
@@ -66,8 +67,8 @@ enum MetricReadings {
             return MetricReading(parts: [TraySnapshot.TextPart(String(format: "%.2f", sample.averages.load1))],
                                  series: tail(Shared.loadStore.series(window: 60).map(\.load1)))
         case .probeRTT:
-            // shortcut: 汇总拨测目标簿全部目标（同旧托盘），块自带的 probe 目标待 #49 接入调度后改按块取
-            guard case .probe(let status, let text) = TraySnapshots.snapshot(for: .probe).spark else { return nil }
+            // 块读自己的目标（#49）；同址同参的块共享 ProbeStore 里同一份结果
+            let (text, status) = TraySnapshots.probeSummary([block.probe.flatMap(Shared.probeStore.status(for:))].compactMap { $0 })
             return MetricReading(parts: [TraySnapshot.TextPart(text)], probeStatus: status)
         }
     }
@@ -96,20 +97,21 @@ enum TraySnapshots {
         }
     }
 
-    // 拨测块：任一失败(红3)/任一超时(黄2)/全部正常显示最大延迟(绿1)/无读数(灰0)，数据源同主面板 probeTitle
-    private static func probe() -> TraySnapshot {
-        let statuses = ProbeTargetBook.shared.targets.compactMap { Shared.probeStore.results[$0.id] }
-        let text: String
-        let statusCode: Int
+    // 拨测汇总：任一失败(红3)/任一超时(黄2)/全部正常显示最大延迟(绿1)/无读数(灰0)
+    static func probeSummary(_ statuses: [ProbeStatus]) -> (text: String, statusCode: Int) {
         if statuses.contains(where: { if case .failure = $0 { return true }; return false }) {
-            text = "失败"; statusCode = 3
+            return ("失败", 3)
         } else if statuses.contains(where: { if case .timeout = $0 { return true }; return false }) {
-            text = "超时"; statusCode = 2
+            return ("超时", 2)
         } else if let maxLatency = statuses.compactMap({ if case .normal(let ms) = $0 { return ms }; return nil }).max() {
-            text = String(format: "%.0fms", maxLatency); statusCode = 1
-        } else {
-            text = "—"; statusCode = 0
+            return (String(format: "%.0fms", maxLatency), 1)
         }
+        return ("—", 0)
+    }
+
+    // 拨测模块快照：汇总全部拨测展示块的目标
+    private static func probe() -> TraySnapshot {
+        let (text, statusCode) = probeSummary(Shared.probeStore.targets.compactMap(Shared.probeStore.status(for:)))
         return TraySnapshot(
             top: [TraySnapshot.TextPart("拨测", role: .dim)],
             bottom: [TraySnapshot.TextPart(text)],

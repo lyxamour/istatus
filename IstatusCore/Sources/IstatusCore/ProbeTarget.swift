@@ -30,7 +30,7 @@ public enum ProbeProtocol: String, Codable, CaseIterable {
 }
 
 /// 拨测目标配置；票一仅 icmp，#29 扩展协议/端口/URL 字段（旧 JSON 缺字段按默认值解码）。
-public struct ProbeTarget: Codable, Identifiable, Equatable {
+public struct ProbeTarget: Codable, Identifiable, Hashable {
     public var id: UUID
     public var host: String
     /// 探测协议。

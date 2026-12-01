@@ -172,6 +172,11 @@ public struct MenuBarConfig: Codable, Equatable {
         return AppSettings.Module.allCases.filter(used.contains)
     }
 
+    /// 需要拨测的目标 = 全部拨测展示块自带的目标，按项、块顺序（去重由 ProbeStore 做）。
+    public var probeTargets: [ProbeTarget] {
+        items.flatMap(\.probeTargets)
+    }
+
     /// 末尾追加一个只含该指标的菜单栏项，返回其 id。
     @discardableResult
     public mutating func addItem(metric: Metric) -> UUID {
@@ -189,10 +194,12 @@ public struct MenuBarConfig: Codable, Equatable {
     }
 
     /// 末尾追加展示块，返回其 id；该模块在此项下拉里还没有启用的分区时，追加该模块的首个分区。
+    /// probe：拨测块的目标，nil 用默认目标；非拨测指标忽略。
     @discardableResult
-    public mutating func addBlock(metric: Metric, to itemID: UUID) -> UUID? {
+    public mutating func addBlock(metric: Metric, to itemID: UUID, probe: ProbeTarget? = nil) -> UUID? {
         guard let i = items.firstIndex(where: { $0.id == itemID }) else { return nil }
-        let block = DisplayBlock(metric: metric)
+        var block = DisplayBlock(metric: metric)
+        if let probe, block.probe != nil { block.probe = probe }
         items[i].blocks.append(block)
         if !items[i].dropdown.contains(where: { $0.module == metric.module }), let first = DropdownSection.first(of: metric.module) {
             items[i].dropdown.append(first)

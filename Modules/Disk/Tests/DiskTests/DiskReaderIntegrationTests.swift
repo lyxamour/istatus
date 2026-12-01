@@ -1,3 +1,4 @@
+import IOKit
 import XCTest
 import IstatusCore
 @testable import Disk
@@ -31,7 +32,7 @@ final class DiskReaderIntegrationTests: XCTestCase {
         guard let nvmeCount = Self.nvmeDriveCount(), nvmeCount > 0 else { return }
         let active = dedupedIDs.filter { id in
             counters.first(where: { $0.id == id })!.readBytes + counters.first(where: { $0.id == id })!.writeBytes > 0
-        }
+        }.filter { !Self.isDiskImage(id: $0) }
         XCTAssertLessThanOrEqual(active.count, nvmeCount,
                                  "有读数的驱动 \(active.count) 应 ≤ NVMe 盘数 \(nvmeCount)")
     }
@@ -47,6 +48,17 @@ final class DiskReaderIntegrationTests: XCTestCase {
                 XCTAssertTrue(value.isFinite && value >= 0, "invalid disk rate \(value)")
             }
         }
+    }
+
+    /// 挂载的磁盘映像（.dmg）也有 IOBlockStorageDriver，不算 NVMe 盘；本机 ioreg 实测其设备的
+    /// Protocol Characteristics 为 "Physical Interconnect Location" = "File"。
+    private static func isDiskImage(id: UInt64) -> Bool {
+        let service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(id))
+        guard service != 0 else { return false }
+        defer { IOObjectRelease(service) }
+        let protocolInfo = IORegistryEntrySearchCFProperty(service, kIOServicePlane, "Protocol Characteristics" as CFString,
+                                                           kCFAllocatorDefault, IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents))
+        return (protocolInfo as? [String: Any])?["Physical Interconnect Location"] as? String == "File"
     }
 
     private static func nvmeDriveCount() -> Int? {

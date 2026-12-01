@@ -18,7 +18,8 @@ xcodebuild test -project istatus.xcodeproj -scheme istatus -configuration Debug 
   CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES -only-testing:istatusUITests/StatusBarUITests
 ```
 
-- From a background agent this fails with EXIT=65 `Timed out while enabling automation mode.` (automation mode is disabled and needs interactive auth). Retrying does not help. Hand the command to the user to run with `!` in the prompt box; that run passed 3/3.
+- Check `automationmodetool` first. Since 2026-12-01 this machine reports `This device DOES NOT REQUIRE user authentication to enable Automation Mode.` (user ran `sudo automationmodetool enable-automationmode-without-authentication`), and a background run passed 3/3 with `** TEST SUCCEEDED **`.
+- If it reports `requires user authentication`, a background run fails with EXIT=65 `Timed out while enabling automation mode.`; retrying does not help. Hand the command to the user to run with `!` in the prompt box.
 - The installed `/Applications/istatus.app` shares bundle id `com.istatus.app` with the test build and skews status-item counts. Quitting it before the run and reopening after needs authorization.
 
 ## GitHub Actions

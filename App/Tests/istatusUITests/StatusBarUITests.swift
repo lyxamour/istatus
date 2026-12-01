@@ -8,7 +8,8 @@ final class StatusBarUITests: XCTestCase {
     private func launchApp(mode: String) -> XCUIApplication {
         let app = XCUIApplication()
         let modules = ["cpu", "ram", "net", "load", "disk", "gpu", "probe"]
-        app.launchArguments = ["-tray.barMode", mode] + modules.flatMap { ["-module.enabled.\($0)", "YES"] }
+        app.launchArguments = ["-tray.barMode", mode, "-settings.skipOnLaunch", "YES"]
+            + modules.flatMap { ["-module.enabled.\($0)", "YES"] }
         app.launch()
         XCTAssertTrue(app.statusItems.firstMatch.waitForExistence(timeout: 15), "菜单栏状态项应存在")
         return app

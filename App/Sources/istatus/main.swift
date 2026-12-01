@@ -159,6 +159,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         netPathMonitor.start(queue: DispatchQueue(label: "istatus.netpath"))
 
         scheduleClock()
+
+        // 用户打开 app 即弹设置窗口；UI 测试经启动参数 -settings.skipOnLaunch YES 关闭，避免干扰菜单栏断言
+        if !UserDefaults.standard.bool(forKey: "settings.skipOnLaunch") {
+            openSettings()
+        }
+    }
+
+    // 已在运行时再次打开（open / Finder / Spotlight）同样弹出设置窗口
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettings()
+        return false
     }
 
     // 时钟按调度器下一次到期时刻单次调度，无活动到期或档位变化后重排

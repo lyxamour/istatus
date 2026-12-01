@@ -259,21 +259,69 @@ final class AppSettingsTests: XCTestCase {
         }
     }
 
-    // 托盘文字：One Dark 黄在浅色菜单栏、暗绿在深色菜单栏都调到 ≥ 4.5:1；已达标色原样返回
+    // 托盘可读色：逐行对照 v3.1 稿 progress-v3.md「状态栏字色设计值」表（原色 → 达标色，单独 / 合并 × 浅 / 深底）。
+    // 稿按 5% 步长向黑 / 白混合，取值量化到混合步；实现走 OKLCH 亮度 0.01 步，
+    // 故允许 OKLCH L 偏差 ≤ 稿的一个混合步在 L 上的跨度 + 一个 OKLCH 步（0.01）。
     func testReadableTrayColor() {
-        let yellow = ModuleColor.readable(OneDark.yellow, on: ModuleColor.menuBarLight, minimum: 4.5)
-        XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(yellow, ModuleColor.menuBarLight), 4.5, String(format: "%06x", yellow))
-        XCTAssertLessThan(yellow & 0xff, OneDark.yellow & 0xff) // 向黑调整
-        let green = ModuleColor.readable(0x1a7a34, on: ModuleColor.menuBarDark, minimum: 4.5)
-        XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(green, ModuleColor.menuBarDark), 4.5, String(format: "%06x", green))
-        XCTAssertGreaterThan(green & 0xff, 0x34) // 向白调整
-        XCTAssertEqual(ModuleColor.readable(OneDark.yellow, on: ModuleColor.menuBarDark, minimum: 4.5), OneDark.yellow)
+        let (sl, sd) = (ModuleColor.menuBarLight, ModuleColor.menuBarDark)
+        let (cl, cd) = (ModuleColor.combinedLight, ModuleColor.combinedDark)
+        XCTAssertEqual([sl, sd, cl, cd], [0xf4f4f6, 0x1e1e20, 0xe6e6e8, 0x2a2a2b])
+        XCTAssertEqual(ModuleColor.trayBackground(dark: false, combined: false), sl)
+        XCTAssertEqual(ModuleColor.trayBackground(dark: true, combined: false), sd)
+        XCTAssertEqual(ModuleColor.trayBackground(dark: false, combined: true), cl)
+        XCTAssertEqual(ModuleColor.trayBackground(dark: true, combined: true), cd)
+        let rows: [(name: String, bg: UInt32, source: UInt32, expected: UInt32)] = [
+            ("默认", sl, 0x3c3c43, 0x3c3c43), ("中性色", sl, 0x8c8878, 0x706d60), ("蓝", sl, 0x61afef, 0x3f729b),
+            ("青", sl, 0x56b6c2, 0x38767e), ("绿", sl, 0x1a7a34, 0x1a7a34), ("黄", sl, 0xe5c07b, 0x7e6a44),
+            ("橙", sl, 0xd19a66, 0x886442), ("红", sl, 0xe06c75, 0xa85158), ("紫", sl, 0xc678dd, 0x8b549b),
+            ("粉", sl, 0xef8fa3, 0x8f5662), ("Nord fg", sl, 0xd8dee9, 0x616469),
+            ("默认", sd, 0xabb2bf, 0xabb2bf), ("绿", sd, 0x1a7a34, 0x539b67), ("高对比亮色 fg", sd, 0x3a3f45, 0x898c8f),
+            ("蓝", sd, 0x61afef, 0x61afef), ("青", sd, 0x56b6c2, 0x56b6c2), ("黄", sd, 0xe5c07b, 0xe5c07b),
+            ("橙", sd, 0xd19a66, 0xd19a66), ("红", sd, 0xe06c75, 0xe06c75), ("紫", sd, 0xc678dd, 0xc678dd),
+            ("粉", sd, 0xef8fa3, 0xef8fa3),
+            ("默认", cl, 0x3c3c43, 0x3c3c43), ("蓝", cl, 0x61afef, 0x3a698f), ("青", cl, 0x56b6c2, 0x346d74),
+            ("绿", cl, 0x1a7a34, 0x197431), ("黄", cl, 0xe5c07b, 0x73603e), ("橙", cl, 0xd19a66, 0x7d5c3d),
+            ("红", cl, 0xe06c75, 0x9d4c52), ("紫", cl, 0xc678dd, 0x814e90), ("粉", cl, 0xef8fa3, 0x834f5a),
+            ("默认", cd, 0xabb2bf, 0xabb2bf), ("绿", cd, 0x1a7a34, 0x5fa271), ("红", cd, 0xe06c75, 0xe2737c),
+            ("高对比亮色 fg", cd, 0x3a3f45, 0x939599), ("蓝", cd, 0x61afef, 0x61afef), ("青", cd, 0x56b6c2, 0x56b6c2),
+            ("黄", cd, 0xe5c07b, 0xe5c07b), ("橙", cd, 0xd19a66, 0xd19a66), ("紫", cd, 0xc678dd, 0xc678dd),
+            ("粉", cd, 0xef8fa3, 0xef8fa3),
+        ]
+        for row in rows {
+            let got = ModuleColor.readable(row.source, on: row.bg, minimum: ModuleColor.trayTextMinimum)
+            let dL = ModuleColor.oklch(got).l - ModuleColor.oklch(row.expected).l
+            let tolerance = designMixStepL(row.source, row.expected, on: row.bg) + 0.01
+            let info = String(format: "%@ bg=%06x src=%06x 稿=%06x(%.2f) 实=%06x(%.2f) ΔL=%.3f 容差=%.3f", row.name, row.bg,
+                              row.source, row.expected, ModuleColor.contrastRatio(row.expected, row.bg), got,
+                              ModuleColor.contrastRatio(got, row.bg), dL, tolerance)
+            XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(row.expected, row.bg), 4.5, info)
+            XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(got, row.bg), ModuleColor.trayTextMinimum, info)
+            XCTAssertLessThanOrEqual(abs(dL), tolerance, info)
+            if row.expected == row.source { XCTAssertEqual(got, row.source, info) } // 已达标原样返回
+        }
     }
 
-    // 托盘上/下行（文字 4.5、曲线 3）：One Dark 黄/绿在浅、深菜单栏上对比度达标且 OKLab ΔE ≥ 0.10；预置 #1a7a34 调整后色相不变
+    /// 稿值是原色向黑（浅底）/ 白（深底）混合 k×5% 的结果：找出 k，返回第 k-1 步到第 k 步的 OKLCH L 跨度（原样行为 0）
+    private func designMixStepL(_ source: UInt32, _ expected: UInt32, on bg: UInt32) -> Double {
+        guard source != expected else { return 0 }
+        let target: UInt32 = ModuleColor.luminance(bg) > 0.18 ? 0x000000 : 0xffffff
+        func close(_ x: UInt32, _ y: UInt32) -> Bool {
+            [16, 8, 0].allSatisfy { abs(Int((x >> UInt32($0)) & 0xff) - Int((y >> UInt32($0)) & 0xff)) <= 1 }
+        }
+        for k in 1...20 {
+            let step = ModuleColor.composite(source, alpha: 1 - Double(k) * 0.05, over: target)
+            guard close(step, expected) else { continue }
+            let previous = ModuleColor.composite(source, alpha: 1 - Double(k - 1) * 0.05, over: target)
+            return abs(ModuleColor.oklch(step).l - ModuleColor.oklch(previous).l)
+        }
+        XCTFail(String(format: "稿值 %06x 不是 %06x 的 5%% 混合步", expected, source))
+        return 0
+    }
+
+    // 托盘上/下行（文字 4.6、曲线 3）：One Dark 黄/绿在单独 / 合并 × 浅 / 深参照底上对比度达标且 OKLab ΔE ≥ 0.10；预置 #1a7a34 调整后色相不变
     func testReadableTrayPairDistinct() {
-        for bg in [ModuleColor.menuBarLight, ModuleColor.menuBarDark] {
-            for minimum in [4.5, 3] {
+        for bg in [ModuleColor.menuBarLight, ModuleColor.menuBarDark, ModuleColor.combinedLight, ModuleColor.combinedDark] {
+            for minimum in [ModuleColor.trayTextMinimum, 3] {
                 let (up, down) = ModuleColor.readablePair(OneDark.yellow, OneDark.green, on: bg, minimum: minimum)
                 let info = String(format: "bg=%06x min=%.1f up=%06x down=%06x ΔE=%.3f", bg, minimum, up, down, ModuleColor.deltaE(up, down))
                 XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(up, bg), minimum, info)

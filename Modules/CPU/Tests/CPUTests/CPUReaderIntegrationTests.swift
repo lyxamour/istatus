@@ -28,15 +28,41 @@ final class CPUReaderIntegrationTests: XCTestCase {
             } else {
                 Thread.sleep(forTimeInterval: 0.3)
             }
-            if let sample = try reader.read() { return sample }
+            let sample = try reader.read()
+            diagnose(sample) // DIAGNOSTIC: remove once the CI sample-change failure is understood
+            if let sample { return sample }
         }
         XCTFail("no sample after 5 polls")
         throw CancellationError()
     }
 
+    // DIAGNOSTIC: prints raw cumulative ticks right after each read(); these extra host_statistics calls share the rate limit.
+    private func diagnose(_ sample: CPUSample?) {
+        var info = host_cpu_load_info()
+        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.stride)
+        let kr = withUnsafeMutablePointer(to: &info) {
+            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count) }
+        }
+        let t = info.cpu_ticks
+        var cpus: natural_t = 0
+        var buffer: processor_info_array_t?
+        var bufferCount: mach_msg_type_number_t = 0
+        let pkr = host_processor_info(mach_host_self(), PROCESSOR_CPU_LOAD_INFO, &cpus, &buffer, &bufferCount)
+        var cores: [String] = []
+        if pkr == KERN_SUCCESS, let buffer {
+            let s = Int(CPU_STATE_MAX)
+            cores = (0..<Int(cpus)).map { i in
+                "c\(i)=\(buffer[i * s + Int(CPU_STATE_USER)])/\(buffer[i * s + Int(CPU_STATE_SYSTEM)])/\(buffer[i * s + Int(CPU_STATE_IDLE)])/\(buffer[i * s + Int(CPU_STATE_NICE)])"
+            }
+            vm_deallocate(mach_task_self_, vm_address_t(bitPattern: buffer), vm_size_t(bufferCount) * vm_size_t(MemoryLayout<integer_t>.stride))
+        }
+        let pct = sample.map { "total=\($0.total) cores=\($0.cores.map { String(format: "%.3f", $0.percent) }.joined(separator: ","))" } ?? "sample=nil"
+        print("CPUDIAG t=\(String(format: "%.3f", Date().timeIntervalSince1970)) \(pct) hs_kr=\(kr) hs=\(t.0)/\(t.1)/\(t.2)/\(t.3) hpi_kr=\(pkr) ncpu=\(cpus) \(cores.joined(separator: " "))")
+    }
+
     func testValuesChangeBetweenSamples() throws {
         let reader = CPUReader()
-        _ = try reader.read() // prime baseline
+        diagnose(try reader.read()) // prime baseline
         var first = try nextSample(after: reader)
         for poll in 0..<10 {
             // An idle CI runner can report 0% on every poll; spin on alternate polls so real tick counters must move.

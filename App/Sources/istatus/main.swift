@@ -54,6 +54,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var appliedMode: MenuBarLayout.Mode?
     private var popovers: [NSPopover] = []
     private var popoverModules: [AppSettings.Module] = []
+    // 合并模式：唯一状态项弹出合并卡片，悬停 / 点击 / → 在右侧子窗口展开该模块完整卡片
+    private var combinedPopover: NSPopover?
+    private let combinedModel = CombinedCardModel()
+    private var flyoutPanel: NSPanel?
+    private var flyoutModule: AppSettings.Module?
     private var trayTimer: DispatchSourceTimer?
     private var trayInterval = 0
     private var appliedTheme: AppSettings.ThemeChoice?
@@ -93,6 +98,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
             if event.modifierFlags.contains(.command), event.charactersIgnoringModifiers == "," {
                 self?.openSettings()
+                return nil
+            }
+            // 合并卡片键盘（D3）：↑↓ 选行、→ 展开、Esc 收起；未消费的键（如已收起时的 Esc）照常下发
+            if let self, self.combinedPopover?.isShown == true,
+               let key = CombinedCard.Key(keyCode: event.keyCode), self.combinedModel.card.handle(key) {
                 return nil
             }
             return event
@@ -307,12 +317,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             item.length = max(plan.length, 1)
             itemModules[name] = plan.segments.map(\.module)
         }
+        // 合并卡片行随启用模块增减；切回单独模式时收起合并卡片
+        if mode == .combined { combinedModel.card.setRows(modules) }
+        else if combinedPopover?.isShown == true { combinedPopover?.performClose(nil) }
     }
 
     @objc private func togglePopover(_ sender: NSButton) {
-        // 单独模式：该项自己的模块；合并模式：合并卡片票（T6）前先占位为第一个模块的面板
+        // 单独模式：该项自己的模块；合并模式：合并卡片
         guard let name = statusItems.first(where: { $0.value.button === sender })?.key,
-              let module = itemModules[name]?.first else { return }
+              let modules = itemModules[name], let module = modules.first else { return }
+        if appliedMode == .combined { toggleCombined(sender, rows: modules); return }
         let index: Int
         if let existing = popoverModules.firstIndex(of: module) { index = existing }
         else {
@@ -336,7 +350,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
+    private func toggleCombined(_ sender: NSButton, rows: [AppSettings.Module]) {
+        let popover = combinedPopover ?? {
+            let popover = NSPopover()
+            popover.behavior = .transient
+            popover.delegate = self
+            combinedModel.onChange = { [weak self] in self?.updateFlyout() }
+            combinedPopover = popover
+            return popover
+        }()
+        if popover.isShown { popover.performClose(nil); return }
+        // 每次打开从首行高亮、子卡片收起开始；新建 hosting 让首展前 fittingSize 取到当前行数的实际高度
+        combinedModel.card = CombinedCard(rows: rows)
+        let hosting = NSHostingController(rootView: CombinedPanel(model: combinedModel))
+        hosting.sizingOptions = .preferredContentSize // 打开期间行数变化时跟随
+        popover.contentViewController = hosting
+        popover.contentSize = hosting.view.fittingSize
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        // 菜单栏 App 需激活并让弹窗成为 key，键盘（↑↓→Esc）才送到本进程
+        NSApp.activate(ignoringOtherApps: true)
+        hosting.view.window?.makeKey()
+        scheduler.setPopoverOpen(true)
+    }
+
+    // 子卡片：无边框子窗口挂在合并卡片窗口上，顶边与展开行顶边对齐（CombinedCard.flyoutFrame）
+    private func updateFlyout() {
+        let card = combinedModel.card
+        guard let module = card.expanded, let index = card.rows.firstIndex(of: module),
+              let popover = combinedPopover, popover.isShown,
+              let view = popover.contentViewController?.view, let window = view.window else {
+            closeFlyout()
+            return
+        }
+        let panel = flyoutPanel ?? {
+            let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.level = .popUpMenu
+            panel.isReleasedWhenClosed = false
+            flyoutPanel = panel
+            return panel
+        }()
+        if flyoutModule != module || panel.contentView == nil {
+            let hosting = NSHostingView(rootView: PopoverRoot(module: module))
+            hosting.wantsLayer = true
+            hosting.layer?.cornerRadius = PanelMetrics.cardCornerRadius
+            hosting.layer?.masksToBounds = true
+            panel.contentView = hosting
+            flyoutModule = module
+        }
+        let size = panel.contentView?.fittingSize ?? .zero
+        let cardFrame = window.convertToScreen(view.convert(view.bounds, to: nil))
+        panel.setFrame(CombinedCard.flyoutFrame(card: cardFrame, rowIndex: index, size: size,
+                                                screen: window.screen?.visibleFrame), display: true)
+        if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
+        panel.orderFront(nil)
+    }
+
+    private func closeFlyout() {
+        guard let panel = flyoutPanel else { return }
+        panel.parent?.removeChildWindow(panel)
+        panel.orderOut(nil)
+    }
+
+    // 点在子卡片里不算点到弹窗外，合并卡片不随之关闭
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        guard let panel = flyoutPanel, panel.isVisible else { return true }
+        return NSApp.currentEvent?.window !== panel
+    }
+
     func popoverWillClose(_ notification: Notification) {
+        if (notification.object as? NSPopover) === combinedPopover { closeFlyout() }
         scheduler.setPopoverOpen(false)
     }
 }
@@ -358,16 +443,18 @@ final class TierMonitor: ObservableObject {
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 }
 
-// 面板底行（稿 `.r.tier`）：左档位提示（快档 1s/10s / 常规 ×5 / 省电·电池 ×5 / 空闲 ×15/×30），右曲线窗口。
+// 面板底行（稿 `.r.tier`）：左档位提示（快档 1s/10s / 常规 ×5 / 省电·电池 ×5 / 空闲 ×15/×30），右曲线窗口；
+// 合并卡片（kebab）右侧换成 ⋮ 菜单。
 struct PanelFooter: View {
     @StateObject private var monitor = TierMonitor()
     @AppStorage("popover.curveWindow") private var curveWindow = 60
+    var kebab = false
 
     var body: some View {
         HStack {
             Text(monitor.hint)
             Spacer()
-            Text("曲线 \(curveWindowLabel(curveWindow))")
+            if kebab { PanelKebab() } else { Text("曲线 \(curveWindowLabel(curveWindow))") }
         }
         .font(.system(size: PanelMetrics.headerFontSize).monospacedDigit())
         .foregroundStyle(Theme.secondary)
@@ -469,14 +556,244 @@ struct PopoverRoot: View {
             ModulePanelRegistry.panel(for: module)
             PanelFooter()
         }
-        .padding(PanelMetrics.cardPadding)
-        .frame(width: PanelMetrics.cardWidth, alignment: .topLeading)
-        .background(Theme.background)
-        .overlay {
-            // 浅色面板外圈 18% 黑（q3：单独、合并都用）
-            if themeMgr.palette.isLight {
-                RoundedRectangle(cornerRadius: PanelMetrics.cardCornerRadius)
-                    .strokeBorder(Color.black.opacity(PanelMetrics.lightOutlineOpacity), lineWidth: PanelMetrics.blockStroke)
+        .cardChrome(isLight: themeMgr.palette.isLight)
+    }
+}
+
+extension View {
+    // 卡片外壳：300 宽、内边距 8、主题底色；浅色面板外圈 18% 黑（q3：单独、合并都用）
+    func cardChrome(isLight: Bool) -> some View {
+        padding(PanelMetrics.cardPadding)
+            .frame(width: PanelMetrics.cardWidth, alignment: .topLeading)
+            .background(Theme.background)
+            .overlay {
+                if isLight {
+                    RoundedRectangle(cornerRadius: PanelMetrics.cardCornerRadius)
+                        .strokeBorder(Color.black.opacity(PanelMetrics.lightOutlineOpacity), lineWidth: PanelMetrics.blockStroke)
+                }
+            }
+    }
+}
+
+// 合并卡片状态源：行选择 / 展开状态在 IstatusCore.CombinedCard，展开变化时通知 AppDelegate 摆放子卡片。
+final class CombinedCardModel: ObservableObject {
+    @Published var card = CombinedCard() {
+        didSet { if card.expanded != oldValue.expanded || card.selected != oldValue.selected { onChange?() } }
+    }
+    var onChange: (() -> Void)?
+}
+
+// 合并卡片（稿 v3.1 `.pop.combo`）：每个启用模块一行（标签 40 / 迷你柱 72×20 / 右对齐值 / ›），行高 36、行间 0.5px 分隔；
+// 悬停或点击一行展开右侧子卡片（D3），底行档位 + ⋮。
+struct CombinedPanel: View {
+    @ObservedObject private var themeMgr = ThemeManager.shared
+    @ObservedObject var model: CombinedCardModel
+    @ObservedObject private var cpu = Shared.cpuStore
+    @ObservedObject private var ram = Shared.ramStore
+    @ObservedObject private var net = Shared.netStore
+    @ObservedObject private var load = Shared.loadStore
+    @ObservedObject private var disk = Shared.diskStore
+    @ObservedObject private var gpu = Shared.gpuStore
+    @ObservedObject private var probe = Shared.probeStore
+    @ObservedObject private var book = ProbeTargetBook.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
+            if model.card.rows.isEmpty {
+                PanelBlock {
+                    Text("所有模块都已关闭。").foregroundStyle(Theme.secondary)
+                }
+            } else {
+                let shape = RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius)
+                VStack(spacing: 0) {
+                    ForEach(Array(model.card.rows.enumerated()), id: \.element) { index, module in
+                        row(index, module)
+                    }
+                }
+                .padding(CombinedCard.blockPadding)
+                .background(shape.fill(Theme.block))
+                .overlay(shape.strokeBorder(Theme.line, lineWidth: PanelMetrics.blockStroke))
+            }
+            PanelFooter(kebab: true)
+        }
+        .cardChrome(isLight: themeMgr.palette.isLight)
+    }
+
+    private func row(_ index: Int, _ module: AppSettings.Module) -> some View {
+        let selected = model.card.selected
+        let highlighted = selected == index
+        // 高亮行及其下一行不画分隔线（稿 `.crow[aria-expanded=true]+.crow`）
+        let divider = index > 0 && !highlighted && selected != index - 1
+        return HStack(spacing: 10) {
+            Text(name(module))
+                .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
+                .tracking(PanelMetrics.headerTracking)
+                .foregroundStyle(Theme.secondary)
+                .lineLimit(1)
+                .frame(width: CombinedCard.labelWidth, alignment: .leading)
+            graph(module)
+                .frame(width: CurveSeries.miniBarsSize.width, height: CurveSeries.miniBarsSize.height)
+            value(module)
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(Theme.secondary)
+                .frame(width: 6)
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, 8)
+        .frame(height: CombinedCard.rowHeight)
+        .background(RoundedRectangle(cornerRadius: 6).fill(highlighted ? Theme.line : Color.clear))
+        .overlay(alignment: .top) {
+            if divider { Rectangle().fill(Theme.line).frame(height: PanelMetrics.blockStroke) }
+        }
+        .contentShape(Rectangle())
+        .onHover { if $0 { model.card.open(index) } }
+        .onTapGesture { model.card.open(index) }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(name(module))，打开完整卡片")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func name(_ module: AppSettings.Module) -> String {
+        switch module {
+        case .cpu: return "CPU"
+        case .ram: return "内存"
+        case .net: return "网络"
+        case .load: return "负载"
+        case .disk: return "磁盘"
+        case .gpu: return "GPU"
+        case .probe: return "拨测"
+        }
+    }
+
+    private func color(_ module: AppSettings.Module, fallback: Color, secondary: Bool = false) -> Color {
+        moduleAccent(UserDefaults.standard.string(forKey: "module.color.\(module.rawValue)") ?? "", fallback: fallback, secondary: secondary)
+    }
+
+    @ViewBuilder
+    private func graph(_ module: AppSettings.Module) -> some View {
+        switch module {
+        case .cpu:
+            MiniBarsView(top: CurveSeries.miniBars(cpu.series(window: 60).map(\.percent), max: 100),
+                         topColor: color(.cpu, fallback: Theme.accent))
+        case .ram:
+            let total = Double(ram.sample?.totalBytes ?? 0)
+            MiniBarsView(top: total > 0 ? CurveSeries.miniBars(ram.series(window: 60).map { Double($0.usedBytes) / total * 100 }, max: 100) : [],
+                         topColor: color(.ram, fallback: Theme.accent))
+        case .gpu:
+            MiniBarsView(top: CurveSeries.miniBars(gpu.series(window: 60).map(\.utilization), max: 100),
+                         topColor: color(.gpu, fallback: Theme.accent))
+        case .load:
+            let values = load.series(window: 60).map(\.load1)
+            MiniBarsView(top: CurveSeries.miniBars(values, max: max(10, values.max() ?? 0)),
+                         topColor: color(.load, fallback: Theme.accent))
+        case .net:
+            let series = net.series(window: 60)
+            let bars = CurveSeries.mirroredMiniBars(series.map(\.up), series.map(\.down))
+            MiniBarsView(top: bars.top, topColor: color(.net, fallback: Theme.accent),
+                         bottom: bars.bottom, bottomColor: color(.net, fallback: Theme.down, secondary: true))
+        case .disk:
+            // 同磁盘面板：写入主色、读取派生色
+            let series = disk.series(window: 60)
+            let bars = CurveSeries.mirroredMiniBars(series.map(\.read), series.map(\.write))
+            MiniBarsView(top: bars.top, topColor: color(.disk, fallback: Theme.accent, secondary: true),
+                         bottom: bars.bottom, bottomColor: color(.disk, fallback: Theme.write))
+        case .probe:
+            HStack(spacing: 3) {
+                ForEach(book.targets) { target in
+                    Circle().fill(probeColor(probe.results[target.id])).frame(width: 6, height: 6)
+                }
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func probeColor(_ status: ProbeStatus?) -> Color {
+        let palette = themeMgr.palette
+        let hex: UInt32
+        switch status {
+        case .normal: hex = palette.green
+        case .timeout: hex = palette.yellow
+        case .failure: hex = palette.red
+        case nil: hex = palette.gray
+        }
+        return Color(paletteHex: hex)
+    }
+
+    @ViewBuilder
+    private func value(_ module: AppSettings.Module) -> some View {
+        switch module {
+        case .cpu:
+            if let total = cpu.sample?.total { bigValue("\(Int(total.rounded()))", "%", usageTint(total).color) } else { bigValue("—") }
+        case .ram:
+            if let sample = ram.sample {
+                let percent = Double(sample.usage.used) / Double(sample.totalBytes) * 100
+                bigValue("\(Int(percent.rounded()))", "%", usageTint(percent).color)
+            } else { bigValue("—") }
+        case .gpu:
+            if let utilization = gpu.metrics?.utilizationPercent {
+                bigValue("\(Int(utilization.rounded()))", "%", usageTint(utilization).color)
+            } else { bigValue("—") }
+        case .load:
+            if let sample = load.sample {
+                bigValue(String(format: "%.2f", sample.averages.load1), nil, usageTint(sample.usagePercent).color)
+            } else { bigValue("—") }
+        case .net:
+            if let rate = net.sample {
+                twoValues(("↑", networkRate(rate.upBytesPerSecond)), ("↓", networkRate(rate.downBytesPerSecond)))
+            } else { bigValue("—") }
+        case .disk:
+            if let rate = disk.rate {
+                twoValues(("读", String(format: "%.1f MB/s", rate.readBytesPerSecond / 1_000_000)),
+                          ("写", String(format: "%.1f MB/s", rate.writeBytesPerSecond / 1_000_000)))
+            } else { bigValue("—") }
+        case .probe:
+            // 同菜单栏拨测块：任一失败 / 任一超时 / 最大延迟 / 无读数
+            bigValue(TraySnapshots.snapshot(for: .probe).bottom.first?.text ?? "—")
+        }
+    }
+
+    // 稿 `.crow .cv`：17 细体数值 + 12 次色单位
+    private func bigValue(_ number: String, _ unit: String? = nil, _ color: Color? = nil) -> some View {
+        (Text(number).foregroundColor(color ?? Theme.text)
+            + Text(unit ?? "").font(.system(size: PanelMetrics.headerFontSize)).foregroundColor(Theme.secondary))
+            .font(.system(size: 17, weight: .light).monospacedDigit())
+            .tracking(-0.17)
+            .lineLimit(1)
+    }
+
+    // 稿 `.crow .cv.two`：两行 12px（↑/↓ 或 读/写）
+    private func twoValues(_ first: (String, String), _ second: (String, String)) -> some View {
+        Grid(alignment: .trailing, horizontalSpacing: 4, verticalSpacing: 0) {
+            GridRow {
+                Text(first.0).foregroundStyle(Theme.secondary)
+                Text(first.1).foregroundStyle(Theme.text)
+            }
+            GridRow {
+                Text(second.0).foregroundStyle(Theme.secondary)
+                Text(second.1).foregroundStyle(Theme.text)
+            }
+        }
+        .font(.system(size: PanelMetrics.headerFontSize).monospacedDigit())
+        .lineLimit(1)
+    }
+}
+
+// 合并卡片行内迷你柱（72×20，左上原点；柱数据由 CurveSeries.miniBars / mirroredMiniBars 算好）
+struct MiniBarsView: View {
+    let top: [CurveSeries.MiniBar]
+    let topColor: Color
+    var bottom: [CurveSeries.MiniBar] = []
+    var bottomColor: Color = .clear
+
+    var body: some View {
+        Canvas { context, _ in
+            for (bars, color) in [(top, topColor), (bottom, bottomColor)] {
+                for bar in bars {
+                    context.fill(Path(CGRect(x: bar.x, y: bar.y, width: CurveSeries.miniBarWidth, height: bar.height)),
+                                 with: .color(color))
+                }
             }
         }
     }

@@ -530,6 +530,14 @@ private enum Theme {
     static var sectionTitle: Color { Color(paletteHex: ThemeManager.shared.palette.gray) }
     static var track: Color { Color(paletteHex: ThemeManager.shared.palette.track) }
     static var background: Color { Color(paletteHex: ThemeManager.shared.palette.background) }
+    static var block: Color { Color(paletteHex: ThemeManager.shared.palette.block) }
+    // line 高字节是 alpha（稿 rgba 描边）
+    static var line: Color {
+        let hex = ThemeManager.shared.palette.line
+        return Color(paletteHex: hex).opacity(Double(hex >> 24) / 255)
+    }
+    static var text: Color { Color(paletteHex: ThemeManager.shared.palette.text) }
+    static var secondary: Color { Color(paletteHex: ThemeManager.shared.palette.secondary) }
 }
 
 // 曲线窗口档位标签（60 秒 / 5 分钟），面板底部 caption 与切换控件共用。

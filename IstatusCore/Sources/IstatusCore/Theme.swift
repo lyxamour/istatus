@@ -19,11 +19,15 @@ public enum OneDark {
 /// 成套配色：托盘与面板共用字段；hex 常量，UI 层自行映射 NSColor / SwiftUI Color。
 public struct ThemePalette: Equatable {
     public let background, foreground, accent, cyan, green, yellow, red, gray, track: UInt32
+    /// 面色（v3.1 稿 THEMES）：区块底、描边、正文、次要文字。line 为 0xAARRGGBB（稿里是 rgba 半透明），其余 0xRRGGBB。
+    public let block, line, text, secondary: UInt32
     public init(background: UInt32, foreground: UInt32, accent: UInt32, cyan: UInt32,
-                green: UInt32, yellow: UInt32, red: UInt32, gray: UInt32, track: UInt32) {
+                green: UInt32, yellow: UInt32, red: UInt32, gray: UInt32, track: UInt32,
+                block: UInt32, line: UInt32, text: UInt32, secondary: UInt32) {
         self.background = background; self.foreground = foreground; self.accent = accent
         self.cyan = cyan; self.green = green; self.yellow = yellow
         self.red = red; self.gray = gray; self.track = track
+        self.block = block; self.line = line; self.text = text; self.secondary = secondary
     }
 }
 
@@ -32,19 +36,22 @@ extension ThemePalette {
     public static let oneDark = ThemePalette(
         background: OneDark.background, foreground: OneDark.foreground, accent: OneDark.blue,
         cyan: OneDark.cyan, green: OneDark.green, yellow: OneDark.yellow,
-        red: OneDark.red, gray: OneDark.gray, track: OneDark.trackGray
+        red: OneDark.red, gray: OneDark.gray, track: OneDark.trackGray,
+        block: 0x2f343e, line: 0x12ffffff, text: 0xdfe3ea, secondary: 0xa0a8b7
     )
     // 高对比亮色（现状浅色模式下托盘线的取值，背景取近白）
     public static let light = ThemePalette(
         background: 0xf6f7f8, foreground: 0x8c8878, accent: 0x4c7ed9,
         cyan: 0x0b7285, green: 0x1a7f37, yellow: 0x9a6700,
-        red: 0xc23b22, gray: 0x9aa0a6, track: 0xdedede
+        red: 0xc23b22, gray: 0x9aa0a6, track: 0xdedede,
+        block: 0xffffff, line: 0x17000000, text: 0x1f2328, secondary: 0x57606a
     )
     // Nord（One Dark 之外的成套深色）
     public static let nord = ThemePalette(
         background: 0x2e3440, foreground: 0xeceff4, accent: 0x88c0d0,
         cyan: 0x8fbcbb, green: 0xa3be8c, yellow: 0xebcb8b,
-        red: 0xbf616a, gray: 0x4c566a, track: 0x3b4252
+        red: 0xbf616a, gray: 0x4c566a, track: 0x3b4252,
+        block: 0x3b4252, line: 0x12ffffff, text: 0xeceff4, secondary: 0xb9c1cf
     )
 }
 

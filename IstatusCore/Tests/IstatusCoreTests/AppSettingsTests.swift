@@ -141,6 +141,26 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(AppSettings.ThemeChoice.dark.trayPalette(darkAppearance: false), .oneDark)
         XCTAssertEqual(AppSettings.ThemeChoice.light.trayPalette(darkAppearance: true), .light)
         XCTAssertEqual(AppSettings.ThemeChoice.nord.panelPalette, .nord)
+        // 面色字段取 v3.1 稿 THEMES 值；line 为 0xAARRGGBB（稿 rgba，alpha = round(a*255)）
+        let expected: [(ThemePalette, block: UInt32, line: UInt32, text: UInt32, secondary: UInt32)] = [
+            (.oneDark, 0x2f343e, 0x12ffffff, 0xdfe3ea, 0xa0a8b7),
+            (.light, 0xffffff, 0x17000000, 0x1f2328, 0x57606a),
+            (.nord, 0x3b4252, 0x12ffffff, 0xeceff4, 0xb9c1cf),
+        ]
+        for (p, block, line, text, secondary) in expected {
+            XCTAssertEqual(p.block, block)
+            XCTAssertEqual(p.line, line)
+            XCTAssertEqual(p.text, text)
+            XCTAssertEqual(p.secondary, secondary)
+        }
+    }
+
+    // 正文 / 次要色对区块底色达 WCAG AA（≥4.5:1）
+    func testPanelTextContrastOnBlock() {
+        for p in [ThemePalette.oneDark, .light, .nord] {
+            XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(p.text, p.block), 4.5)
+            XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(p.secondary, p.block), 4.5)
+        }
     }
 
     // 调度接线：设置档位间隔生效，空闲档保留插电/电池区分，快档不变

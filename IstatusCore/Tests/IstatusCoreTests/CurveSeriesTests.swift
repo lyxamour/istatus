@@ -54,4 +54,30 @@ final class CurveSeriesTests: XCTestCase {
     func testEmptyInput() {
         XCTAssertTrue(CurveSeries.reduce([], window: 300).isEmpty)
     }
+
+    /// 合并卡片迷你柱：40 点只取最近 24 点，柱距 3、底对齐 y = 20 − h，柱高 v/max×19 夹到 [1, 19]。
+    func testMiniBarsTakeLatest24() {
+        let bars = CurveSeries.miniBars((0..<40).map { Double($0) * 2.5 }, max: 100)
+        XCTAssertEqual(bars.count, 24)
+        XCTAssertEqual(bars[0].height, 16 * 2.5 / 100 * 19, accuracy: 0.001)
+        XCTAssertEqual(bars[23].height, 39 * 2.5 / 100 * 19, accuracy: 0.001)
+        XCTAssertEqual(bars[23].x, 69)
+        XCTAssertEqual(bars[23].x + CurveSeries.miniBarWidth, CurveSeries.miniBarsSize.width - 1)
+        for bar in bars { XCTAssertEqual(bar.y + bar.height, 20, accuracy: 0.001) }
+        XCTAssertEqual(CurveSeries.miniBars([0, 500], max: 100).map(\.height), [1, 19])
+    }
+
+    /// 网络 / 磁盘镜像：上组底边贴 y=10、下组顶边从 y=10.5 起，两组共用峰值的平方根刻度，各取最近 24 点。
+    func testMirroredMiniBars() {
+        let up = (0..<30).map { Double($0) }
+        let down = [Double](repeating: 0, count: 30) + [116]
+        let bars = CurveSeries.mirroredMiniBars(up, down)
+        XCTAssertEqual(bars.top.count, 24)
+        XCTAssertEqual(bars.bottom.count, 24)
+        for bar in bars.top { XCTAssertEqual(bar.y + bar.height, 10, accuracy: 0.001) }
+        for bar in bars.bottom { XCTAssertEqual(bar.y, 10.5) }
+        XCTAssertEqual(bars.bottom[23].height, 9, accuracy: 0.001)
+        XCTAssertEqual(bars.bottom[0].height, 0.5)
+        XCTAssertEqual(bars.top[23].height, (29.0 / 116).squareRoot() * 9, accuracy: 0.001)
+    }
 }

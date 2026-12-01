@@ -150,10 +150,27 @@ public enum ModuleColor {
         return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
     }
 
-    /// 菜单栏底色（对比度计算用）：浅色取实测菜单栏最暗档 #e3e6e7（logs/r25/before-tray.png 采样）；
-    /// 深色无法在不改系统外观的前提下实测，取保守典型值 #333333。
-    public static let menuBarLight = UInt32(0xe3e6e7)
-    public static let menuBarDark = UInt32(0x333333)
+    /// 托盘参照底色（对比度计算用）：取 v3.1 设计稿 progress-v3.md「状态栏字色设计值」表；
+    /// 合并模式的底 = 菜单栏叠 12% 灰（CombinedChipView）。
+    public static let menuBarLight = UInt32(0xf4f4f6)
+    public static let menuBarDark = UInt32(0x1e1e20)
+    public static let combinedLight = UInt32(0xe6e6e8)
+    public static let combinedDark = UInt32(0x2a2a2b)
+    /// 托盘文字（含中性色）可读门槛（稿：≥ 4.6:1）；曲线 / 色块等图形另用 3
+    public static let trayTextMinimum = 4.6
+
+    public static func trayBackground(dark: Bool, combined: Bool) -> UInt32 {
+        combined ? (dark ? combinedDark : combinedLight) : (dark ? menuBarDark : menuBarLight)
+    }
+
+    /// 半透明前景合成到底色上的实际显示色（sRGB 逐通道 alpha 混合）
+    public static func composite(_ hex: UInt32, alpha: Double, over background: UInt32) -> UInt32 {
+        func mix(_ shift: UInt32) -> UInt32 {
+            let (f, b) = (Double((hex >> shift) & 0xff), Double((background >> shift) & 0xff))
+            return UInt32(b + (f - b) * alpha + 0.5) << shift
+        }
+        return mix(16) | mix(8) | mix(0)
+    }
 
     /// 托盘显示色：对比度已达标原样返回；否则在 OKLCH 中保持色相与彩度、把亮度 L 每步 0.01 推离底色
     /// （超出 sRGB 色域时只降彩度），直到 ≥ minimum。向黑/白混合会同时压低彩度，黄绿会收敛成同一种橄榄色。

@@ -3,7 +3,7 @@ import Foundation
 /// 菜单栏布局纯逻辑：设置里的顺序 ∩ 启用状态 → 要显示的模块，再按显示模式给出状态项计划。
 public enum MenuBarLayout {
     /// single：每个启用模块一个状态项；combined：一个状态项内含全部段。
-    public enum Mode: Equatable {
+    public enum Mode: String, Equatable {
         case single, combined
     }
 
@@ -42,5 +42,28 @@ public enum MenuBarLayout {
 
     public static func modules(order: [AppSettings.Module], enabled: [AppSettings.Module]) -> [AppSettings.Module] {
         order.filter { enabled.contains($0) }
+    }
+
+    /// 状态项的固定自动保存名：单独模式按模块 id（⌘ 拖动后系统按此名记住位置），合并模式只有一项。
+    public static func autosaveName(for plan: StatusItemPlan, mode: Mode) -> String {
+        mode == .single ? "istatus.\(plan.segments[0].module.rawValue)" : "istatus.combined"
+    }
+
+    /// 状态项增删：remove 先移除；create 按创建先后排（系统把新项插在最左，故倒序创建才能左→右 = 计划顺序）。
+    public struct ItemSync: Equatable {
+        public let remove: [String]
+        public let create: [String]
+        public let resetPositions: Bool
+    }
+
+    /// 设置里的顺序变了（设置窗口是顺序的唯一来源）→ 全部重建并清掉 ⌘ 拖动记住的位置；
+    /// 否则只增删差集（启用 / 关闭模块、切换模式都走这里）。
+    public static func sync(current: [String], target: [String], orderChanged: Bool) -> ItemSync {
+        if orderChanged {
+            return ItemSync(remove: current, create: target.reversed(), resetPositions: true)
+        }
+        return ItemSync(remove: current.filter { !target.contains($0) },
+                        create: target.filter { !current.contains($0) }.reversed(),
+                        resetPositions: false)
     }
 }

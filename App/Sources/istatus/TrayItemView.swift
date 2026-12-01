@@ -310,6 +310,23 @@ final class TrayItemView: NSView {
     }
 }
 
+// 合并模式状态项底：12% 灰底（圆角 5）+ 段间 0.5px 竖线（稿 v3 `.tchip.combo` / `.cseg+.cseg`）
+final class CombinedChipView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    var dividers: [CGFloat] = [] { didSet { needsDisplay = true } }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let gray = NSColor(srgbRed: 127 / 255, green: 127 / 255, blue: 127 / 255, alpha: 1)
+        gray.withAlphaComponent(0.12).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
+        gray.withAlphaComponent(0.4).setFill()
+        for x in dividers {
+            NSRect(x: x - 0.25, y: 4, width: 0.5, height: bounds.height - 8).fill(using: .sourceOver)
+        }
+    }
+}
+
 private extension NSColor {
     // 次序列色：按菜单栏明暗向白/黑混合（IstatusCore.ModuleColor 派生，保证面板/托盘同规则）
     func derivedSecondary(onDark: Bool) -> NSColor {

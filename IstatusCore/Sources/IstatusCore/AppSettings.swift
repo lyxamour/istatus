@@ -18,6 +18,7 @@ public final class AppSettings {
         var defaultsDict: [String: Any] = [
             "sampling.rateOverride": "",
             "popover.curveWindow": 60,
+            "tray.barMode": MenuBarLayout.Mode.single.rawValue,
         ]
         for module in Module.allCases {
             defaultsDict["module.enabled.\(module.rawValue)"] = true
@@ -44,6 +45,12 @@ public final class AppSettings {
             return result + Self.defaultModuleOrder.filter { !result.contains($0) }
         }
         set { defaults.set(newValue.map(\.rawValue), forKey: "tray.order") }
+    }
+
+    /// 菜单栏显示模式：单独显示（默认）/ 合并为一项
+    public var barMode: MenuBarLayout.Mode {
+        get { MenuBarLayout.Mode(rawValue: defaults.string(forKey: "tray.barMode") ?? "") ?? .single }
+        set { defaults.set(newValue.rawValue, forKey: "tray.barMode") }
     }
 
     public var theme: ThemeChoice {

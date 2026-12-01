@@ -17,18 +17,19 @@ final class SettingsPagesTests: XCTestCase {
         }
     }
 
-    // 稿 renderSide：9 页 = 通用、调度 + 7 个模块页，模块页按菜单栏顺序
-    func testSidebarHasNinePagesInDesignOrder() {
+    // 稿 renderSide + R39b：10 页 = 通用、调度 + 7 个模块页（按菜单栏顺序）+ 合并页（与模块页平级，排在最后）
+    func testSidebarHasTenPagesWithCombinedLast() {
         let pages = SettingsPage.sidebar(order: AppSettings.defaultModuleOrder)
-        XCTAssertEqual(pages.map(\.title), ["通用", "调度", "CPU", "内存", "GPU", "负载", "磁盘", "网络", "拨测"])
-        XCTAssertEqual(Set(pages).count, 9)
+        XCTAssertEqual(pages.map(\.title), ["通用", "调度", "CPU", "内存", "GPU", "负载", "磁盘", "网络", "拨测", "合并"])
+        XCTAssertEqual(Set(pages).count, 10)
+        XCTAssertEqual(pages.last, .combined)
     }
 
     func testSidebarFollowsModuleOrder() {
         let settings = makeSettings()
         settings.moduleOrder = [.ram, .gpu, .load, .cpu, .disk, .net, .probe]
         XCTAssertEqual(SettingsPage.sidebar(order: settings.moduleOrder).dropFirst(2).map(\.title),
-                       ["内存", "GPU", "负载", "CPU", "磁盘", "网络", "拨测"])
+                       ["内存", "GPU", "负载", "CPU", "磁盘", "网络", "拨测", "合并"])
     }
 
     // 稿 dragtest「位置菜单」：内存移到第 7 项

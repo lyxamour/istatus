@@ -5,92 +5,56 @@ import CoreGraphics
 final class CombinedCardTests: XCTestCase {
     private let all = AppSettings.Module.allCases
 
-    func testRowsFollowEnabledModules() {
-        var card = CombinedCard(rows: all)
-        XCTAssertEqual(card.rows.count, 7)
-        card.setRows(all.filter { $0 != .gpu })
-        XCTAssertEqual(card.rows.count, 6)
-        XCTAssertFalse(card.rows.contains(.gpu))
+    func testSectionsFollowMenuModules() {
+        var card = CombinedCard(sections: [.net, .cpu])
+        XCTAssertEqual(card.sections, [.net, .cpu])
+        card.setSections([.cpu, .ram, .net])
+        XCTAssertEqual(card.sections, [.cpu, .ram, .net])
     }
 
-    func testOpenSelectsAndExpands() {
-        var card = CombinedCard(rows: all)
-        card.open(2)
-        XCTAssertEqual(card.selected, 2)
-        XCTAssertEqual(card.expanded, .net)
-        card.open(99)
-        XCTAssertEqual(card.expanded, .net)
-    }
-
-    func testArrowsClampAtEnds() {
-        var card = CombinedCard(rows: [.cpu, .ram, .net])
-        XCTAssertEqual(card.selected, 0)
-        XCTAssertTrue(card.handle(.up))
-        XCTAssertEqual(card.selected, 0)
-        XCTAssertTrue(card.handle(.down))
-        XCTAssertTrue(card.handle(.down))
-        XCTAssertTrue(card.handle(.down))
-        XCTAssertEqual(card.selected, 2)
-        XCTAssertTrue(card.handle(.up))
-        XCTAssertEqual(card.selected, 1)
-    }
-
-    func testRightExpandsEscapeCollapses() {
-        var card = CombinedCard(rows: [.cpu, .ram, .net])
-        _ = card.handle(.down)
-        XCTAssertTrue(card.handle(.right))
+    // 点分区标题展开完整卡，再点同一标题收起；不在下拉里的模块不响应
+    func testToggleOpensAndClosesFlyout() {
+        var card = CombinedCard(sections: [.cpu, .ram, .net])
+        card.toggle(.ram)
         XCTAssertEqual(card.expanded, .ram)
-        XCTAssertTrue(card.handle(.escape))
+        card.toggle(.net)
+        XCTAssertEqual(card.expanded, .net)
+        card.toggle(.net)
         XCTAssertNil(card.expanded)
-        // 已收起时 Esc 不消费，交给弹窗关闭
-        XCTAssertFalse(card.handle(.escape))
-    }
-
-    func testArrowCollapsesFlyout() {
-        var card = CombinedCard(rows: [.cpu, .ram])
-        card.open(0)
-        _ = card.handle(.down)
+        card.toggle(.gpu)
         XCTAssertNil(card.expanded)
-        XCTAssertEqual(card.selected, 1)
     }
 
-    func testDisablingExpandedModuleCollapses() {
-        var card = CombinedCard(rows: all)
-        card.open(6)
-        card.setRows(Array(all.prefix(3)))
+    func testHidingExpandedSectionCollapses() {
+        var card = CombinedCard(sections: all)
+        card.toggle(.probe)
+        card.setSections([.cpu, .probe])
+        XCTAssertEqual(card.expanded, .probe)
+        card.setSections([.cpu])
         XCTAssertNil(card.expanded)
-        XCTAssertEqual(card.selected, 2)
-        card.open(1)
-        card.setRows([.ram, .cpu])
-        XCTAssertEqual(card.expanded, .ram)
-        XCTAssertEqual(card.selected, 0)
     }
 
-    func testKeyCodes() {
-        XCTAssertEqual(CombinedCard.Key(keyCode: 126), .up)
-        XCTAssertEqual(CombinedCard.Key(keyCode: 125), .down)
-        XCTAssertEqual(CombinedCard.Key(keyCode: 124), .right)
-        XCTAssertEqual(CombinedCard.Key(keyCode: 53), .escape)
-        XCTAssertNil(CombinedCard.Key(keyCode: 123))
-    }
-
-    /// 子卡片顶边 = 行顶边（差 0px）：行顶 = 卡片顶 − (8 + 4 + 36 × index)
-    func testFlyoutTopAlignsWithRowTop() {
+    /// 子卡片顶边 = 分区顶边（差 0px），放在卡片右侧 8px；负的 top（分区滚出顶边）夹到卡片顶
+    func testFlyoutTopAlignsWithSectionTop() {
         let card = CGRect(x: 100, y: 300, width: 300, height: 400)
         let size = CGSize(width: 300, height: 200)
-        for index in 0..<7 {
-            let frame = CombinedCard.flyoutFrame(card: card, rowIndex: index, size: size, screen: nil)
-            let rowTop = card.maxY - (8 + 4 + 36 * Double(index))
-            XCTAssertEqual(frame.maxY - rowTop, 0)
+        for top in [8.0, 120.5, 390] {
+            let frame = CombinedCard.flyoutFrame(card: card, top: top, size: size, screen: nil)
+            XCTAssertEqual(frame.maxY, card.maxY - top)
             XCTAssertEqual(frame.minX, card.maxX + 8)
         }
+        XCTAssertEqual(CombinedCard.flyoutFrame(card: card, top: -40, size: size, screen: nil).maxY, card.maxY)
     }
 
     func testFlyoutFlipsLeftAndStaysOnScreen() {
         let screen = CGRect(x: 0, y: 0, width: 800, height: 600)
         let card = CGRect(x: 450, y: 100, width: 300, height: 480)
-        let frame = CombinedCard.flyoutFrame(card: card, rowIndex: 6, size: CGSize(width: 300, height: 400), screen: screen)
+        let frame = CombinedCard.flyoutFrame(card: card, top: 400, size: CGSize(width: 300, height: 400), screen: screen)
         XCTAssertEqual(frame.maxX, card.minX - 8)
         XCTAssertEqual(frame.minY, 0)
+    }
+
+    func testMaxHeightLeavesRoomForArrow() {
+        XCTAssertEqual(CombinedCard.maxHeight(visibleScreenHeight: 875), 843)
     }
 }

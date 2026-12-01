@@ -25,6 +25,40 @@ public final class AppSettings {
             defaultsDict["module.format.\(module.rawValue)"] = DisplayFormat.graphic.rawValue
         }
         defaults.register(defaults: defaultsDict)
+        // 合并菜单栏 / 合并下拉首次使用：从单独模式当前「顺序 ∩ 启用」初始化并落盘，此后与单独模式互不影响
+        let single = MenuBarLayout.modules(order: moduleOrder, enabled: Module.allCases.filter(isEnabled))
+        for key in [Self.combinedBarKey, Self.combinedMenuKey] where defaults.object(forKey: key) == nil {
+            defaults.set(single.map(\.rawValue), forKey: key)
+        }
+    }
+
+    static let combinedBarKey = "combined.bar.modules"
+    static let combinedMenuKey = "combined.menu.modules"
+
+    private func modules(forKey key: String) -> [Module] {
+        var result: [Module] = []
+        for name in defaults.stringArray(forKey: key) ?? [] {
+            if let module = Module(rawValue: name), !result.contains(module) { result.append(module) }
+        }
+        return result
+    }
+
+    /// 合并模式菜单栏项里显示的模块（按显示顺序；不在列表里 = 不显示），独立于 tray.order / module.enabled.*
+    public var combinedBarModules: [Module] {
+        get { modules(forKey: Self.combinedBarKey) }
+        set { defaults.set(newValue.map(\.rawValue), forKey: Self.combinedBarKey) }
+    }
+
+    /// 合并模式下拉里显示的分区（按显示顺序；不在列表里 = 隐藏），独立于菜单栏条与单独模式
+    public var combinedMenuModules: [Module] {
+        get { modules(forKey: Self.combinedMenuKey) }
+        set { defaults.set(newValue.map(\.rawValue), forKey: Self.combinedMenuKey) }
+    }
+
+    /// 需要采样的模块：任一处显示即采样（单独模式 = 启用的模块；合并模式 = 合并菜单栏 ∪ 合并下拉），按 allCases 顺序
+    public var sampledModules: [Module] {
+        let shown = barMode == .single ? Module.allCases.filter(isEnabled) : combinedBarModules + combinedMenuModules
+        return Module.allCases.filter(shown.contains)
     }
 
     public static let shared = AppSettings()

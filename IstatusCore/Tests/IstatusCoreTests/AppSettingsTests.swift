@@ -88,6 +88,49 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(settings.barMode, .single)
     }
 
+    // R39a：合并菜单栏 / 合并下拉首次使用 = 单独模式当前「顺序 ∩ 启用」
+    func testCombinedListsMigrateFromSingleModeOnFirstUse() {
+        suiteName = "test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.set(["probe", "net", "cpu"], forKey: "tray.order")
+        defaults.set(false, forKey: "module.enabled.net")
+        let settings = AppSettings(defaults: defaults)
+        let expected: [AppSettings.Module] = [.probe, .cpu, .ram, .gpu, .load, .disk]
+        XCTAssertEqual(settings.combinedBarModules, expected)
+        XCTAssertEqual(settings.combinedMenuModules, expected)
+    }
+
+    // R39a：迁移后合并两张列表与单独模式互不影响；清空的列表不会被再次迁移
+    func testCombinedListsIndependentOfSingleMode() {
+        let settings = makeSettings()
+        settings.combinedBarModules = [.net, .cpu]
+        settings.combinedMenuModules = []
+        settings.moduleOrder = [.probe, .disk]
+        settings.setEnabled(.net, false)
+        let reloaded = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
+        XCTAssertEqual(reloaded.combinedBarModules, [.net, .cpu])
+        XCTAssertEqual(reloaded.combinedMenuModules, [])
+        reloaded.defaults.set(["ram", "bogus", "ram"], forKey: "combined.menu.modules")
+        XCTAssertEqual(reloaded.combinedMenuModules, [.ram])
+        XCTAssertEqual(reloaded.moduleOrder.prefix(2), [.probe, .disk])
+        XCTAssertFalse(reloaded.isEnabled(.net))
+        XCTAssertTrue(reloaded.isEnabled(.cpu))
+    }
+
+    // R39a：采样集合 = 任一处显示的模块；哪里都不显示的停采
+    func testSampledModulesFollowWhereShown() {
+        let settings = makeSettings()
+        settings.setEnabled(.gpu, false)
+        settings.combinedBarModules = [.cpu]
+        settings.combinedMenuModules = [.net, .cpu]
+        XCTAssertEqual(settings.sampledModules, AppSettings.Module.allCases.filter { $0 != .gpu })
+        settings.barMode = .combined
+        XCTAssertEqual(settings.sampledModules, [.cpu, .net])
+        settings.combinedBarModules = []
+        settings.combinedMenuModules = []
+        XCTAssertEqual(settings.sampledModules, [])
+    }
+
     // 迁移：缺字段/非法值/重复项不影响读取，缺省项按默认顺序补齐
     func testModuleOrderMigrationDropsInvalidAndDuplicates() {
         let settings = makeSettings()

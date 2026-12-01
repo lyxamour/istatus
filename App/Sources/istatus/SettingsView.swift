@@ -21,7 +21,7 @@ extension NSColor {
     }
 }
 
-// 设置窗口（v3.1 稿）：68pt 图标侧栏 9 页（通用、调度、7 个模块页），模块页右侧 300pt 检查器。
+// 设置窗口（v3.1 稿）：68pt 图标侧栏 10 页（通用、调度、7 个模块页、合并），模块页右侧 300pt 检查器。
 // 跟随系统深浅；@AppStorage 与 AppSettings 写同一批 UserDefaults key，改即生效（AppDelegate 观察默认库变化）。
 
 /// 稿 .app 色板（深 / 浅两套），用动态 NSColor 随窗口外观切换。
@@ -65,6 +65,7 @@ private enum Spacing {
 struct SettingsView: View {
     @StateObject private var order = ModuleOrderModel()
     @State private var page: SettingsPage = .general
+    @AppStorage("tray.barMode") private var barMode = MenuBarLayout.Mode.single.rawValue
 
     var body: some View {
         HStack(spacing: 0) {
@@ -74,6 +75,7 @@ struct SettingsView: View {
                 case .general: GeneralPage(order: order)
                 case .schedule: SchedulePage()
                 case .module(let module): ModulePage(order: order, module: module)
+                case .combined: CombinedPage()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -91,7 +93,9 @@ struct SettingsView: View {
         return VStack(spacing: 4) {
             ForEach(pages.prefix(2), id: \.self) { sideButton($0) }
             Rectangle().fill(Color.gray.opacity(0.3)).frame(width: 30, height: 1).padding(.vertical, 4)
-            ForEach(pages.dropFirst(2), id: \.self) { sideButton($0) }
+            ForEach(pages.dropFirst(2).dropLast(), id: \.self) { sideButton($0) }
+            Rectangle().fill(Color.gray.opacity(0.3)).frame(width: 30, height: 1).padding(.vertical, 4)
+            ForEach(pages.suffix(1), id: \.self) { sideButton($0) }
             Spacer()
         }
         .padding(.top, 34)
@@ -105,6 +109,7 @@ struct SettingsView: View {
         let selected = page == item
         var enabled: Bool?
         if case .module(let module) = item { enabled = order.entry(module)?.visible }
+        if item == .combined { enabled = barMode == MenuBarLayout.Mode.combined.rawValue }
         return Button {
             // ⌥-点模块图标：切换启用，不换页（稿 renderSide altKey）
             if case .module(let module) = item, NSEvent.modifierFlags.contains(.option) {
@@ -126,7 +131,8 @@ struct SettingsView: View {
                 Circle().fill(Palette.sideIcon).frame(width: 6, height: 6).offset(x: -12)
             }
         }
-        .help(enabled.map { "\(item.title)（\($0 ? "已启用，⌥-点关闭" : "已关闭，⌥-点启用")）" } ?? item.title)
+        .help(item == .combined ? "合并（\(enabled == true ? "已开启" : "未开启")）"
+              : enabled.map { "\(item.title)（\($0 ? "已启用，⌥-点关闭" : "已关闭，⌥-点启用")）" } ?? item.title)
         .accessibilityLabel(item.title)
         .accessibilityIdentifier("settings.page.\(item.identifier)")
         .accessibilityAddTraits(selected ? .isSelected : [])
@@ -148,6 +154,7 @@ extension SettingsPage {
             case .net: return "arrow.up.arrow.down"
             case .probe: return "dot.radiowaves.left.and.right"
             }
+        case .combined: return "rectangle.stack"
         }
     }
 
@@ -156,6 +163,7 @@ extension SettingsPage {
         case .general: return "general"
         case .schedule: return "schedule"
         case .module(let module): return module.rawValue
+        case .combined: return "combined"
         }
     }
 }
@@ -456,26 +464,56 @@ final class ModuleOrderModel: ObservableObject {
     }
 }
 
+// 拖动排序（通用页菜单栏顺序条、合并页菜单栏条 / 下拉列表共用）：拖动途中只改预览，松手才 commit 落盘
 private struct ModuleDropDelegate: DropDelegate {
     let target: AppSettings.Module
-    let order: ModuleOrderModel
+    let base: [AppSettings.Module]
+    let commit: ([AppSettings.Module]) -> Void
     @Binding var draggedModule: AppSettings.Module?
     @Binding var preview: [AppSettings.Module]?
 
     func dropEntered(info: DropInfo) {
         guard let draggedModule else { return }
         withAnimation(.spring(response: 0.22, dampingFraction: 0.9)) {
-            preview = AppSettings.Module.reorder(preview ?? order.entries.map(\.module), moving: draggedModule, onto: target)
+            preview = AppSettings.Module.reorder(preview ?? base, moving: draggedModule, onto: target)
         }
     }
 
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
 
     func performDrop(info: DropInfo) -> Bool {
-        if let preview { order.commitOrder(preview) }
+        if let preview { commit(preview) }
         preview = nil
         draggedModule = nil
         return true
+    }
+}
+
+extension View {
+    /// 拖动源 + 落点：被拖模块交给 ModuleDropDelegate 排序。
+    fileprivate func reorderable(_ module: AppSettings.Module, base: [AppSettings.Module], commit: @escaping ([AppSettings.Module]) -> Void,
+                                 dragged: Binding<AppSettings.Module?>, preview: Binding<[AppSettings.Module]?>) -> some View {
+        onDrag {
+            preview.wrappedValue = nil
+            dragged.wrappedValue = module
+            return NSItemProvider(object: module.rawValue as NSString)
+        }
+        .onDrop(of: [.text], delegate: ModuleDropDelegate(target: module, base: base, commit: commit,
+                                                          draggedModule: dragged, preview: preview))
+    }
+
+    /// 松手在落点外（条外 / 窗口外）不会调 performDrop：鼠标抬起后仍处拖动态即视为取消，丢弃预览（已存顺序未写过）
+    fileprivate func cancelsDragOnMouseUp(dragged: Binding<AppSettings.Module?>, preview: Binding<[AppSettings.Module]?>) -> some View {
+        task(id: dragged.wrappedValue) {
+            guard dragged.wrappedValue != nil else { return }
+            while !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0 {
+                try? await Task.sleep(nanoseconds: 200_000_000)
+            }
+            try? await Task.sleep(nanoseconds: 300_000_000) // 给 performDrop 先走完
+            guard !Task.isCancelled else { return }
+            preview.wrappedValue = nil
+            dragged.wrappedValue = nil
+        }
     }
 }
 
@@ -490,29 +528,14 @@ struct GeneralPage: View {
     @AppStorage("appearance.theme") private var theme = AppSettings.ThemeChoice.system.rawValue
     @AppStorage("appearance.warning") private var warning = 50
     @AppStorage("appearance.critical") private var critical = 80
-    @AppStorage("tray.barMode") private var barMode = MenuBarLayout.Mode.single.rawValue
     @Environment(\.colorScheme) private var colorScheme
-
-    private var combined: Bool { barMode == MenuBarLayout.Mode.combined.rawValue }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 pageTitle("通用").padding(.bottom, Spacing.betweenGroups)
-                HStack(spacing: 8) {
-                    groupLabel("菜单栏", hint: combined ? "合并为一项，点开是合并卡片；拖动调整模块顺序；虚线框为已关闭的模块"
-                                                     : "每个模块一项、各自一张卡片；拖动调整位置；虚线框为已关闭的模块")
-                    Spacer(minLength: 8)
-                    Picker("菜单栏模式", selection: $barMode) {
-                        Text("单独显示").tag(MenuBarLayout.Mode.single.rawValue)
-                        Text("合并为一项").tag(MenuBarLayout.Mode.combined.rawValue)
-                    }
-                    .pickerStyle(.segmented)
-                    .labelsHidden()
-                    .controlSize(.small)
-                    .fixedSize()
-                }
-                .padding(.bottom, 12)
+                groupLabel("菜单栏", hint: "单独显示：每个模块一项、各自一张卡片；拖动调整位置；虚线框为已关闭的模块。合并显示在「合并」页设置")
+                    .padding(.bottom, 12)
                 orderStrip.padding(.bottom, Spacing.betweenGroups)
                 groupLabel("托盘与面板主题", hint: "点卡片选择").padding(.bottom, 12)
                 themeCards
@@ -530,32 +553,15 @@ struct GeneralPage: View {
         dragPreview?.compactMap { order.entry($0) } ?? order.entries
     }
 
-    // 合并模式：连体胶囊、模块间 0.5pt 竖线（稿 .ostrip.combo）
     private var orderStrip: some View {
-        HStack(spacing: combined ? 0 : 6) {
+        HStack(spacing: 6) {
             ForEach(stripEntries) { entry in
                 chip(entry)
-                    .onDrag {
-                        dragPreview = nil
-                        draggedModule = entry.module
-                        return NSItemProvider(object: entry.id as NSString)
-                    }
-                    .onDrop(of: [.text], delegate: ModuleDropDelegate(target: entry.module, order: order,
-                                                                      draggedModule: $draggedModule, preview: $dragPreview))
+                    .reorderable(entry.module, base: order.entries.map(\.module), commit: order.commitOrder,
+                                 dragged: $draggedModule, preview: $dragPreview)
             }
         }
-        .task(id: draggedModule) {
-            // 松手在芯片外（条外 / 窗口外）不会调 performDrop：鼠标抬起后仍处拖动态即视为取消，丢弃预览（已存顺序未写过）
-            guard draggedModule != nil else { return }
-            while !Task.isCancelled, NSEvent.pressedMouseButtons & 1 != 0 {
-                try? await Task.sleep(nanoseconds: 200_000_000)
-            }
-            try? await Task.sleep(nanoseconds: 300_000_000) // 给 performDrop 先走完
-            guard !Task.isCancelled else { return }
-            dragPreview = nil
-            draggedModule = nil
-        }
-        .background(RoundedRectangle(cornerRadius: 6).fill(combined ? Color.gray.opacity(0.12) : Color.clear))
+        .cancelsDragOnMouseUp(dragged: $draggedModule, preview: $dragPreview)
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 10).fill(Palette.box))
@@ -573,12 +579,7 @@ struct GeneralPage: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: 6).fill(entry.visible && !combined ? Palette.bar : Color.clear))
-        .overlay(alignment: .leading) {
-            if combined && entry.id != stripEntries.first?.id {
-                Rectangle().fill(Color.gray.opacity(0.4)).frame(width: 0.5, height: 14)
-            }
-        }
+        .background(RoundedRectangle(cornerRadius: 6).fill(entry.visible ? Palette.bar : Color.clear))
         .overlay(RoundedRectangle(cornerRadius: 6)
             .strokeBorder(Palette.sub.opacity(entry.visible ? 0 : 0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
         .opacity(draggedModule == entry.module ? 0.6 : 1)
@@ -651,6 +652,161 @@ struct GeneralPage: View {
                     .gridCellColumns(2)
             }
         }
+    }
+}
+
+// MARK: - 合并页（与模块页平级，同 iStat Menus Combined）：总开关 + 合并菜单栏条 + 合并下拉分区
+
+// 写 tray.barMode / combined.bar.modules / combined.menu.modules；两张列表与单独模式（tray.order、module.enabled.*）互不影响
+struct CombinedPage: View {
+    @AppStorage("tray.barMode") private var barMode = MenuBarLayout.Mode.single.rawValue
+    @State private var bar = AppSettings.shared.combinedBarModules
+    @State private var menu = AppSettings.shared.combinedMenuModules
+    @State private var draggedModule: AppSettings.Module?
+    @State private var dragPreview: [AppSettings.Module]?
+    @State private var draggedSection: AppSettings.Module?
+    @State private var sectionPreview: [AppSettings.Module]?
+
+    private var combined: Binding<Bool> {
+        Binding(get: { barMode == MenuBarLayout.Mode.combined.rawValue },
+                set: { barMode = ($0 ? MenuBarLayout.Mode.combined : .single).rawValue })
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(spacing: 12) {
+                    Toggle("合并模式", isOn: combined)
+                        .toggleStyle(PillToggleStyle(accessibilityName: "合并模式"))
+                        .accessibilityIdentifier("settings.combined.enabled")
+                    pageTitle("合并")
+                }
+                .padding(.bottom, Spacing.inGroup)
+                note(combined.wrappedValue ? "已开启：菜单栏只有一项，点开是合并下拉；下面两组设置与单独显示互不影响。"
+                                           : "未开启：每个模块单独一项（在「通用」和各模块页设置）。打开开关后按下面的设置合并为一项。", onMid: true)
+                    .padding(.bottom, Spacing.betweenGroups)
+                groupLabel("菜单栏", hint: "拖动调整顺序；点 × 移除，点 + 添加").padding(.bottom, 12)
+                barStrip.padding(.bottom, Spacing.betweenGroups)
+                groupLabel("下拉", hint: "开关显示分区；拖动调整顺序；点分区标题可展开完整卡片").padding(.bottom, 12)
+                menuList
+            }
+            .padding(EdgeInsets(top: 26, leading: 28, bottom: 28, trailing: 28))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Palette.fullBackground)
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
+            let settings = AppSettings.shared
+            if settings.combinedBarModules != bar { bar = settings.combinedBarModules }
+            if settings.combinedMenuModules != menu { menu = settings.combinedMenuModules }
+        }
+    }
+
+    private func saveBar(_ modules: [AppSettings.Module]) {
+        AppSettings.shared.combinedBarModules = modules
+        bar = modules
+    }
+
+    private func saveMenu(_ modules: [AppSettings.Module]) {
+        AppSettings.shared.combinedMenuModules = modules
+        menu = modules
+    }
+
+    // 连体胶囊、模块间 0.5pt 竖线（稿 .ostrip.combo），右侧 + 添加未在条里的模块
+    private var barStrip: some View {
+        let shown = dragPreview ?? bar
+        let missing = AppSettings.Module.allCases.filter { !bar.contains($0) }
+        return HStack(spacing: 8) {
+            HStack(spacing: 0) {
+                ForEach(shown, id: \.self) { module in
+                    barChip(module, first: module == shown.first)
+                        .reorderable(module, base: bar, commit: saveBar, dragged: $draggedModule, preview: $dragPreview)
+                }
+            }
+            .cancelsDragOnMouseUp(dragged: $draggedModule, preview: $dragPreview)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.gray.opacity(0.12)))
+            Menu {
+                ForEach(missing, id: \.self) { module in
+                    Button(module.displayName) { saveBar(bar + [module]) }
+                }
+            } label: {
+                Image(systemName: "plus").font(.system(size: 14, weight: .medium))
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .disabled(missing.isEmpty)
+            .help("添加模块")
+            .accessibilityLabel("添加模块")
+            .accessibilityIdentifier("settings.combined.barAdd")
+            Spacer(minLength: 0)
+        }
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.box))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Palette.barBorder, lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("合并菜单栏")
+        .accessibilityIdentifier("settings.combined.bar")
+    }
+
+    private func barChip(_ module: AppSettings.Module, first: Bool) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: "line.3.horizontal").font(.system(size: 9)).foregroundStyle(Palette.sub)
+            Text(module.displayName).font(.system(size: 12, weight: .semibold))
+            // 至少留一项：合并菜单栏为空时没有状态项可点
+            if bar.count > 1 {
+                Button { saveBar(bar.filter { $0 != module }) } label: { Image(systemName: "xmark").font(.system(size: 9)) }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Palette.sub)
+                    .help("从合并菜单栏移除\(module.displayName)")
+                    .accessibilityLabel("移除\(module.displayName)")
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .overlay(alignment: .leading) {
+            if !first { Rectangle().fill(Color.gray.opacity(0.4)).frame(width: 0.5, height: 14) }
+        }
+        .opacity(draggedModule == module ? 0.6 : 1)
+        .contentShape(Rectangle())
+        .help("拖动调整\(module.displayName)位置")
+    }
+
+    // 显示的分区按下拉顺序在前，隐藏的在后；开关即增删，拖动只排显示中的分区
+    private var menuList: some View {
+        let shown = sectionPreview ?? menu
+        let hidden = AppSettings.Module.allCases.filter { !menu.contains($0) }
+        return VStack(alignment: .leading, spacing: 0) {
+            ForEach(shown, id: \.self) { module in
+                sectionRow(module, visible: true)
+                    .reorderable(module, base: menu, commit: saveMenu, dragged: $draggedSection, preview: $sectionPreview)
+            }
+            ForEach(hidden, id: \.self) { sectionRow($0, visible: false) }
+        }
+        .cancelsDragOnMouseUp(dragged: $draggedSection, preview: $sectionPreview)
+        .padding(4)
+        .frame(maxWidth: 360, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Palette.box))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.barBorder, lineWidth: 0.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("合并下拉")
+        .accessibilityIdentifier("settings.combined.menu")
+    }
+
+    private func sectionRow(_ module: AppSettings.Module, visible: Bool) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "line.3.horizontal").font(.system(size: 9)).foregroundStyle(Palette.sub.opacity(visible ? 1 : 0))
+            Text(module.displayName).font(.system(size: 12, weight: .semibold)).foregroundStyle(visible ? Palette.text : Palette.sub)
+            Spacer()
+            Toggle("显示\(module.displayName)分区", isOn: Binding(
+                get: { visible },
+                set: { saveMenu($0 ? menu + [module] : menu.filter { $0 != module }) }
+            ))
+            .toggleStyle(PillToggleStyle(accessibilityName: "显示\(module.displayName)分区"))
+        }
+        .padding(.horizontal, 8)
+        .frame(minHeight: 30)
+        .opacity(draggedSection == module ? 0.6 : 1)
+        .contentShape(Rectangle())
     }
 }
 

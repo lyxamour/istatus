@@ -1,13 +1,15 @@
 import Foundation
 
-/// 设置窗口页面（v3.1 稿 renderSide）：通用、调度，加 7 个模块页；模块页在侧栏里按菜单栏顺序排列。
+/// 设置窗口页面（v3.1 稿 renderSide）：通用、调度，加 7 个模块页，末尾「合并」页（与模块页平级，同 iStat Menus Combined）；
+/// 模块页在侧栏里按菜单栏顺序排列。
 public enum SettingsPage: Hashable {
     case general, schedule
     case module(AppSettings.Module)
+    case combined
 
-    /// 侧栏页面列表：设置里的菜单栏顺序是唯一来源，拖动排序后侧栏同步重排。
+    /// 侧栏页面列表：设置里的菜单栏顺序是唯一来源，拖动排序后侧栏同步重排；合并页固定在模块页之后。
     public static func sidebar(order: [AppSettings.Module]) -> [SettingsPage] {
-        [.general, .schedule] + order.map { .module($0) }
+        [.general, .schedule] + order.map { .module($0) } + [.combined]
     }
 
     public var title: String {
@@ -15,6 +17,7 @@ public enum SettingsPage: Hashable {
         case .general: return "通用"
         case .schedule: return "调度"
         case .module(let module): return module.displayName
+        case .combined: return "合并"
         }
     }
 }

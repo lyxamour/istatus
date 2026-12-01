@@ -12,7 +12,7 @@ The five canonical triage roles; label strings in `docs/agents/triage-labels.md`
 
 ### Host, UI tests, CI
 
-Before changing host state to make a test pass, running UI tests, or editing `.github/workflows/`, read `.claude/rules/host-and-ci-gotchas.md`.
+Before changing host state to make a test pass, running UI tests, verifying status-item popover behavior, trusting gitnexus results, or editing `.github/workflows/`, read `.claude/rules/host-and-ci-gotchas.md`.
 
 ### Domain docs
 

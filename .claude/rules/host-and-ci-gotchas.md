@@ -22,6 +22,18 @@ xcodebuild test -project istatus.xcodeproj -scheme istatus -configuration Debug 
 - If it reports `requires user authentication`, a background run fails with EXIT=65 `Timed out while enabling automation mode.`; retrying does not help. Hand the command to the user to run with `!` in the prompt box.
 - The installed `/Applications/istatus.app` shares bundle id `com.istatus.app` with the test build and skews status-item counts. Quitting it before the run and reopening after needs authorization.
 
+## Status-item popover behavior
+
+Popover close bugs (outside click, app switch, close-then-reopen) appear only while istatus is **not frontmost**; the mechanism is commented at `App/Sources/istatus/main.swift::popoverDidShow`.
+
+- `XCUIElement.click` activates istatus first and masks these bugs. Click by screen coordinate from a frontmost Finder, as `StatusBarUITests::testStatusItemClickClosesPopoverWhenNotFrontmost` does. An `NSApp.activate` in a toggle path masks them the same way.
+- Manual check on the installed app: post real `CGEvent` clicks with Finder frontmost, then count istatus windows in `CGWindowListCopyWindowInfo` (popover = layer 25). The status item's own window is absent from that list.
+- `testStatusItemClickClosesPopoverWhenNotFrontmost` flaked once (2026-12-01, spurious global mouseDown during XCUITest event synthesis). Rerun once; a second failure is a real regression.
+
+## gitnexus index
+
+`.gitnexus/meta.json` `lastCommit` lags `HEAD` (2026-12-01: index at `de2a538`, HEAD `24e00a5`). Swift types added since are missing: `impact` returned `Target 'CombinedCard' not found`. Compare `lastCommit` with `git rev-parse HEAD`; when they differ, run `gitnexus analyze` or confirm callers with `grep -rn <Symbol> App IstatusCore Modules`.
+
 ## GitHub Actions
 
 - `pr-agent.yml` is triggered by `workflow_run`, which always uses the workflow file from the default branch (`master`). Edits to `pr-agent.yml` inside a PR take effect only after merge, so a PR that fixes pr-agent cannot pass its own pr-agent check. Land pr-agent fixes on `master` first. Source: https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows#workflow_run

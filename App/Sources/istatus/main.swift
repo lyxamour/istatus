@@ -12,8 +12,8 @@ import Disk
 import GPU
 import Probe
 
-// 菜单栏壳：单独模式每个启用模块一个 NSStatusItem + 单模块 popover，合并模式只有一项 + 合并下拉
-// （见 MenuBarLayout；合并菜单栏 / 下拉各自的模块与顺序见 AppSettings.combinedBarModules / combinedMenuModules）；统一调度器驱动读数。
+// 菜单栏壳：按 menubar.config 每个菜单栏项一个 NSStatusItem（MenuBarRender），单模块项弹该模块 popover，
+// 多模块项弹合并下拉（分区 = 项内模块）；统一调度器驱动读数。
 
 // popover 面板注册表：顺序须与 AppSettings.Module.allCases 一致（按下标取）；
 // 菜单栏顺序取设置 tray.order，与本表顺序无关。
@@ -51,8 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var statusItems: [String: NSStatusItem] = [:]
     private var itemModules: [String: [AppSettings.Module]] = [:]
     private var chipViews: [NSView] = []
-    private var appliedOrder: [AppSettings.Module]? // 上次刷新时可见模块顺序
-    private var appliedMode: MenuBarLayout.Mode?
+    private var appliedOrder: [String]? // 上次刷新时状态项（自动保存名）顺序
+    private var combinedItemName: String? // 合并下拉当前所属的状态项
     private var popovers: [NSPopover] = []
     private var popoverModules: [AppSettings.Module] = []
     // 合并模式：唯一状态项弹出合并下拉（单列分区），点分区标题在右侧子窗口展开该模块完整卡片
@@ -67,7 +67,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var trayTimer: DispatchSourceTimer?
     private var trayInterval = 0
     private var clock: DispatchSourceTimer?
-    private var enabledModules: [AppSettings.Module] = []
     private var sampledModules: [AppSettings.Module]?
     private var settingsObserver: NSObjectProtocol?
     private var tierObserver: NSObjectProtocol?
@@ -75,11 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var mountObserver: NSObjectProtocol?
     private var powerSourceRef: CFRunLoopSource?
     private let netPathMonitor = NWPathMonitor()
-    // 两行托盘视图（TrayItemView），按模块索引；拨测项保持 attributedTitle 文字摘要（R2）
-    private var trayViews: [AppSettings.Module: TrayItemView] = [:]
-    // R3：按「视图模型快照」去重——数值不变但曲线推进时快照不等，仍更新
-    private var lastSnapshots: [AppSettings.Module: TraySnapshot] = [:]
-    private var displayedModules: [AppSettings.Module] = []
+    // 各展示块的两行托盘视图（TrayItemView）
+    private var trayViews: [TrayItemView] = []
+    // R3：按展示块绘制模型去重——数值不变但曲线推进时快照不等，仍更新
+    private var lastModels: [UUID: MenuBarRender.BlockModel] = [:]
+    private var displayedConfig: MenuBarConfig?
     #if canImport(Sparkle)
     // 启动时即初始化 updater（自动周期检查）
     private let updaterWarmup = AppUpdater.isAvailable
@@ -90,7 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         applySettings()
 
         setupTrayTimer()
-        NSLog("istatus: status items created (mode \(AppSettings.shared.barMode.rawValue))")
+        NSLog("istatus: status items created (\(AppSettings.shared.menuBarConfig.items.count) menu bar items)")
 
         // 设置变更（开关/格式/倍率）即时生效
         settingsObserver = NotificationCenter.default.addObserver(
@@ -240,9 +239,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         if settings.trayInterval != trayInterval { setupTrayTimer() }
 
         Shared.probeStore.reload(targets: ProbeTargetBook.shared.targets)
-        enabledModules = AppSettings.Module.allCases.filter { settings.isEnabled($0) }
-        // 任一处显示（单独模式的启用项 / 合并菜单栏 ∪ 合并下拉）才采样，哪里都不显示的停采
-        let sampled = settings.sampledModules
+        // 只采任一展示块用到的模块（菜单栏项的面板 / 合并下拉分区也只来自这些模块）
+        let sampled = settings.menuBarConfig.sampledModules
         if sampled != sampledModules {
             sampledModules = sampled
             for module in AppSettings.Module.allCases { scheduler.unregister(key: module.rawValue) }
@@ -258,44 +256,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard !isRefreshing else { return }
         isRefreshing = true
         defer { isRefreshing = false }
-        let settings = AppSettings.shared
-        let order = settings.moduleOrder
-        let mode = settings.barMode
-        // 合并模式菜单栏的模块与顺序独立于单独模式（合并页设置）
-        let modules = mode == .combined ? settings.combinedBarModules : MenuBarLayout.modules(order: order, enabled: enabledModules)
-        let snapshots = Dictionary(uniqueKeysWithValues: modules.map { ($0, TraySnapshots.snapshot(for: $0)) })
-        if !force, snapshots == lastSnapshots, modules == displayedModules, mode == appliedMode { return }
-        lastSnapshots = snapshots
-        displayedModules = modules
-        trayViews.values.forEach { $0.removeFromSuperview() }
+        // 菜单栏只按 menubar.config 渲染（#47）：每个菜单栏项一个状态项，展示块按配置顺序排开
+        let config = AppSettings.shared.menuBarConfig
+        let readings = Dictionary(uniqueKeysWithValues: Set(config.items.flatMap { $0.blocks.map(\.metric) }).map { ($0, MetricReadings.reading(for: $0)) })
+        let models = Dictionary(uniqueKeysWithValues: config.items.flatMap(\.blocks).map {
+            ($0.id, MenuBarRender.model(for: $0, reading: readings[$0.metric] ?? nil))
+        })
+        if !force, models == lastModels, config == displayedConfig { return }
+        lastModels = models
+        displayedConfig = config
+        trayViews.forEach { $0.removeFromSuperview() }
         trayViews.removeAll()
         chipViews.forEach { $0.removeFromSuperview() }
         chipViews.removeAll()
-        var widths: [AppSettings.Module: CGFloat] = [:]
-        for module in modules {
-            guard let snap = snapshots[module] else { continue }
-            let tray = TrayItemView(frame: .zero)
-            tray.moduleAccent = settings.colorHex(for: module).map { NSColor(hex: $0) }
-            tray.apply(snap)
-            trayViews[module] = tray
-            widths[module] = tray.desiredWidth
+        var blockViews: [UUID: TrayItemView] = [:]
+        var widths: [UUID: CGFloat] = [:]
+        for item in config.items {
+            for block in item.blocks {
+                guard let model = models[block.id] else { continue }
+                let tray = TrayItemView(frame: .zero)
+                tray.moduleAccent = model.colorHex.map { NSColor(hex: $0) }
+                tray.fontSize = model.fontSize
+                tray.onChip = item.blocks.count > 1
+                tray.apply(model.snapshot)
+                blockViews[block.id] = tray
+                widths[block.id] = tray.desiredWidth
+            }
         }
 
-        let plans = MenuBarLayout.plan(order: modules, enabled: modules, widths: widths, mode: mode)
-        let names = plans.map { MenuBarLayout.autosaveName(for: $0, mode: mode) }
-        // 只比同一模式内的顺序：两种模式顺序各自独立，切换模式不算改顺序
-        let orderChanged = appliedMode == mode && (appliedOrder.map { MenuBarLayout.visibleOrderChanged(from: $0, to: modules) } ?? false)
+        let plans = MenuBarRender.plan(config, autoWidths: widths).filter { !$0.blocks.isEmpty }
+        let names = plans.map { MenuBarRender.autosaveName(for: $0.itemID) }
+        let orderChanged = appliedOrder.map { MenuBarLayout.visibleOrderChanged(from: $0, to: names) } ?? false
         let sync = MenuBarLayout.sync(current: Array(statusItems.keys), target: names, orderChanged: orderChanged)
-        appliedOrder = modules
-        appliedMode = mode
+        appliedOrder = names
         for name in sync.remove {
             if let item = statusItems.removeValue(forKey: name) { NSStatusBar.system.removeStatusItem(item) }
             itemModules[name] = nil
         }
         if sync.resetPositions {
             // 设置窗口是顺序的唯一来源：清掉 ⌘ 拖动记住的位置，按设置顺序重建
-            for module in AppSettings.Module.allCases {
-                UserDefaults.standard.removeObject(forKey: "NSStatusItem Preferred Position istatus.\(module.rawValue)")
+            for name in names {
+                UserDefaults.standard.removeObject(forKey: "NSStatusItem Preferred Position \(name)")
             }
         }
         for name in sync.create {
@@ -308,32 +309,39 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
 
         for (plan, name) in zip(plans, names) {
-            guard let item = statusItems[name], let button = item.button else { continue }
+            guard let item = statusItems[name], let button = item.button,
+                  let menuItem = config.items.first(where: { $0.id == plan.itemID }) else { continue }
             let height = button.bounds.height
-            if mode == .combined {
+            if plan.blocks.count > 1 {
                 let chip = CombinedChipView(frame: NSRect(x: 0, y: 0, width: plan.length, height: height))
                 chip.dividers = plan.dividers
                 button.addSubview(chip)
                 chipViews.append(chip)
             }
-            for segment in plan.segments {
-                guard let tray = trayViews[segment.module] else { continue }
-                tray.frame = NSRect(x: segment.x, y: 0, width: segment.width, height: height)
+            for frame in plan.blocks {
+                guard let tray = blockViews[frame.blockID] else { continue }
+                tray.frame = NSRect(x: frame.x, y: 0, width: frame.width, height: height)
                 button.addSubview(tray)
+                trayViews.append(tray)
             }
             item.length = max(plan.length, 1)
-            itemModules[name] = plan.segments.map(\.module)
+            itemModules[name] = MenuBarRender.modules(of: menuItem)
         }
-        // 合并下拉分区随合并页设置增减；切回单独模式时收起合并下拉
-        if mode == .combined { combinedModel.card.setSections(settings.combinedMenuModules) }
-        else if combinedPopover?.isShown == true { combinedPopover?.performClose(nil) }
+        // 打开中的合并下拉随所属菜单栏项的模块增减；该项被移除或只剩单模块时收起
+        if combinedPopover?.isShown == true {
+            if let name = combinedItemName, let modules = itemModules[name], modules.count > 1 {
+                combinedModel.card.setSections(modules)
+            } else {
+                combinedPopover?.performClose(nil)
+            }
+        }
     }
 
     @objc private func togglePopover(_ sender: NSButton) {
-        // 单独模式：该项自己的模块；合并模式：合并卡片
+        // 单模块项：该模块的面板；多模块项：合并卡片（分区 = 项内模块，按块顺序）。项自己的下拉见 #48
         guard let name = statusItems.first(where: { $0.value.button === sender })?.key,
               let modules = itemModules[name], let module = modules.first else { return }
-        if appliedMode == .combined { toggleCombined(sender); return }
+        if modules.count > 1 { toggleCombined(sender, item: name, sections: modules); return }
         let index: Int
         if let existing = popoverModules.firstIndex(of: module) { index = existing }
         else {
@@ -357,7 +365,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    private func toggleCombined(_ sender: NSButton) {
+    private func toggleCombined(_ sender: NSButton, item: String, sections: [AppSettings.Module]) {
         let popover = combinedPopover ?? {
             let popover = NSPopover()
             popover.behavior = .transient
@@ -366,9 +374,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             combinedPopover = popover
             return popover
         }()
-        if popover.isShown { popover.performClose(nil); return }
+        if popover.isShown {
+            // 同一项再点 = 收起；点另一个多模块项 = 立即关掉旧的、在新项下打开
+            if combinedItemName == item { popover.performClose(nil); return }
+            popover.close()
+        }
+        combinedItemName = item
         // 每次打开子卡片收起；先按不滚动排版量自然高度，超出屏幕可见高度才改为分区滚动 + 固定高度
-        combinedModel.card = CombinedCard(sections: AppSettings.shared.combinedMenuModules)
+        combinedModel.card = CombinedCard(sections: sections)
         let natural = NSHostingController(rootView: CombinedPanel(model: combinedModel)).view.fittingSize.height
         let limit = CombinedCard.maxHeight(visibleScreenHeight: Double(sender.window?.screen?.visibleFrame.height ?? .greatestFiniteMagnitude))
         let hosting = NSHostingController(rootView: CombinedPanel(model: combinedModel, maxHeight: natural > limit ? limit : nil))

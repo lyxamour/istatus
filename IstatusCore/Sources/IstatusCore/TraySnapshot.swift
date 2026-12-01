@@ -30,6 +30,8 @@ public struct TraySnapshot: Equatable {
         case bar(fraction: Double)
         case pins(write: Double, read: Double)
         case probe(status: Int, text: String)
+        /// 展示块「图标」形式：SF Symbol 名
+        case icon(symbol: String)
         case hidden
     }
 

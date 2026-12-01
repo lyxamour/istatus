@@ -46,6 +46,11 @@ public enum MenuBarLayout {
 
     /// 可见项相对顺序是否变了：只比两次都可见的模块，启用 / 关闭（增删）和已关闭模块挪位都不算。
     public static func visibleOrderChanged(from old: [AppSettings.Module], to new: [AppSettings.Module]) -> Bool {
+        visibleOrderChanged(from: old.map(\.rawValue), to: new.map(\.rawValue))
+    }
+
+    /// 同上，按状态项自动保存名比较（#47：每个菜单栏项一个状态项）。
+    public static func visibleOrderChanged(from old: [String], to new: [String]) -> Bool {
         old.filter(new.contains) != new.filter(old.contains)
     }
 

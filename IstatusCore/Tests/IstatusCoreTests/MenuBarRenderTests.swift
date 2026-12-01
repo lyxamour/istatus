@@ -1,0 +1,78 @@
+import XCTest
+@testable import IstatusCore
+
+/// #47：菜单栏按配置渲染——每个菜单栏项一个状态项，展示块按顺序排开，宽度 / 文案 / 颜色 / 字号 / 形式取自块配置。
+final class MenuBarRenderTests: XCTestCase {
+    private func item(_ metrics: [Metric]) -> MenuBarItem { MenuBarItem(metrics: metrics) }
+
+    // 两个菜单栏项 → 两个状态项计划；块按配置顺序排开，固定宽度（>0）优先于自动宽度
+    func testPlanHasOneStatusItemPerMenuBarItemWithBlocksInOrder() {
+        var first = item([.netBoth, .cpuUsage])
+        first.blocks[1].width = 50
+        let second = item([.memUsage])
+        let config = MenuBarConfig(items: [first, second])
+        let auto: [UUID: CGFloat] = [first.blocks[0].id: 70, first.blocks[1].id: 30, second.blocks[0].id: 40]
+
+        let plans = MenuBarRender.plan(config, autoWidths: auto)
+
+        XCTAssertEqual(plans.map(\.itemID), [first.id, second.id])
+        XCTAssertEqual(plans[0].blocks.map(\.blockID), [first.blocks[0].id, first.blocks[1].id])
+        XCTAssertEqual(plans[0].blocks.map(\.x), [0, 70])
+        XCTAssertEqual(plans[0].blocks.map(\.width), [70, 50])
+        XCTAssertEqual(plans[0].length, 120)
+        XCTAssertEqual(plans[0].dividers, [70])
+        XCTAssertEqual(plans[1].length, 40)
+        XCTAssertEqual(plans[1].dividers, [])
+    }
+
+    private let cpuReading = MetricReading(parts: [TraySnapshot.TextPart("42"), TraySnapshot.TextPart("%", unit: true)],
+                                           fraction: 0.42, series: [10, 20, 42])
+
+    // 文字形式：上行是块的文案（弱化），下行是读数；颜色、字号原样带给绘制层；不画迷你图
+    func testTextBlockUsesConfiguredLabelColourAndFontSize() {
+        var block = DisplayBlock(metric: .cpuUsage)
+        block.label = "处理器"
+        block.colorHex = 0xFF8800
+        block.fontSize = 13
+
+        let model = MenuBarRender.model(for: block, reading: cpuReading)
+
+        XCTAssertEqual(model.snapshot, TraySnapshot(top: [TraySnapshot.TextPart("处理器", role: .dim)],
+                                                    bottom: [TraySnapshot.TextPart("42"), TraySnapshot.TextPart("%", unit: true)],
+                                                    spark: .hidden))
+        XCTAssertEqual(model.colorHex, 0xFF8800)
+        XCTAssertEqual(model.fontSize, 13)
+    }
+
+    private func spark(_ metric: Metric, _ form: BlockForm, _ reading: MetricReading) -> TraySnapshot.Spark {
+        var block = DisplayBlock(metric: metric)
+        block.form = form
+        return MenuBarRender.model(for: block, reading: reading).snapshot.spark
+    }
+
+    // 形式决定迷你图：曲线 = 面积折线（网络双向 = 上下行双波）、柱 = 占比细条、图标 = 指标图标；拨测文字带状态点
+    func testFormSelectsSparkPerMetric() {
+        let net = MetricReading(parts: [TraySnapshot.TextPart("↓ 1.0 MB/s", role: .down)], series: [1, 2], downSeries: [3, 4])
+        let probe = MetricReading(parts: [TraySnapshot.TextPart("12ms")], probeStatus: 1)
+
+        XCTAssertEqual(spark(.cpuUsage, .sparkline, cpuReading), .line([10, 20, 42], filled: true))
+        XCTAssertEqual(spark(.netBoth, .sparkline, net), .dual(up: [1, 2], down: [3, 4]))
+        XCTAssertEqual(spark(.cpuUsage, .bar, cpuReading), .bar(fraction: 0.42))
+        XCTAssertEqual(spark(.diskUsage, .icon, cpuReading), .icon(symbol: "internaldrive"))
+        XCTAssertEqual(spark(.probeRTT, .text, probe), .probe(status: 1, text: "12ms"))
+    }
+
+    // 点状态项打开的面板：项内块用到的模块，按块顺序去重；状态项自动保存名按项 id 固定
+    func testItemModulesAndAutosaveName() {
+        let item = item([.netDown, .cpuUsage, .netUp, .memUsage, .memPressure])
+        XCTAssertEqual(MenuBarRender.modules(of: item), [.net, .cpu, .ram])
+        XCTAssertEqual(MenuBarRender.autosaveName(for: item.id), "istatus.item.\(item.id.uuidString)")
+    }
+
+    // 读数还没到：文案 + 「—」，不画图
+    func testMissingReadingShowsPlaceholder() {
+        var block = DisplayBlock(metric: .gpuUsage)
+        block.form = .bar
+        XCTAssertEqual(MenuBarRender.model(for: block, reading: nil).snapshot, .placeholder("GPU"))
+    }
+}

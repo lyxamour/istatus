@@ -9,8 +9,12 @@ final class TrayItemView: NSView {
     private var snapshot: TraySnapshot?
     // 模块主色（设置页可配，nil = 跟随主题）：有值时曲线/色块/文字按主色，双色模块次序列取亮度派生变体
     var moduleAccent: NSColor?
+    // 展示块字号（数值行）；文案行 = 字号 − 2，单位 = 字号 − 1
+    var fontSize: CGFloat = 11
+    // 多块状态项画在 12% 灰底上（CombinedChipView），可读性按叠灰后的底色算
+    var onChip = false
     private static let sparkHeight: CGFloat = 17
-    private static let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .bold)
+    private var valueFont: NSFont { NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold) }
 
     func apply(_ snap: TraySnapshot) {
         snapshot = snap
@@ -72,16 +76,16 @@ final class TrayItemView: NSView {
             let color: NSColor
             switch (part.role, part.isUnit) {
             case (.dim, _):
-                font = NSFont.systemFont(ofSize: 9, weight: .bold)
+                font = NSFont.systemFont(ofSize: fontSize - 2, weight: .bold)
                 color = readableLabel(alpha: 0.62)
             case (_, true):
-                font = NSFont.systemFont(ofSize: 10, weight: .bold)
+                font = NSFont.systemFont(ofSize: fontSize - 1, weight: .bold)
                 color = readableLabel(alpha: 0.7)
             case (.up, false), (.down, false):
-                font = Self.valueFont
+                font = valueFont
                 color = trayColor(part.role, minimum: ModuleColor.trayTextMinimum)
             default:
-                font = Self.valueFont
+                font = valueFont
                 color = moduleAccent.map { readable($0) } ?? readableLabel(alpha: 1)
             }
             // 行高压到字号（9/11px），两行 + 1px 间距控制在菜单栏 24px 内
@@ -114,7 +118,7 @@ final class TrayItemView: NSView {
     // 不足 minimum（文字 4.6、曲线/色点 3）时保持色相调亮度（面板不走此路径）
     private var menuBarBackground: UInt32 {
         ModuleColor.trayBackground(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
-                                   combined: AppSettings.shared.barMode == .combined)
+                                   combined: onChip)
     }
 
     private func readable(_ color: NSColor, minimum: Double = ModuleColor.trayTextMinimum) -> NSColor {
@@ -187,6 +191,7 @@ final class TrayItemView: NSView {
         case .line, .dual: return 36
         case .blocks: return 33
         case .bar: return 18
+        case .icon: return 18
         case .pins: return 38
         case .probe: return 0 // 拨测块的点+文字并入文字宽（attributed 不含点，宽度里补点径+间距）
         case .hidden: return 0
@@ -210,7 +215,18 @@ final class TrayItemView: NSView {
             drawPins(write: write, read: read, in: rect)
         case .probe(let status, let text):
             drawProbe(status: status, text: text, in: rect)
+        case .icon(let symbol):
+            drawIcon(symbol, in: rect)
         }
+    }
+
+    // 图标形式：SF Symbol 按块主色（无则主题强调色）着色，居中画在迷你图位
+    private func drawIcon(_ symbol: String, in rect: NSRect) {
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+            .applying(.init(paletteColors: [readable(accentColor, minimum: 3)]))
+        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
+        let size = image.size
+        image.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))
     }
 
     // 折线：近期数据窗归一（min ×0.75 / max ×1.3），端点亮点；filled 加 16% 面积填充
@@ -313,10 +329,10 @@ final class TrayItemView: NSView {
         readable(displayColor, minimum: 3).setFill()
         NSBezierPath(ovalIn: NSRect(x: rect.minX, y: y - dotR, width: dotR * 2, height: dotR * 2)).fill()
         let para = NSMutableParagraphStyle()
-        para.minimumLineHeight = 11
-        para.maximumLineHeight = 11
+        para.minimumLineHeight = fontSize
+        para.maximumLineHeight = fontSize
         NSAttributedString(string: text, attributes: [
-            .font: Self.valueFont,
+            .font: valueFont,
             .foregroundColor: readable(displayColor),
             .paragraphStyle: para,
         ]).draw(at: NSPoint(x: rect.minX + dotR * 2 + 3, y: rect.minY))

@@ -1,0 +1,108 @@
+import Foundation
+
+/// 菜单栏按配置渲染的纯逻辑：每个菜单栏项一个状态项，展示块按配置顺序横向排开。
+public enum MenuBarRender {
+    /// 展示块在状态项内的横坐标与宽度。
+    public struct BlockFrame: Equatable {
+        public let blockID: UUID
+        public let x: CGFloat
+        public let width: CGFloat
+    }
+
+    /// 一个状态项的计划：块按配置顺序，length 为各块宽度之和。
+    public struct ItemPlan: Equatable {
+        public let itemID: UUID
+        public let blocks: [BlockFrame]
+        public var length: CGFloat { blocks.reduce(0) { $0 + $1.width } }
+        /// 块间分隔线横坐标：除首块外各块的起点。
+        public var dividers: [CGFloat] { blocks.dropFirst().map(\.x) }
+    }
+
+    /// 块宽：配置宽度 > 0 用配置值，否则用 autoWidths（UI 层按内容量得的宽度）。
+    public static func plan(_ config: MenuBarConfig, autoWidths: [UUID: CGFloat]) -> [ItemPlan] {
+        config.items.map { item in
+            var x: CGFloat = 0
+            let blocks = item.blocks.map { block in
+                let width = block.width > 0 ? CGFloat(block.width) : autoWidths[block.id] ?? 0
+                defer { x += width }
+                return BlockFrame(blockID: block.id, x: x, width: width)
+            }
+            return ItemPlan(itemID: item.id, blocks: blocks)
+        }
+    }
+
+    /// 点状态项打开的面板模块：项内块用到的模块，按块顺序去重。
+    public static func modules(of item: MenuBarItem) -> [AppSettings.Module] {
+        item.blocks.map(\.metric.module).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
+    }
+
+    /// 状态项固定自动保存名（⌘ 拖动后系统按此名记住位置）。
+    public static func autosaveName(for itemID: UUID) -> String { "istatus.item.\(itemID.uuidString)" }
+
+    /// 一个展示块的绘制模型：快照 + 块自己的颜色（nil = 跟随主题）与字号。
+    public struct BlockModel: Equatable {
+        public let snapshot: TraySnapshot
+        public let colorHex: UInt32?
+        public let fontSize: CGFloat
+    }
+
+    /// 无读数时显示文案 + 「—」。
+    public static func model(for block: DisplayBlock, reading: MetricReading?) -> BlockModel {
+        let snapshot = reading.map { reading in
+            TraySnapshot(top: block.label.isEmpty ? [] : [TraySnapshot.TextPart(block.label, role: .dim)],
+                         bottom: reading.parts, spark: spark(block, reading))
+        } ?? .placeholder(block.label)
+        return BlockModel(snapshot: snapshot, colorHex: block.colorHex, fontSize: CGFloat(block.fontSize))
+    }
+
+    private static func spark(_ block: DisplayBlock, _ reading: MetricReading) -> TraySnapshot.Spark {
+        switch block.form {
+        case .text:
+            guard let status = reading.probeStatus else { return .hidden }
+            return .probe(status: status, text: reading.parts.map(\.text).joined())
+        case .sparkline:
+            if let down = reading.downSeries { return .dual(up: reading.series, down: down) }
+            return .line(reading.series, filled: true)
+        case .bar: return .bar(fraction: reading.fraction)
+        case .icon: return .icon(symbol: block.metric.symbol)
+        }
+    }
+}
+
+extension Metric {
+    /// 「图标」形式用的 SF Symbol。
+    public var symbol: String {
+        switch self {
+        case .cpuUsage: return "cpu"
+        case .gpuUsage: return "square.stack.3d.up"
+        case .memUsage: return "memorychip"
+        case .memPressure: return "gauge.with.dots.needle.50percent"
+        case .diskUsage: return "internaldrive"
+        case .diskIO: return "arrow.up.arrow.down"
+        case .netDown: return "arrow.down"
+        case .netUp: return "arrow.up"
+        case .netBoth: return "network"
+        case .loadOne: return "chart.bar"
+        case .probeRTT: return "dot.radiowaves.left.and.right"
+        }
+    }
+}
+
+/// 一个指标的当前读数（UI 层从 Store 取数后格式化）：下行文字、柱占比（0…1）、曲线（双序列指标另带 downSeries）、拨测状态。
+public struct MetricReading: Equatable {
+    public var parts: [TraySnapshot.TextPart]
+    public var fraction: Double
+    public var series: [Double]
+    public var downSeries: [Double]?
+    /// 拨测状态点：0 无读数 / 1 正常 / 2 超时 / 3 失败；nil = 非拨测指标
+    public var probeStatus: Int?
+
+    public init(parts: [TraySnapshot.TextPart], fraction: Double = 0, series: [Double] = [],
+                downSeries: [Double]? = nil, probeStatus: Int? = nil) {
+        self.parts = parts
+        self.fraction = fraction
+        self.series = series
+        self.downSeries = downSeries
+        self.probeStatus = probeStatus
+    }
+}

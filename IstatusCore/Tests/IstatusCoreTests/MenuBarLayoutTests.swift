@@ -39,4 +39,38 @@ final class MenuBarLayoutTests: XCTestCase {
         XCTAssertEqual(plan.map { $0.segments.map(\.module) }, [[.cpu]])
         XCTAssertEqual(MenuBarLayout.plan(order: order, enabled: [.ram], widths: [:], mode: .combined), [])
     }
+
+    // #40：单独模式自动保存名按模块固定；合并模式只有一个名字
+    func testAutosaveNames() {
+        let widths: [AppSettings.Module: CGFloat] = [.net: 40, .cpu: 30]
+        let single = MenuBarLayout.plan(order: order, enabled: [.cpu, .net], widths: widths, mode: .single)
+        XCTAssertEqual(single.map { MenuBarLayout.autosaveName(for: $0, mode: .single) }, ["istatus.net", "istatus.cpu"])
+        let combined = MenuBarLayout.plan(order: order, enabled: [.cpu, .net], widths: widths, mode: .combined)
+        XCTAssertEqual(combined.map { MenuBarLayout.autosaveName(for: $0, mode: .combined) }, ["istatus.combined"])
+    }
+
+    // 启用 / 关闭模块只增删对应状态项，不动其余项和 ⌘ 拖动位置
+    func testSyncOnlyAddsAndRemovesDifference() {
+        let sync = MenuBarLayout.sync(current: ["istatus.net", "istatus.cpu"],
+                                      target: ["istatus.net", "istatus.disk", "istatus.ram"], orderChanged: false)
+        XCTAssertEqual(sync, MenuBarLayout.ItemSync(remove: ["istatus.cpu"], create: ["istatus.ram", "istatus.disk"], resetPositions: false))
+    }
+
+    // 切换模式：旧状态项全部移除、按新计划建，一次完成
+    func testSyncModeSwitchReplacesAllItems() {
+        let toCombined = MenuBarLayout.sync(current: ["istatus.net", "istatus.cpu"], target: ["istatus.combined"], orderChanged: false)
+        XCTAssertEqual(toCombined.remove, ["istatus.net", "istatus.cpu"])
+        XCTAssertEqual(toCombined.create, ["istatus.combined"])
+        let toSingle = MenuBarLayout.sync(current: ["istatus.combined"], target: ["istatus.net", "istatus.cpu"], orderChanged: false)
+        XCTAssertEqual(toSingle.remove, ["istatus.combined"])
+        XCTAssertEqual(toSingle.create, ["istatus.cpu", "istatus.net"]) // 倒序创建 → 左到右 net、cpu
+    }
+
+    // 设置里改顺序：覆盖 ⌘ 拖动过的位置，全部按新顺序重建
+    func testSyncOrderChangeRebuildsAndResetsPositions() {
+        let sync = MenuBarLayout.sync(current: ["istatus.net", "istatus.cpu"],
+                                      target: ["istatus.cpu", "istatus.net"], orderChanged: true)
+        XCTAssertEqual(sync, MenuBarLayout.ItemSync(remove: ["istatus.net", "istatus.cpu"],
+                                                    create: ["istatus.net", "istatus.cpu"], resetPositions: true))
+    }
 }

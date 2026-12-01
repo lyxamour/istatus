@@ -78,6 +78,16 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(reloaded.moduleOrder, [.net, .cpu, .probe] + [.ram, .gpu, .load, .disk])
     }
 
+    // #40：菜单栏显示模式默认单独，写入后新实例读回；非法值回退单独
+    func testBarModeDefaultAndRoundTrip() {
+        let settings = makeSettings()
+        XCTAssertEqual(settings.barMode, .single)
+        settings.barMode = .combined
+        XCTAssertEqual(AppSettings(defaults: UserDefaults(suiteName: suiteName)!).barMode, .combined)
+        settings.defaults.set("bogus", forKey: "tray.barMode")
+        XCTAssertEqual(settings.barMode, .single)
+    }
+
     // 迁移：缺字段/非法值/重复项不影响读取，缺省项按默认顺序补齐
     func testModuleOrderMigrationDropsInvalidAndDuplicates() {
         let settings = makeSettings()

@@ -236,9 +236,21 @@ struct TrayModulesPage: View {
     @StateObject private var order = ModuleOrderModel()
     @State private var draggedModule: String?
     @AppStorage("tray.interval") private var trayInterval = 15
+    @AppStorage("tray.barMode") private var barMode = MenuBarLayout.Mode.single.rawValue
 
     var body: some View {
         Form {
+            Section {
+                Picker("菜单栏模式", selection: $barMode) {
+                    Text("单独显示").tag(MenuBarLayout.Mode.single.rawValue)
+                    Text("合并为一项").tag(MenuBarLayout.Mode.combined.rawValue)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                orderPreview
+            } header: {
+                pageHeader("菜单栏", "tray.barMode")
+            }
             Section {
                 // 单行容器 + 固定 30pt 行高：grouped Form 每行自带上下内边距，逐行放会撑到 41pt
                 VStack(spacing: 0) {
@@ -269,6 +281,30 @@ struct TrayModulesPage: View {
                 pageHeader("菜单栏刷新", "tray.interval")
             }
         }
+    }
+
+    // 顺序预览：单独 = 一模块一枚胶囊；合并 = 连体胶囊、模块间 0.5px 竖线（稿 v3 `.ostrip.combo`）
+    private var orderPreview: some View {
+        let combined = barMode == MenuBarLayout.Mode.combined.rawValue
+        let shown = order.entries.filter(\.visible)
+        let fill = Color(white: 0.5).opacity(0.12)
+        return HStack(spacing: combined ? 0 : 6) {
+            ForEach(shown) { entry in
+                Text(entry.name)
+                    .font(.caption)
+                    .padding(.horizontal, 8)
+                    .frame(height: 20)
+                    .background(combined ? Color.clear : fill, in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(alignment: .leading) {
+                        if combined && entry.id != shown.first?.id {
+                            Rectangle().fill(Color(white: 0.5).opacity(0.4)).frame(width: 0.5, height: 12)
+                        }
+                    }
+            }
+        }
+        .background(combined ? fill : Color.clear, in: RoundedRectangle(cornerRadius: 5))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("菜单栏顺序预览")
     }
 
     // 每模块一行 = 启用 + 上下移 + 文字/图形 + 主色；拨测行只有启用 + 排序（无格式与主色）

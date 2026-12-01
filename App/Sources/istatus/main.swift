@@ -46,7 +46,12 @@ enum Shared {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let scheduler = Shared.scheduler
-    private var statusItem: NSStatusItem?
+    // 状态项按自动保存名索引：单独模式每模块一项，合并模式一项（MenuBarLayout.autosaveName）
+    private var statusItems: [String: NSStatusItem] = [:]
+    private var itemModules: [String: [AppSettings.Module]] = [:]
+    private var chipViews: [NSView] = []
+    private var appliedOrder: [AppSettings.Module]?
+    private var appliedMode: MenuBarLayout.Mode?
     private var popovers: [NSPopover] = []
     private var popoverModules: [AppSettings.Module] = []
     private var trayTimer: DispatchSourceTimer?
@@ -64,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var trayViews: [AppSettings.Module: TrayItemView] = [:]
     // R3：按「视图模型快照」去重——数值不变但曲线推进时快照不等，仍更新
     private var lastSnapshots: [AppSettings.Module: TraySnapshot] = [:]
-    private var displayedModules: [(AppSettings.Module, NSRange)] = []
+    private var displayedModules: [AppSettings.Module] = []
     #if canImport(Sparkle)
     // 启动时即初始化 updater（自动周期检查）
     private let updaterWarmup = AppUpdater.isAvailable
@@ -75,7 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         applySettings()
 
         setupTrayTimer()
-        NSLog("istatus: single status item created")
+        NSLog("istatus: status items created (mode \(AppSettings.shared.barMode.rawValue))")
 
         // 设置变更（开关/格式/倍率）即时生效
         settingsObserver = NotificationCenter.default.addObserver(
@@ -224,51 +229,90 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             for module in AppSettings.Module.allCases { scheduler.unregister(key: module.rawValue) }
             for module in enabled { registerModuleHandler(module) }
         }
-        if statusItem == nil {
-            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-            item.button?.target = self
-            item.button?.action = #selector(togglePopover(_:))
-            statusItem = item
-            refreshMenuBar(force: true)
-        } else {
-            refreshMenuBar(force: true)
-        }
+        refreshMenuBar(force: true)
     }
 
-    private func refreshMenuBar(module: AppSettings.Module? = nil, force: Bool = false) {
-        guard module == nil, let item = statusItem, let button = item.button else { return }
-        let modules = MenuBarLayout.modules(order: AppSettings.shared.moduleOrder, enabled: enabledModules)
+    private var isRefreshing = false
+
+    private func refreshMenuBar(force: Bool = false) {
+        // 增删状态项会写 UserDefaults（位置记忆），通知回调可能重入
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+        let settings = AppSettings.shared
+        let order = settings.moduleOrder
+        let mode = settings.barMode
+        let modules = MenuBarLayout.modules(order: order, enabled: enabledModules)
         let snapshots = Dictionary(uniqueKeysWithValues: modules.map { ($0, TraySnapshots.snapshot(for: $0)) })
-        if !force, snapshots == lastSnapshots, modules == displayedModules.map({ $0.0 }) { return }
+        if !force, snapshots == lastSnapshots, modules == displayedModules, mode == appliedMode { return }
         lastSnapshots = snapshots
+        displayedModules = modules
         trayViews.values.forEach { $0.removeFromSuperview() }
         trayViews.removeAll()
-        displayedModules.removeAll()
-        var x: CGFloat = 0
+        chipViews.forEach { $0.removeFromSuperview() }
+        chipViews.removeAll()
+        var widths: [AppSettings.Module: CGFloat] = [:]
         for module in modules {
-            let width: CGFloat
-            if let snap = snapshots[module] {
-                let tray = TrayItemView(frame: .zero)
-                tray.moduleAccent = AppSettings.shared.colorHex(for: module).map { color in
-                    NSColor(srgbRed: Double((color >> 16) & 0xff) / 255,
-                            green: Double((color >> 8) & 0xff) / 255,
-                            blue: Double(color & 0xff) / 255, alpha: 1)
-                }
-                tray.apply(snap)
-                width = tray.desiredWidth
-                tray.frame = NSRect(x: x, y: 0, width: width, height: button.bounds.height)
-                button.addSubview(tray)
-                trayViews[module] = tray
-            } else { continue }
-            displayedModules.append((module, NSRange(location: Int(x), length: Int(width))))
-            x += width
+            guard let snap = snapshots[module] else { continue }
+            let tray = TrayItemView(frame: .zero)
+            tray.moduleAccent = settings.colorHex(for: module).map { color in
+                NSColor(srgbRed: Double((color >> 16) & 0xff) / 255,
+                        green: Double((color >> 8) & 0xff) / 255,
+                        blue: Double(color & 0xff) / 255, alpha: 1)
+            }
+            tray.apply(snap)
+            trayViews[module] = tray
+            widths[module] = tray.desiredWidth
         }
-        item.length = max(x, 1)
+
+        let plans = MenuBarLayout.plan(order: order, enabled: enabledModules, widths: widths, mode: mode)
+        let names = plans.map { MenuBarLayout.autosaveName(for: $0, mode: mode) }
+        let sync = MenuBarLayout.sync(current: Array(statusItems.keys), target: names,
+                                      orderChanged: appliedOrder.map { $0 != order } ?? false)
+        appliedOrder = order
+        appliedMode = mode
+        for name in sync.remove {
+            if let item = statusItems.removeValue(forKey: name) { NSStatusBar.system.removeStatusItem(item) }
+            itemModules[name] = nil
+        }
+        if sync.resetPositions {
+            // 设置窗口是顺序的唯一来源：清掉 ⌘ 拖动记住的位置，按设置顺序重建
+            for module in AppSettings.Module.allCases {
+                UserDefaults.standard.removeObject(forKey: "NSStatusItem Preferred Position istatus.\(module.rawValue)")
+            }
+        }
+        for name in sync.create {
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            item.autosaveName = name
+            item.isVisible = true
+            item.button?.target = self
+            item.button?.action = #selector(togglePopover(_:))
+            statusItems[name] = item
+        }
+
+        for (plan, name) in zip(plans, names) {
+            guard let item = statusItems[name], let button = item.button else { continue }
+            let height = button.bounds.height
+            if mode == .combined {
+                let chip = CombinedChipView(frame: NSRect(x: 0, y: 0, width: plan.length, height: height))
+                chip.dividers = plan.dividers
+                button.addSubview(chip)
+                chipViews.append(chip)
+            }
+            for segment in plan.segments {
+                guard let tray = trayViews[segment.module] else { continue }
+                tray.frame = NSRect(x: segment.x, y: 0, width: segment.width, height: height)
+                button.addSubview(tray)
+            }
+            item.length = max(plan.length, 1)
+            itemModules[name] = plan.segments.map(\.module)
+        }
     }
 
     @objc private func togglePopover(_ sender: NSButton) {
-        let point = sender.convert(sender.window?.mouseLocationOutsideOfEventStream ?? .zero, from: nil)
-        guard let module = displayedModules.first(where: { NSLocationInRange(Int(point.x), $0.1) })?.0 else { return }
+        // 单独模式：该项自己的模块；合并模式：合并卡片票（T6）前先占位为第一个模块的面板
+        guard let name = statusItems.first(where: { $0.value.button === sender })?.key,
+              let module = itemModules[name]?.first else { return }
         let index: Int
         if let existing = popoverModules.firstIndex(of: module) { index = existing }
         else {
@@ -286,9 +330,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let popover = popovers[index]
         if popover.isShown { popover.performClose(nil) }
         else {
-            // 锚到被点击模块的小区间，而不是整个状态项按钮，否则箭头落在状态项中部。
-            let anchorRect = trayViews[module]?.frame ?? sender.bounds
-            popover.show(relativeTo: anchorRect, of: sender, preferredEdge: .minY)
+            // 以被点的状态项按钮为锚点，箭头指向该项
+            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
             scheduler.setPopoverOpen(true)
         }
     }

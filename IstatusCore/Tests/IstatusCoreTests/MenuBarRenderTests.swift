@@ -62,10 +62,9 @@ final class MenuBarRenderTests: XCTestCase {
         XCTAssertEqual(spark(.probeRTT, .text, probe), .probe(status: 1, text: "12ms"))
     }
 
-    // 点状态项打开的面板：项内块用到的模块，按块顺序去重；状态项自动保存名按项 id 固定
-    func testItemModulesAndAutosaveName() {
-        let item = item([.netDown, .cpuUsage, .netUp, .memUsage, .memPressure])
-        XCTAssertEqual(MenuBarRender.modules(of: item), [.net, .cpu, .ram])
+    // 状态项自动保存名按项 id 固定
+    func testItemAutosaveName() {
+        let item = item([.netDown, .cpuUsage])
         XCTAssertEqual(MenuBarRender.autosaveName(for: item.id), "istatus.item.\(item.id.uuidString)")
     }
 

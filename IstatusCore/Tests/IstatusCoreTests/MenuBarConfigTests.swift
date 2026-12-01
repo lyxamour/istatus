@@ -14,6 +14,10 @@ final class MenuBarConfigTests: XCTestCase {
     override func tearDown() {
         if !suiteName.isEmpty {
             UserDefaults.standard.removePersistentDomain(forName: suiteName)
+            // removePersistentDomain 留下空 plist；删文件，避免每次测试在 ~/Library/Preferences 堆积
+            let plist = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Preferences/\(suiteName).plist")
+            try? FileManager.default.removeItem(at: plist)
         }
     }
 
@@ -27,15 +31,24 @@ final class MenuBarConfigTests: XCTestCase {
         XCTAssertEqual(config.sampledModules, [.cpu, .ram, .net])
     }
 
-    func testUpgradeIgnoresOldSingleAndCombinedKeys() {
-        let settings = makeSettings()
-        settings.defaults.set(["gpu", "probe"], forKey: "combined.bar.modules")
-        settings.defaults.set(MenuBarLayout.Mode.combined.rawValue, forKey: "tray.barMode")
-        settings.setEnabled(.cpu, false)
-        let reloaded = AppSettings(defaults: settings.defaults)
-        let config = reloaded.menuBarConfig
+    // #51：升级不迁移旧设置；旧模型的键在启动时删掉，其余键保留
+    func testUpgradeRemovesOldKeysWithoutMigrating() {
+        suiteName = "test-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        let old: [String: Any] = [
+            "tray.barMode": "combined", "tray.order": ["probe", "net"],
+            "combined.bar.modules": ["gpu", "probe"], "combined.menu.modules": ["gpu"],
+            "probe.targets": Data(), "module.enabled.cpu": false, "module.format.ram": "text",
+            "module.color.net": "61afef", "NSStatusItem Preferred Position istatus.cpu": 1200.0,
+            "NSStatusItem Visible istatus.combined": true,
+        ]
+        old.forEach { defaults.set($1, forKey: $0) }
+        defaults.set(5, forKey: "tray.interval")
+        let config = AppSettings(defaults: defaults).menuBarConfig
         XCTAssertEqual(config.items.map { $0.blocks.map(\.metric) }, [[.cpuUsage, .memUsage, .netBoth]])
         XCTAssertEqual(config.sampledModules, [.cpu, .ram, .net])
+        for key in old.keys { XCTAssertNil(defaults.object(forKey: key), key) }
+        XCTAssertEqual(defaults.integer(forKey: "tray.interval"), 5)
     }
 
     func testNewBlockTakesMetricDefaults() {

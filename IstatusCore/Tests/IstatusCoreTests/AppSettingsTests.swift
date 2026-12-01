@@ -19,27 +19,8 @@ final class AppSettingsTests: XCTestCase {
 
     func testDefaults() {
         let settings = makeSettings()
-        for module in AppSettings.Module.allCases {
-            XCTAssertTrue(settings.isEnabled(module), "\(module) 默认应开启")
-        }
-        XCTAssertTrue(AppSettings.Module.allCases.contains(.probe)) // 第 7 项「拨测」
-        for module in AppSettings.Module.allCases {
-            XCTAssertEqual(settings.format(module), .graphic)
-        }
         XCTAssertNil(settings.rateOverride) // 默认自适应
         XCTAssertEqual(settings.curveWindow, 60)
-    }
-
-    func testToggleAndFormatPersistAcrossInstances() {
-        let settings = makeSettings()
-        settings.setEnabled(.net, false)
-        settings.setFormat(.cpu, .text)
-
-        let defaults = UserDefaults(suiteName: suiteName)!
-        let reloaded = AppSettings(defaults: defaults)
-        XCTAssertFalse(reloaded.isEnabled(.net))
-        XCTAssertEqual(reloaded.format(.cpu), .text)
-        XCTAssertTrue(reloaded.isEnabled(.cpu)) // 其他模块不受影响
     }
 
     func testRateOverrideRoundTrip() {
@@ -60,7 +41,6 @@ final class AppSettingsTests: XCTestCase {
     // 新四组配置：缺省 = 现行为（默认值钉死）
     func testNewGroupsDefaultsMatchCurrentBehavior() {
         let settings = makeSettings()
-        XCTAssertEqual(settings.moduleOrder, AppSettings.defaultModuleOrder)
         XCTAssertEqual(settings.theme, .system)
         XCTAssertEqual(settings.warningThreshold, 50)
         XCTAssertEqual(settings.criticalThreshold, 80)
@@ -69,73 +49,6 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(settings.idleBatteryInterval, 30)
         XCTAssertEqual(settings.idleThreshold, 300)
         XCTAssertEqual(settings.trayInterval, 15)
-    }
-
-    func testModuleOrderRoundTrip() {
-        let settings = makeSettings()
-        settings.moduleOrder = [.net, .cpu, .probe]
-        let reloaded = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
-        XCTAssertEqual(reloaded.moduleOrder, [.net, .cpu, .probe] + [.ram, .gpu, .load, .disk])
-    }
-
-    // #40：菜单栏显示模式默认单独，写入后新实例读回；非法值回退单独
-    func testBarModeDefaultAndRoundTrip() {
-        let settings = makeSettings()
-        XCTAssertEqual(settings.barMode, .single)
-        settings.barMode = .combined
-        XCTAssertEqual(AppSettings(defaults: UserDefaults(suiteName: suiteName)!).barMode, .combined)
-        settings.defaults.set("bogus", forKey: "tray.barMode")
-        XCTAssertEqual(settings.barMode, .single)
-    }
-
-    // R39a：合并菜单栏 / 合并下拉首次使用 = 单独模式当前「顺序 ∩ 启用」
-    func testCombinedListsMigrateFromSingleModeOnFirstUse() {
-        suiteName = "test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: suiteName)!
-        defaults.set(["probe", "net", "cpu"], forKey: "tray.order")
-        defaults.set(false, forKey: "module.enabled.net")
-        let settings = AppSettings(defaults: defaults)
-        let expected: [AppSettings.Module] = [.probe, .cpu, .ram, .gpu, .load, .disk]
-        XCTAssertEqual(settings.combinedBarModules, expected)
-        XCTAssertEqual(settings.combinedMenuModules, expected)
-    }
-
-    // R39a：迁移后合并两张列表与单独模式互不影响；清空的列表不会被再次迁移
-    func testCombinedListsIndependentOfSingleMode() {
-        let settings = makeSettings()
-        settings.combinedBarModules = [.net, .cpu]
-        settings.combinedMenuModules = []
-        settings.moduleOrder = [.probe, .disk]
-        settings.setEnabled(.net, false)
-        let reloaded = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
-        XCTAssertEqual(reloaded.combinedBarModules, [.net, .cpu])
-        XCTAssertEqual(reloaded.combinedMenuModules, [])
-        reloaded.defaults.set(["ram", "bogus", "ram"], forKey: "combined.menu.modules")
-        XCTAssertEqual(reloaded.combinedMenuModules, [.ram])
-        XCTAssertEqual(reloaded.moduleOrder.prefix(2), [.probe, .disk])
-        XCTAssertFalse(reloaded.isEnabled(.net))
-        XCTAssertTrue(reloaded.isEnabled(.cpu))
-    }
-
-    // R39a：采样集合 = 任一处显示的模块；哪里都不显示的停采
-    func testSampledModulesFollowWhereShown() {
-        let settings = makeSettings()
-        settings.setEnabled(.gpu, false)
-        settings.combinedBarModules = [.cpu]
-        settings.combinedMenuModules = [.net, .cpu]
-        XCTAssertEqual(settings.sampledModules, AppSettings.Module.allCases.filter { $0 != .gpu })
-        settings.barMode = .combined
-        XCTAssertEqual(settings.sampledModules, [.cpu, .net])
-        settings.combinedBarModules = []
-        settings.combinedMenuModules = []
-        XCTAssertEqual(settings.sampledModules, [])
-    }
-
-    // 迁移：缺字段/非法值/重复项不影响读取，缺省项按默认顺序补齐
-    func testModuleOrderMigrationDropsInvalidAndDuplicates() {
-        let settings = makeSettings()
-        settings.defaults.set(["net", "bogus", "net", "cpu"], forKey: "tray.order")
-        XCTAssertEqual(settings.moduleOrder, [.net, .cpu] + [.ram, .gpu, .load, .disk, .probe])
     }
 
     func testThemeAndThresholdsRoundTrip() {
@@ -263,28 +176,8 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(scheduler.tierHint, "常规档 ×8")
     }
 
-    // 每模块主色：默认 nil（跟随主题）、往返持久、置 nil 清除回跟随主题
-    func testModuleColorDefaultNilAndRoundTrip() {
-        let settings = makeSettings()
-        for module in AppSettings.Module.allCases {
-            XCTAssertNil(settings.colorHex(for: module), "\(module) 默认应跟随主题")
-        }
-        settings.setColorHex(0x61afef, for: .net)
-        settings.setColorHex(0xe06c75, for: .disk)
-        let reloaded = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
-        XCTAssertEqual(reloaded.colorHex(for: .net), 0x61afef)
-        XCTAssertEqual(reloaded.colorHex(for: .disk), 0xe06c75)
-        XCTAssertNil(reloaded.colorHex(for: .cpu)) // 其他模块不受影响
-        reloaded.setColorHex(nil, for: .net)
-        let cleared = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
-        XCTAssertNil(cleared.colorHex(for: .net))
-    }
-
-    // 非法主色值回退跟随主题；次序列色深色底偏亮、浅色底偏暗
-    func testModuleColorInvalidAndSecondaryVariant() {
-        let settings = makeSettings()
-        settings.defaults.set("zzzzzz", forKey: "module.color.cpu")
-        XCTAssertNil(settings.colorHex(for: .cpu))
+    // 次序列色深色底偏亮、浅色底偏暗
+    func testSecondaryVariant() {
         let primary = UInt32(0x61afef)
         XCTAssertGreaterThan(ModuleColor.secondaryVariant(of: primary, onDark: true) & 0xff, primary & 0xff)
         XCTAssertLessThan(ModuleColor.secondaryVariant(of: primary, onDark: false) & 0xff, primary & 0xff)

@@ -16,7 +16,7 @@ import Probe
 // （分区 = 该项 dropdown，按存储顺序）；统一调度器驱动读数。
 
 // popover 面板注册表：顺序须与 AppSettings.Module.allCases 一致（按下标取）；
-// 菜单栏顺序取设置 tray.order，与本表顺序无关。
+// 菜单栏内容取 menubar.config，与本表顺序无关。
 struct ModulePanelRegistry {
     static let panels: [AnyView] = [
         AnyView(CPUPanel(store: Shared.cpuStore)),
@@ -47,7 +47,7 @@ enum Shared {
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let scheduler = Shared.scheduler
-    // 状态项按自动保存名索引：单独模式每模块一项，合并模式一项（MenuBarLayout.autosaveName）
+    // 状态项按自动保存名索引：每个菜单栏项一项（MenuBarRender.autosaveName）
     private var statusItems: [String: NSStatusItem] = [:]
     private var itemIDs: [String: UUID] = [:] // 状态项 -> 菜单栏项 id（下拉内容按 id 从 menubar.config 取）
     private var chipViews: [NSView] = []
@@ -736,7 +736,7 @@ struct CombinedPanel: View {
         switch section {
         case .cpuOverview:
             if cpu.sample != nil {
-                curve([cpu.series(window: window).map { ($0.date, $0.percent) }], [color(.cpu, fallback: Theme.accent)], domain: 0...100)
+                curve([cpu.series(window: window).map { ($0.date, $0.percent) }], [Theme.accent], domain: 0...100)
             } else { sampling }
         case .cpuCores:
             if let sample = cpu.sample { coreBars(sample) } else { sampling }
@@ -750,17 +750,17 @@ struct CombinedPanel: View {
             } else { sampling }
         case .gpuOverview:
             if gpu.metrics?.utilizationPercent != nil {
-                curve([gpu.series(window: window).map { ($0.date, $0.utilization) }], [color(.gpu, fallback: Theme.accent)], domain: 0...100)
+                curve([gpu.series(window: window).map { ($0.date, $0.utilization) }], [Theme.accent], domain: 0...100)
                 if let memory = gpu.metrics?.memoryBytes { panelRow("显存估算", String(format: "%.2f GB", MemoryUsage.gigabytes(memory))) }
             } else { sampling }
         case .loadAverage:
             if let sample = load.sample {
-                curve([load.series(window: window).map { ($0.date, $0.load1) }], [color(.load, fallback: Theme.accent)])
+                curve([load.series(window: window).map { ($0.date, $0.load1) }], [Theme.accent])
                 panelRow("1 · 5 · 15 分钟", String(format: "%.2f · %.2f · %.2f", sample.averages.load1, sample.averages.load5, sample.averages.load15))
             } else { sampling }
         case .netRate:
             if let rate = net.sample {
-                let up = color(.net, fallback: Theme.accent), down = color(.net, fallback: Theme.down, secondary: true)
+                let up = Theme.accent, down = Theme.down
                 HStack(alignment: .top, spacing: 0) {
                     rateColumn(networkRate(rate.upBytesPerSecond), up, "上行 ↑")
                     rateColumn(networkRate(rate.downBytesPerSecond), down, "下行 ↓")
@@ -811,10 +811,6 @@ struct CombinedPanel: View {
         sample.totalBytes > 0 ? Double(sample.usage.used) / Double(sample.totalBytes) * 100 : 0
     }
 
-    private func color(_ module: AppSettings.Module, fallback: Color, secondary: Bool = false) -> Color {
-        moduleAccent(UserDefaults.standard.string(forKey: "module.color.\(module.rawValue)") ?? "", fallback: fallback, secondary: secondary)
-    }
-
     private func probeColor(_ status: ProbeStatus?) -> Color {
         let palette = themeMgr.palette
         let hex: UInt32
@@ -859,7 +855,6 @@ func usageBar(_ percent: Double) -> some View {
 
 // 拨测面板：各目标 名称（地址）/ 延迟 / 状态三色。
 struct ProbePanel: View {
-    @AppStorage("module.color.probe") private var colorKey = ""
     @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var store: ProbeStore
 
@@ -900,7 +895,6 @@ struct ProbePanel: View {
 
     private func probeColor(_ status: ProbeStatus?) -> Color {
         let palette = themeMgr.palette
-        if !colorKey.isEmpty { return moduleAccent(colorKey, fallback: Color(hexValue: palette.gray)) }
         switch status {
         case .normal: return Color(hexValue: palette.green)
         case .timeout: return Color(hexValue: palette.yellow)
@@ -990,14 +984,6 @@ func curveWindowLabel(_ window: Int) -> String {
     window == 60 ? "60 秒" : "5 分钟"
 }
 
-// 模块主色（module.color.*）取色入口：nil/非法回退主题色；secondary = 按面板底色明暗派生的次序列色。
-func moduleAccent(_ key: String, fallback: Color, secondary: Bool = false) -> Color {
-    guard key.count == 6, let hex = UInt32(key, radix: 16) else { return fallback }
-    guard secondary else { return Color(hexValue: hex) }
-    let onDark = ModuleColor.luminance(ThemeManager.shared.palette.background) < 0.5
-    return Color(hexValue: ModuleColor.secondaryVariant(of: hex, onDark: onDark))
-}
-
 // 轻量曲线：Canvas 自绘折线 + 首序列填充（替代 SwiftUI Charts，省掉 Charts 框架常驻内存）。
 // domain 缺省时 Y 轴从 0 到数据最大值。
 struct CurveCanvas: View {
@@ -1052,7 +1038,6 @@ struct CurveCanvas: View {
 
 struct CPUPanel: View {
     @ObservedObject private var themeMgr = ThemeManager.shared
-    @AppStorage("module.color.cpu") private var colorKey = ""
     @ObservedObject var store: CPUStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
@@ -1067,7 +1052,7 @@ struct CPUPanel: View {
                 if store.sample != nil {
                     CurveCanvas(
                         series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.percent) }],
-                        colors: [moduleAccent(colorKey, fallback: Theme.accent)],
+                        colors: [Theme.accent],
                         fillFirst: true,
                         domain: 0...100
                     )
@@ -1116,7 +1101,6 @@ private func coreLabel(_ index: Int, _ kind: CoreKind) -> String {
 
 struct RAMPanel: View {
     @ObservedObject private var themeMgr = ThemeManager.shared
-    @AppStorage("module.color.ram") private var colorKey = ""
     @ObservedObject var store: RAMStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
@@ -1144,7 +1128,7 @@ struct RAMPanel: View {
                     blockHeader("历史")
                     CurveCanvas(
                         series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, MemoryUsage.gigabytes($0.usedBytes)) }],
-                        colors: [moduleAccent(colorKey, fallback: Theme.accent)],
+                        colors: [Theme.accent],
                         fillFirst: true,
                         domain: 0...total
                     )
@@ -1165,12 +1149,11 @@ struct RAMPanel: View {
 
 struct NetPanel: View {
     @ObservedObject private var themeMgr = ThemeManager.shared
-    @AppStorage("module.color.net") private var colorKey = ""
     @ObservedObject var store: NetStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
     // 上行主色、下行亮度派生变体（无主色时：One Dark 蓝/青）
-    private var upColor: Color { moduleAccent(colorKey, fallback: Theme.accent) }
-    private var downColor: Color { moduleAccent(colorKey, fallback: Theme.down, secondary: true) }
+    private var upColor: Color { Theme.accent }
+    private var downColor: Color { Theme.down }
 
     var body: some View {
         PanelBlock {
@@ -1215,7 +1198,6 @@ func rateColumn(_ value: String, _ color: Color, _ label: String) -> some View {
 
 struct LoadPanel: View {
     @ObservedObject private var themeMgr = ThemeManager.shared
-    @AppStorage("module.color.load") private var colorKey = ""
     @ObservedObject var store: LoadStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
@@ -1230,7 +1212,7 @@ struct LoadPanel: View {
                 if store.sample != nil {
                     CurveCanvas(
                         series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.load1) }],
-                        colors: [moduleAccent(colorKey, fallback: Theme.accent)],
+                        colors: [Theme.accent],
                         fillFirst: true
                     )
                 } else {
@@ -1252,12 +1234,11 @@ struct LoadPanel: View {
 
 struct DiskPanel: View {
     @ObservedObject private var themeMgr = ThemeManager.shared
-    @AppStorage("module.color.disk") private var colorKey = ""
     @ObservedObject var store: DiskStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
     // 写入主色、读取亮度派生变体（无主色时：One Dark 绿/蓝）
-    private var writeColor: Color { moduleAccent(colorKey, fallback: Theme.write) }
-    private var readColor: Color { moduleAccent(colorKey, fallback: Theme.accent, secondary: true) }
+    private var writeColor: Color { Theme.write }
+    private var readColor: Color { Theme.accent }
 
     var body: some View {
         VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
@@ -1305,7 +1286,6 @@ struct DiskPanel: View {
 
 struct GPUPanel: View {
     @ObservedObject private var themeMgr = ThemeManager.shared
-    @AppStorage("module.color.gpu") private var colorKey = ""
     @ObservedObject var store: GPUStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
@@ -1320,7 +1300,7 @@ struct GPUPanel: View {
                 if store.metrics?.utilizationPercent != nil {
                     CurveCanvas(
                         series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.utilization) }],
-                        colors: [moduleAccent(colorKey, fallback: Theme.accent)],
+                        colors: [Theme.accent],
                         fillFirst: true,
                         domain: 0...100
                     )

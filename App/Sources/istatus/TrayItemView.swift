@@ -114,7 +114,7 @@ final class TrayItemView: NSView {
         NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
-    // 托盘显示色：按本视图（菜单栏）外观 + 显示模式取稿参照底色（合并模式叠 12% 灰），
+    // 托盘显示色：按本视图（菜单栏）外观 + 项内块数取稿参照底色（多块项叠 12% 灰），
     // 不足 minimum（文字 4.6、曲线/色点 3）时保持色相调亮度（面板不走此路径）
     private var menuBarBackground: UInt32 {
         ModuleColor.trayBackground(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
@@ -339,7 +339,7 @@ final class TrayItemView: NSView {
     }
 }
 
-// 合并模式状态项底：12% 灰底（圆角 5）+ 段间 0.5px 竖线（稿 v3 `.tchip.combo` / `.cseg+.cseg`）
+// 多块菜单栏项的状态项底：12% 灰底（圆角 5）+ 段间 0.5px 竖线（稿 v3 `.tchip.combo` / `.cseg+.cseg`）
 final class CombinedChipView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 

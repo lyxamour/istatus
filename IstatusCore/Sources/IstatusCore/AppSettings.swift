@@ -1,92 +1,43 @@
 import Foundation
 
-/// v1 设置全集（spec 第 7 节）：每模块开关/显示格式、采样倍率覆盖、popover 默认曲线窗口。
-/// UserDefaults 持久；读端（菜单栏 title 闭包、调度器）直接读 UserDefaults，写端（SwiftUI @AppStorage）写同 key。
+/// v1 设置全集（spec 第 7 节）：采样倍率覆盖、popover 默认曲线窗口、主题与阈值；菜单栏内容见 menuBarConfig。
+/// UserDefaults 持久；读端（菜单栏、调度器）直接读 UserDefaults，写端（SwiftUI @AppStorage）写同 key。
 public final class AppSettings {
     public enum Module: String, CaseIterable {
         case cpu, ram, net, load, disk, gpu, probe
-    }
-    public enum DisplayFormat: String {
-        case text, graphic
     }
 
     public let defaults: UserDefaults
 
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
-        // 默认值：模块全开、显示迷你图；倍率自适应；曲线窗口 60s
-        var defaultsDict: [String: Any] = [
-            "sampling.rateOverride": "",
-            "popover.curveWindow": 60,
-            "tray.barMode": MenuBarLayout.Mode.single.rawValue,
-        ]
-        for module in Module.allCases {
-            defaultsDict["module.enabled.\(module.rawValue)"] = true
-            defaultsDict["module.format.\(module.rawValue)"] = DisplayFormat.graphic.rawValue
-        }
-        defaults.register(defaults: defaultsDict)
-        // 合并菜单栏 / 合并下拉首次使用：从单独模式当前「顺序 ∩ 启用」初始化并落盘，此后与单独模式互不影响
-        let single = MenuBarLayout.modules(order: moduleOrder, enabled: Module.allCases.filter(isEnabled))
-        for key in [Self.combinedBarKey, Self.combinedMenuKey] where defaults.object(forKey: key) == nil {
-            defaults.set(single.map(\.rawValue), forKey: key)
-        }
+        // 默认值：倍率自适应；曲线窗口 60s
+        defaults.register(defaults: ["sampling.rateOverride": "", "popover.curveWindow": 60])
+        Self.removeLegacyKeys(from: defaults)
         // 菜单栏配置首次使用即落盘默认值，保证项 / 块 id 跨读取稳定
         if defaults.object(forKey: Self.menuBarConfigKey) == nil { menuBarConfig = .makeDefault() }
     }
 
-    static let combinedBarKey = "combined.bar.modules"
-    static let combinedMenuKey = "combined.menu.modules"
-
-    private func modules(forKey key: String) -> [Module] {
-        var result: [Module] = []
-        for name in defaults.stringArray(forKey: key) ?? [] {
-            if let module = Module(rawValue: name), !result.contains(module) { result.append(module) }
+    /// 旧模型（单独 / 合并模式、模块页、旧拨测页，#51 移除）留下的键；升级不迁移，启动时删掉。
+    static let legacyKeys: [String] = {
+        let modules = Module.allCases.map(\.rawValue)
+        let statusItems = (modules + ["combined"]).flatMap {
+            ["NSStatusItem Preferred Position istatus.\($0)", "NSStatusItem Visible istatus.\($0)"]
         }
-        return result
-    }
+        return ["tray.barMode", "tray.order", "combined.bar.modules", "combined.menu.modules", "probe.targets"]
+            + modules.flatMap { ["module.enabled.\($0)", "module.format.\($0)", "module.color.\($0)"] }
+            + statusItems
+    }()
 
-    /// 合并模式菜单栏项里显示的模块（按显示顺序；不在列表里 = 不显示），独立于 tray.order / module.enabled.*
-    public var combinedBarModules: [Module] {
-        get { modules(forKey: Self.combinedBarKey) }
-        set { defaults.set(newValue.map(\.rawValue), forKey: Self.combinedBarKey) }
-    }
-
-    /// 合并模式下拉里显示的分区（按显示顺序；不在列表里 = 隐藏），独立于菜单栏条与单独模式
-    public var combinedMenuModules: [Module] {
-        get { modules(forKey: Self.combinedMenuKey) }
-        set { defaults.set(newValue.map(\.rawValue), forKey: Self.combinedMenuKey) }
-    }
-
-    /// 需要采样的模块：任一处显示即采样（单独模式 = 启用的模块；合并模式 = 合并菜单栏 ∪ 合并下拉），按 allCases 顺序
-    public var sampledModules: [Module] {
-        let shown = barMode == .single ? Module.allCases.filter(isEnabled) : combinedBarModules + combinedMenuModules
-        return Module.allCases.filter(shown.contains)
+    static func removeLegacyKeys(from defaults: UserDefaults) {
+        // 只删存在的键：每次启动都调用，无旧键时不写默认库、不发变更通知
+        for key in legacyKeys where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
     }
 
     public static let shared = AppSettings()
 
     public enum ThemeChoice: String, CaseIterable {
         case system, dark, light, nord
-    }
-
-    public static let defaultModuleOrder: [Module] = [.cpu, .ram, .gpu, .load, .disk, .net, .probe]
-
-    public var moduleOrder: [Module] {
-        get {
-            let saved = defaults.stringArray(forKey: "tray.order") ?? []
-            var result: [Module] = []
-            for name in saved {
-                if let module = Module(rawValue: name), !result.contains(module) { result.append(module) }
-            }
-            return result + Self.defaultModuleOrder.filter { !result.contains($0) }
-        }
-        set { defaults.set(newValue.map(\.rawValue), forKey: "tray.order") }
-    }
-
-    /// 菜单栏显示模式：单独显示（默认）/ 合并为一项
-    public var barMode: MenuBarLayout.Mode {
-        get { MenuBarLayout.Mode(rawValue: defaults.string(forKey: "tray.barMode") ?? "") ?? .single }
-        set { defaults.set(newValue.rawValue, forKey: "tray.barMode") }
     }
 
     public var theme: ThemeChoice {
@@ -105,38 +56,6 @@ public final class AppSettings {
     public var idleBatteryInterval: Int { positive("sampling.idleBattery", fallback: 30) }
     public var idleThreshold: Int { positive("sampling.idleThreshold", fallback: 300) }
     public var trayInterval: Int { positive("tray.interval", fallback: 15) }
-
-    // MARK: 每模块开关
-
-    public func isEnabled(_ module: Module) -> Bool {
-        defaults.bool(forKey: "module.enabled.\(module.rawValue)")
-    }
-    public func setEnabled(_ module: Module, _ enabled: Bool) {
-        defaults.set(enabled, forKey: "module.enabled.\(module.rawValue)")
-    }
-
-    // MARK: 每模块显示格式（文字 / 图形二选一）
-
-    public func format(_ module: Module) -> DisplayFormat {
-        DisplayFormat(rawValue: defaults.string(forKey: "module.format.\(module.rawValue)") ?? "") ?? .text
-    }
-    public func setFormat(_ module: Module, _ format: DisplayFormat) {
-        defaults.set(format.rawValue, forKey: "module.format.\(module.rawValue)")
-    }
-
-    // MARK: 每模块主色（nil = 跟随主题；新键，缺字段即默认）
-
-    public func colorHex(for module: Module) -> UInt32? {
-        guard let raw = defaults.string(forKey: "module.color.\(module.rawValue)") else { return nil }
-        return UInt32(raw, radix: 16)
-    }
-    public func setColorHex(_ hex: UInt32?, for module: Module) {
-        if let hex {
-            defaults.set(String(format: "%06x", hex), forKey: "module.color.\(module.rawValue)")
-        } else {
-            defaults.removeObject(forKey: "module.color.\(module.rawValue)")
-        }
-    }
 
     // MARK: 采样倍率覆盖
 
@@ -187,7 +106,7 @@ public enum ModuleColor {
     }
 
     /// 托盘参照底色（对比度计算用）：取 v3.1 设计稿 progress-v3.md「状态栏字色设计值」表；
-    /// 合并模式的底 = 菜单栏叠 12% 灰（CombinedChipView）。
+    /// 多块菜单栏项的底 = 菜单栏叠 12% 灰（CombinedChipView）。
     public static let menuBarLight = UInt32(0xf4f4f6)
     public static let menuBarDark = UInt32(0x1e1e20)
     public static let combinedLight = UInt32(0xe6e6e8)

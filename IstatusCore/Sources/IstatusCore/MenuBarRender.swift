@@ -31,11 +31,6 @@ public enum MenuBarRender {
         }
     }
 
-    /// 点状态项打开的面板模块：项内块用到的模块，按块顺序去重。
-    public static func modules(of item: MenuBarItem) -> [AppSettings.Module] {
-        item.blocks.map(\.metric.module).reduce(into: []) { if !$0.contains($1) { $0.append($1) } }
-    }
-
     /// 状态项固定自动保存名（⌘ 拖动后系统按此名记住位置）。
     public static func autosaveName(for itemID: UUID) -> String { "istatus.item.\(itemID.uuidString)" }
 

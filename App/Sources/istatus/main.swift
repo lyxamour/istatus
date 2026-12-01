@@ -63,6 +63,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var flyoutHosting: NSHostingController<PopoverRoot>?
     private var flyoutSizeObservation: NSKeyValueObservation?
     private var previousFrontApp: NSRunningApplication?
+    private var outsideClickMonitor: Any?
+    private var appActivationObserver: NSObjectProtocol?
     private var trayTimer: DispatchSourceTimer?
     private var trayInterval = 0
     private var clock: DispatchSourceTimer?
@@ -437,7 +439,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         return NSApp.currentEvent?.window !== panel
     }
 
+    // 菜单栏 App 常不在前台（NSApp.activate 在 macOS 14+ 为协作式激活，可能被拒），transient 收不到其它 App 的
+    // 点击与前台切换，弹窗关不掉；弹出期间全局监听鼠标按下 + 其它 App 激活来补「点外面 / 失焦即关」
+    func popoverDidShow(_ notification: Notification) {
+        guard let popover = notification.object as? NSPopover else { return }
+        removeOutsideObservers()
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { _ in
+            popover.close() // 不走 popoverShouldClose：其 currentEvent 可能是本进程旧事件
+        }
+        appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            if app?.processIdentifier != ProcessInfo.processInfo.processIdentifier { popover.close() }
+        }
+    }
+
+    private func removeOutsideObservers() {
+        if let monitor = outsideClickMonitor { NSEvent.removeMonitor(monitor) }
+        if let observer = appActivationObserver { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        outsideClickMonitor = nil
+        appActivationObserver = nil
+    }
+
     func popoverWillClose(_ notification: Notification) {
+        removeOutsideObservers()
         if (notification.object as? NSPopover) === combinedPopover { closeFlyout() }
         scheduler.setPopoverOpen(false)
     }

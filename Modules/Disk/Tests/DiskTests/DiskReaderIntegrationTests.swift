@@ -36,16 +36,16 @@ final class DiskReaderIntegrationTests: XCTestCase {
                                  "有读数的驱动 \(active.count) 应 ≤ NVMe 盘数 \(nvmeCount)")
     }
 
-    func testTwoSampleYieldsReasonableRate() throws {
+    /// 实际磁盘负载无固定上限（NVMe 可超 1GB/s），只校验读写速率均为有限非负数。
+    func testTwoSampleRatesAreFiniteAndNonNegative() throws {
         let reader = DiskReader()
         XCTAssertNil(try reader.read()) // 首次建立基线
         Thread.sleep(forTimeInterval: 1)
         if let rate = try reader.read() {
-            // 计数回退（盘更换）时 nil 合法；否则速率在 0–1GB/s 护栏内
-            XCTAssertGreaterThanOrEqual(rate.readBytesPerSecond, 0)
-            XCTAssertLessThan(rate.readBytesPerSecond, 1_000_000_000)
-            XCTAssertGreaterThanOrEqual(rate.writeBytesPerSecond, 0)
-            XCTAssertLessThan(rate.writeBytesPerSecond, 1_000_000_000)
+            // 计数回退（盘更换）时 nil 合法
+            for value in [rate.readBytesPerSecond, rate.writeBytesPerSecond] {
+                XCTAssertTrue(value.isFinite && value >= 0, "invalid disk rate \(value)")
+            }
         }
     }
 

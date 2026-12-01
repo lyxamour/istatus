@@ -30,6 +30,8 @@ public final class AppSettings {
         for key in [Self.combinedBarKey, Self.combinedMenuKey] where defaults.object(forKey: key) == nil {
             defaults.set(single.map(\.rawValue), forKey: key)
         }
+        // 菜单栏配置首次使用即落盘默认值，保证项 / 块 id 跨读取稳定
+        if defaults.object(forKey: Self.menuBarConfigKey) == nil { menuBarConfig = .makeDefault() }
     }
 
     static let combinedBarKey = "combined.bar.modules"

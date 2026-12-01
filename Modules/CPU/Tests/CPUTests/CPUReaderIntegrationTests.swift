@@ -18,9 +18,16 @@ final class CPUReaderIntegrationTests: XCTestCase {
         XCTAssertEqual(sample.cores.count, ncpu())
     }
 
-    private func nextSample(after reader: CPUReader) throws -> CPUSample {
+    private func nextSample(after reader: CPUReader, spinning: Bool = false) throws -> CPUSample {
         for _ in 0..<5 {
-            Thread.sleep(forTimeInterval: 0.3)
+            if spinning {
+                // host_statistics is rate-limited for non-platform callers and may return a cached total, making read() nil
+                // while still advancing the core baseline; spin until a sample lands so it always covers busy time.
+                let deadline = Date().addingTimeInterval(0.3)
+                while Date() < deadline {}
+            } else {
+                Thread.sleep(forTimeInterval: 0.3)
+            }
             if let sample = try reader.read() { return sample }
         }
         XCTFail("no sample after 5 polls")
@@ -33,12 +40,8 @@ final class CPUReaderIntegrationTests: XCTestCase {
         var first = try nextSample(after: reader)
         for poll in 0..<10 {
             // An idle CI runner can report 0% on every poll; spin on alternate polls so real tick counters must move.
-            if poll % 2 == 0 {
-                let deadline = Date().addingTimeInterval(0.3)
-                while Date() < deadline {}
-            }
-            let second = try nextSample(after: reader)
-            if first.total != second.total || zip(first.cores, second.cores).contains { $0.percent != $1.percent } {
+            let second = try nextSample(after: reader, spinning: poll % 2 == 0)
+            if first.total != second.total || zip(first.cores, second.cores).contains(where: { $0.percent != $1.percent }) {
                 return
             }
             first = second

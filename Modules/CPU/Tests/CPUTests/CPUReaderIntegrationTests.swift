@@ -31,7 +31,12 @@ final class CPUReaderIntegrationTests: XCTestCase {
         let reader = CPUReader()
         _ = try reader.read() // prime baseline
         var first = try nextSample(after: reader)
-        for _ in 0..<10 {
+        for poll in 0..<10 {
+            // An idle CI runner can report 0% on every poll; spin on alternate polls so real tick counters must move.
+            if poll % 2 == 0 {
+                let deadline = Date().addingTimeInterval(0.3)
+                while Date() < deadline {}
+            }
             let second = try nextSample(after: reader)
             if first.total != second.total || zip(first.cores, second.cores).contains { $0.percent != $1.percent } {
                 return

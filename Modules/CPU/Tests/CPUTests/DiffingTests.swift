@@ -21,4 +21,12 @@ final class DiffingTests: XCTestCase {
         let wrap = CPUTicks(user: UInt32.max, system: 0, idle: 0, nice: 0)
         XCTAssertEqual(CPUTicks(user: 0, system: 0, idle: 1, nice: 0).usage(since: wrap)!, 50, accuracy: 0.001)
     }
+    func testTotalIsSumOfCores() {
+        let cores = [CPUTicks(user: 10, system: 5, idle: 80, nice: 1), CPUTicks(user: 20, system: 2, idle: 70, nice: 0)]
+        XCTAssertEqual(CPUTicks.sum(cores), CPUTicks(user: 30, system: 7, idle: 150, nice: 1))
+        XCTAssertEqual(CPUTicks.sum([]), CPUTicks(user: 0, system: 0, idle: 0, nice: 0))
+        let before = [CPUTicks(user: UInt32.max, system: 0, idle: 0, nice: 0), CPUTicks(user: 0, system: 0, idle: 0, nice: 0)]
+        let after = [CPUTicks(user: 0, system: 0, idle: 1, nice: 0), CPUTicks(user: 0, system: 0, idle: 0, nice: 0)]
+        XCTAssertEqual(CPUTicks.sum(after).usage(since: CPUTicks.sum(before))!, 50, accuracy: 0.001)
+    }
 }

@@ -24,7 +24,7 @@ istatus 是一个 macOS 菜单栏系统监控 app，功能对标 iStat Menus（�
 
 | 模块 | 指标 | 口径与 API |
 |---|---|---|
-| CPU | 总量 | `host_statistics(HOST_CPU_LOAD_INFO)` tick 差分 |
+| CPU | 总量 | 同一次 `host_processor_info(PROCESSOR_CPU_LOAD_INFO)` 各核 tick 之和的差分；不用 `host_statistics(HOST_CPU_LOAD_INFO)`，因其对非平台进程按 flavor 全局限流，超限调用返回缓存旧值 |
 | CPU | 每核 | `host_processor_info(PROCESSOR_CPU_LOAD_INFO)`，结果须 `vm_deallocate` 释放；E/P 核按 `hw.perflevel*` 分色，无法枚举时退化不分色 |
 | 内存 | 已使用 | 应用+联动+已压缩（对齐活动监视器）；`host_statistics64(HOST_VM_INFO64)`，页数 × `vm_page_size` |
 | 网络 | 速率 | 全物理接口 + utun 合计，排除 loopback；上行/下行分开；`getifaddrs` 轮询 |

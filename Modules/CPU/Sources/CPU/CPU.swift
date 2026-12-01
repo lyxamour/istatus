@@ -35,16 +35,6 @@ public final class CPUReader: Reader {
     }
 
     public func read() throws -> CPUSample? {
-        var info = host_cpu_load_info()
-        var count = mach_msg_type_number_t(MemoryLayout<host_cpu_load_info>.size / MemoryLayout<integer_t>.stride)
-        let result = withUnsafeMutablePointer(to: &info) {
-            $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
-                host_statistics(mach_host_self(), HOST_CPU_LOAD_INFO, $0, &count)
-            }
-        }
-        guard result == KERN_SUCCESS else { throw CPUReaderError.systemCall(result) }
-        let total = CPUTicks(user: info.cpu_ticks.0, system: info.cpu_ticks.1, idle: info.cpu_ticks.2, nice: info.cpu_ticks.3)
-
         var processorCount: natural_t = 0
         var buffer: processor_info_array_t?
         var bufferCount: mach_msg_type_number_t = 0
@@ -55,6 +45,8 @@ public final class CPUReader: Reader {
             let offset = index * Int(CPU_STATE_MAX)
             return CPUTicks(user: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_USER)]), system: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_SYSTEM)]), idle: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_IDLE)]), nice: UInt32(bitPattern: buffer[offset + Int(CPU_STATE_NICE)]))
         }
+        // Total from the same snapshot as cores: host_statistics is rate-limited and may return a stale cached value.
+        let total = CPUTicks.sum(cores)
         defer { previousTotal = total; previousCores = cores }
         guard let previousTotal, let previousCores, previousCores.count == cores.count,
               let usage = total.usage(since: previousTotal) else { return nil }

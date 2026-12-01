@@ -24,4 +24,20 @@ final class StatusBarUITests: XCTestCase {
     func testCombinedModeHasOneStatusItem() {
         XCTAssertEqual(statusItemCount(mode: "combined"), 1)
     }
+
+    // #37：从面板齿轮打开设置窗口，侧栏 9 页（通用、调度、7 个模块页）都在
+    func testSettingsWindowHasNinePages() {
+        let app = XCUIApplication()
+        app.launchArguments = ["-tray.barMode", "single"]
+        app.launch()
+        XCTAssertTrue(app.statusItems.firstMatch.waitForExistence(timeout: 15), "菜单栏状态项应存在")
+        app.statusItems.firstMatch.click()
+        let open = app.buttons["设置…（⌘,）"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "面板应有设置入口")
+        open.click()
+        for page in ["general", "schedule", "cpu", "ram", "gpu", "load", "disk", "net", "probe"] {
+            XCTAssertTrue(app.buttons["settings.page.\(page)"].waitForExistence(timeout: 5), "设置侧栏缺少 \(page) 页")
+        }
+        app.terminate()
+    }
 }

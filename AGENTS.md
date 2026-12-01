@@ -10,6 +10,10 @@ Issues live in this repo's GitHub Issues (`lyxamour/istatus`), accessed with the
 
 The five canonical triage roles; label strings in `docs/agents/triage-labels.md`.
 
+### Host, UI tests, CI
+
+Before changing host state to make a test pass, running UI tests, or editing `.github/workflows/`, read `.claude/rules/host-and-ci-gotchas.md`.
+
 ### Domain docs
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.

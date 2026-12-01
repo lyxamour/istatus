@@ -578,13 +578,16 @@ struct GeneralPage: View {
             Text(choice.displayName).font(.system(size: 12, weight: selected ? .semibold : .regular))
                 .foregroundStyle(selected ? Palette.text : Palette.sub)
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text("CPU")
-                    Spacer()
-                    Text("23%").foregroundStyle(Color(hexValue: p.text))
+                // 非当前的侧卡隐藏数字行（#38 票面），只留色块
+                if selected {
+                    HStack {
+                        Text("CPU")
+                        Spacer()
+                        Text("23%").foregroundStyle(Color(hexValue: p.text))
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color(hexValue: p.secondary))
                 }
-                .font(.system(size: 11))
-                .foregroundStyle(Color(hexValue: p.secondary))
                 HStack(spacing: 3) {
                     ForEach([p.accent, p.green, p.yellow, p.red, p.cyan, p.background], id: \.self) { hex in
                         RoundedRectangle(cornerRadius: 3).fill(Color(hexValue: hex)).frame(height: 12)

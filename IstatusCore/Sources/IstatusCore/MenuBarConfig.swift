@@ -87,6 +87,24 @@ public enum DropdownSection: String, Codable, CaseIterable {
     public static func first(of module: AppSettings.Module) -> DropdownSection? {
         allCases.first { $0.module == module }
     }
+
+    /// 下拉分区标题（同设置原型 menu-settings.html）。
+    public var title: String {
+        switch self {
+        case .cpuOverview: return "CPU 概览"
+        case .cpuCores: return "CPU 每核"
+        case .cpuProcesses: return "CPU 进程排行"
+        case .gpuOverview: return "GPU"
+        case .memOverview: return "内存"
+        case .memProcesses: return "内存 进程排行"
+        case .diskSpace: return "磁盘 容量"
+        case .diskIO: return "磁盘 读写"
+        case .netRate: return "网络"
+        case .netInterfaces: return "网络 接口"
+        case .loadAverage: return "负载"
+        case .probeList: return "拨测"
+        }
+    }
 }
 
 /// 展示块：菜单栏项里的一个指标显示单元。
@@ -127,6 +145,11 @@ public struct MenuBarItem: Codable, Identifiable, Equatable {
         blocks = metrics.map { DisplayBlock(metric: $0) }
         let used = Set(metrics.map(\.module))
         dropdown = DropdownSection.allCases.filter { used.contains($0.module) && $0 == .first(of: $0.module) }
+    }
+
+    /// 下拉「拨测」分区列出的目标 = 本项拨测展示块自带的目标，按块顺序。
+    public var probeTargets: [ProbeTarget] {
+        blocks.compactMap(\.probe)
     }
 }
 

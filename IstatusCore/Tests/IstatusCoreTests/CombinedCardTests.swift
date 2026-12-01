@@ -3,35 +3,55 @@ import CoreGraphics
 @testable import IstatusCore
 
 final class CombinedCardTests: XCTestCase {
-    private let all = AppSettings.Module.allCases
+    private let all = DropdownSection.allCases
 
-    func testSectionsFollowMenuModules() {
-        var card = CombinedCard(sections: [.net, .cpu])
-        XCTAssertEqual(card.sections, [.net, .cpu])
-        card.setSections([.cpu, .ram, .net])
-        XCTAssertEqual(card.sections, [.cpu, .ram, .net])
+    // 分区 = 菜单栏项 dropdown 的分区，按存储顺序（不按模块 / 目录顺序重排），同模块多个分区各自成区
+    func testSectionsFollowItemDropdownOrder() {
+        var item = MenuBarItem(metrics: [.cpuUsage, .netBoth])
+        item.dropdown = [.netRate, .cpuCores, .probeList, .cpuOverview]
+        var card = CombinedCard(sections: item.dropdown)
+        XCTAssertEqual(card.sections, [.netRate, .cpuCores, .probeList, .cpuOverview])
+        card.setSections([.loadAverage, .netRate])
+        XCTAssertEqual(card.sections, [.loadAverage, .netRate])
     }
 
-    // 点分区标题展开完整卡，再点同一标题收起；不在下拉里的模块不响应
+    // 重复分区只留首次出现的位置；空列表合法（下拉显示占位提示）
+    func testDuplicateSectionsKeepFirstPosition() {
+        XCTAssertEqual(CombinedCard(sections: [.diskIO, .cpuOverview, .diskIO, .cpuOverview]).sections, [.diskIO, .cpuOverview])
+        var card = CombinedCard(sections: [.cpuOverview])
+        card.setSections([.memOverview, .cpuOverview, .memOverview])
+        XCTAssertEqual(card.sections, [.memOverview, .cpuOverview])
+        XCTAssertEqual(CombinedCard(sections: []).sections, [])
+    }
+
+    // 点分区标题展开完整卡，再点同一标题收起；不在下拉里的分区不响应
     func testToggleOpensAndClosesFlyout() {
-        var card = CombinedCard(sections: [.cpu, .ram, .net])
-        card.toggle(.ram)
-        XCTAssertEqual(card.expanded, .ram)
-        card.toggle(.net)
-        XCTAssertEqual(card.expanded, .net)
-        card.toggle(.net)
+        var card = CombinedCard(sections: [.cpuOverview, .cpuCores, .memOverview])
+        card.toggle(.memOverview)
+        XCTAssertEqual(card.expanded, .memOverview)
+        card.toggle(.cpuCores)
+        XCTAssertEqual(card.expanded?.module, .cpu)
+        card.toggle(.cpuCores)
         XCTAssertNil(card.expanded)
-        card.toggle(.gpu)
+        card.toggle(.gpuOverview)
         XCTAssertNil(card.expanded)
     }
 
     func testHidingExpandedSectionCollapses() {
         var card = CombinedCard(sections: all)
-        card.toggle(.probe)
-        card.setSections([.cpu, .probe])
-        XCTAssertEqual(card.expanded, .probe)
-        card.setSections([.cpu])
+        card.toggle(.probeList)
+        card.setSections([.cpuOverview, .probeList])
+        XCTAssertEqual(card.expanded, .probeList)
+        card.setSections([.cpuOverview])
         XCTAssertNil(card.expanded)
+    }
+
+    // 拨测分区列出本项拨测展示块自带的目标，按块顺序；其它块不贡献目标
+    func testProbeSectionListsItemProbeBlockTargets() {
+        var item = MenuBarItem(metrics: [.probeRTT, .cpuUsage, .probeRTT])
+        item.blocks[2].probe?.host = "example.com"
+        XCTAssertEqual(item.probeTargets.map(\.host), [ProbeTarget.defaultTargets[0].host, "example.com"])
+        XCTAssertEqual(MenuBarItem(metrics: [.cpuUsage]).probeTargets, [])
     }
 
     /// 子卡片顶边 = 分区顶边（差 0px），放在卡片右侧 8px；负的 top（分区滚出顶边）夹到卡片顶

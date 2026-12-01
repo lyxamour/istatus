@@ -1,29 +1,35 @@
 import CoreGraphics
 import Foundation
 
-/// 合并下拉（R39c，iStat 式单列分区）：按合并下拉设置排的分区、点分区标题展开的子卡片，以及子卡片定位。
+/// 菜单栏项下拉（#48，iStat 式单列分区）：分区 = 该菜单栏项 dropdown 的分区按存储顺序、点分区标题展开的子卡片，以及子卡片定位。
 public struct CombinedCard: Equatable {
     // 子卡片与合并卡片的水平间距（稿 `.combo-wrap` gap 8）
     public static let flyoutGap = 8.0
 
-    public private(set) var sections: [AppSettings.Module]
-    /// 展开子卡片的模块；nil = 收起
-    public private(set) var expanded: AppSettings.Module?
+    public private(set) var sections: [DropdownSection]
+    /// 展开子卡片的分区（子卡片 = 该分区所属模块的完整卡片）；nil = 收起
+    public private(set) var expanded: DropdownSection?
 
-    public init(sections: [AppSettings.Module] = []) {
-        self.sections = sections
+    public init(sections: [DropdownSection] = []) {
+        self.sections = Self.unique(sections)
     }
 
-    /// 合并下拉分区增减：展开的模块被隐藏则收起子卡片。
-    public mutating func setSections(_ newSections: [AppSettings.Module]) {
-        sections = newSections
-        if let module = expanded, !newSections.contains(module) { expanded = nil }
+    /// 分区增减 / 换序：展开的分区被移除则收起子卡片。
+    public mutating func setSections(_ newSections: [DropdownSection]) {
+        sections = Self.unique(newSections)
+        if let section = expanded, !sections.contains(section) { expanded = nil }
     }
 
-    /// 点分区标题：展开该模块完整卡片；再点同一标题收起。
-    public mutating func toggle(_ module: AppSettings.Module) {
-        guard sections.contains(module) else { return }
-        expanded = expanded == module ? nil : module
+    /// 点分区标题：展开该分区所属模块的完整卡片；再点同一标题收起。
+    public mutating func toggle(_ section: DropdownSection) {
+        guard sections.contains(section) else { return }
+        expanded = expanded == section ? nil : section
+    }
+
+    // 手写 / 旧版 JSON 可能含重复分区：保留首次出现，顺序不变（视图按分区做 id，须唯一）
+    private static func unique(_ sections: [DropdownSection]) -> [DropdownSection] {
+        var seen = Set<DropdownSection>()
+        return sections.filter { seen.insert($0).inserted }
     }
 
     /// 子卡片窗口位置（屏幕坐标、左下原点）：顶边与分区顶边对齐（top = 分区顶距卡片顶，负值夹到 0），默认放卡片右侧；

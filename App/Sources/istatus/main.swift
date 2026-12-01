@@ -315,75 +315,125 @@ final class TierMonitor: ObservableObject {
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 }
 
-// 面板顶部档位提示：快档 1s/10s（popover 打开）/ 常规 ×5 / 省电·电池 ×5 / 空闲 ×15/×30。
-struct TierHint: View {
+// 面板底行（稿 `.r.tier`）：左档位提示（快档 1s/10s / 常规 ×5 / 省电·电池 ×5 / 空闲 ×15/×30），右曲线窗口。
+struct PanelFooter: View {
     @StateObject private var monitor = TierMonitor()
-
-    var body: some View {
-        Text(monitor.hint)
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-    }
-}
-
-// 曲线窗口切换：60 秒 / 5 分钟两档，写入 popover.curveWindow。
-struct CurveWindowToggle: View {
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
     var body: some View {
-        Picker("曲线窗口", selection: $curveWindow) {
-            Text("60 秒").tag(60)
-            Text("5 分钟").tag(300)
+        HStack {
+            Text(monitor.hint)
+            Spacer()
+            Text("曲线 \(curveWindowLabel(curveWindow))")
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
-        .controlSize(.mini)
-        .frame(width: 110)
+        .font(.system(size: PanelMetrics.headerFontSize).monospacedDigit())
+        .foregroundStyle(Theme.secondary)
+        .frame(minHeight: 20)
+        .padding(.horizontal, PanelMetrics.blockPaddingHorizontal)
     }
 }
 
-// 每项一个 popover：只渲染当前模块 + 设置齿轮入口，宽度收窄到 ~300pt。
+// 区块头 ⋮ 菜单（稿 `kebabClick`）：曲线窗口 60 秒 / 5 分钟、设置、检查更新，替代原顶部分段控件与底部齿轮。
+struct PanelKebab: View {
+    @AppStorage("popover.curveWindow") private var curveWindow = 60
+
+    var body: some View {
+        Menu {
+            Picker("曲线窗口", selection: $curveWindow) {
+                Text("60 秒").tag(60)
+                Text("5 分钟").tag(300)
+            }
+            .pickerStyle(.inline)
+            Divider()
+            Button("设置…（⌘,）") { SettingsWindowOpener.open() }
+            #if canImport(Sparkle)
+            if AppUpdater.isAvailable {
+                Button("检查更新…") { AppUpdater.checkForUpdates() }
+            }
+            #endif
+        } label: {
+            Image(systemName: "ellipsis")
+                .rotationEffect(.degrees(90))
+                .foregroundStyle(Theme.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 18, height: 20)
+        .help("更多")
+    }
+}
+
+// 区块容器（稿 `.blk`）：圆角 8、0.5px 内描边、内边距 8 / 12。
+struct PanelBlock<Content: View>: View {
+    private let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius)
+        VStack(alignment: .leading, spacing: 4) { content }
+            .padding(.vertical, PanelMetrics.blockPaddingVertical)
+            .padding(.horizontal, PanelMetrics.blockPaddingHorizontal)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(shape.fill(Theme.block))
+            .overlay(shape.strokeBorder(Theme.line, lineWidth: PanelMetrics.blockStroke))
+    }
+}
+
+// 区块头（稿 `.bh`）：[⋮] 标题 12px 加字距 … 右侧内容。
+func blockHeader<Right: View>(_ title: String, kebab: Bool = false, @ViewBuilder right: () -> Right) -> some View {
+    HStack(spacing: 6) {
+        if kebab { PanelKebab().padding(.leading, -5) }
+        Text(title)
+            .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
+            .tracking(PanelMetrics.headerTracking)
+            .foregroundStyle(Theme.secondary)
+        Spacer()
+        right()
+    }
+    .frame(minHeight: 20)
+}
+
+func blockHeader(_ title: String, kebab: Bool = false) -> some View {
+    blockHeader(title, kebab: kebab) { EmptyView() }
+}
+
+// 区块头大数字（稿 `.bh b`）：24 / 细体 / 字距 -.02em，颜色由调用方传阈值色。
+func bigNumber(_ text: String, _ color: Color) -> some View {
+    Text(text)
+        .font(.system(size: PanelMetrics.bigNumberFontSize, weight: .light).monospacedDigit())
+        .tracking(PanelMetrics.bigNumberTracking)
+        .foregroundStyle(color)
+}
+
+// 正文行（稿 `.r`）：13px 标签 … 右对齐值。
+func panelRow(_ label: String, _ value: String, valueColor: Color? = nil) -> some View {
+    HStack {
+        Text(label).foregroundStyle(Theme.text)
+        Spacer()
+        Text(value).foregroundStyle(valueColor ?? Theme.text)
+    }
+    .font(.system(size: PanelMetrics.rowFontSize).monospacedDigit())
+}
+
+// 每项一个 popover：卡片 300 宽、内边距 8，区块纵向间距 8，底行档位 + 曲线窗口。
 struct PopoverRoot: View {
     @ObservedObject private var themeMgr = ThemeManager.shared
     let module: AppSettings.Module
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                TierHint()
-                Spacer()
-                CurveWindowToggle()
-            }
-            .padding(.top, 12)
-            .padding(.horizontal, 16)
+        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
             ModulePanelRegistry.panel(for: module)
-                .padding(16)
-                .frame(width: 300, alignment: .topLeading)
-                .background(Theme.background)
-            HStack {
-                Spacer()
-                #if canImport(Sparkle)
-                if AppUpdater.isAvailable {
-                    Button {
-                        AppUpdater.checkForUpdates()
-                    } label: {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("检查更新")
-                }
-                #endif
-                Button {
-                    SettingsWindowOpener.open()
-                } label: {
-                    Image(systemName: "gearshape")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .help("设置（⌘,）")
-                .padding(.trailing, 12)
-                .padding(.bottom, 8)
+            PanelFooter()
+        }
+        .padding(PanelMetrics.cardPadding)
+        .frame(width: PanelMetrics.cardWidth, alignment: .topLeading)
+        .background(Theme.background)
+        .overlay {
+            // 浅色面板外圈 18% 黑（q3：单独、合并都用）
+            if themeMgr.palette.isLight {
+                RoundedRectangle(cornerRadius: PanelMetrics.cardCornerRadius)
+                    .strokeBorder(Color.black.opacity(PanelMetrics.lightOutlineOpacity), lineWidth: PanelMetrics.blockStroke)
             }
         }
     }
@@ -404,21 +454,19 @@ struct ProbePanel: View {
     @ObservedObject private var book = ProbeTargetBook.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                sectionTitle("拨测")
-                Spacer()
+        PanelBlock {
+            blockHeader("拨测", kebab: true) {
                 Text("\(book.targets.count) 个目标")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: PanelMetrics.headerFontSize))
+                    .foregroundStyle(Theme.secondary)
             }
             ForEach(book.targets) { target in
                 probeRow(target)
             }
             if book.targets.isEmpty {
                 Text("无拨测目标，在设置（⌘,）中添加。")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: PanelMetrics.headerFontSize))
+                    .foregroundStyle(Theme.secondary)
             }
         }
     }
@@ -426,14 +474,17 @@ struct ProbePanel: View {
     private func probeRow(_ target: ProbeTarget) -> some View {
         let status = store.results[target.id]
         let rate = store.samples?.successRate(targetID: target.id)
-        return HStack {
-            Circle().fill(probeColor(status)).frame(width: 6, height: 6)
-            Text("\(target.proto.displayName) \(target.displayAddress)").font(.caption)
+        return HStack(spacing: 6) {
+            Circle().fill(probeColor(status)).frame(width: 8, height: 8)
+            Text("\(target.proto.displayName) \(target.displayAddress)")
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .truncationMode(.tail)
             Spacer()
             Text(probeText(status, rate: rate))
-                .font(.caption.monospacedDigit())
                 .foregroundStyle(probeColor(status))
         }
+        .font(.system(size: PanelMetrics.rowFontSize).monospacedDigit())
     }
 
     private func probeColor(_ status: ProbeStatus?) -> Color {
@@ -462,13 +513,6 @@ struct ProbePanel: View {
 }
 
 // E/P 通过条形图下标标签区分（P/E），条形颜色统一走 usagePalette 比例着色。
-
-// 分组标题小字，弱于大数字。
-func sectionTitle(_ name: String) -> some View {
-    Text(name)
-        .font(.system(size: 11, weight: .semibold))
-        .foregroundStyle(Theme.sectionTitle)
-}
 
 extension UsagePalette {
     var color: Color { Color(red: red, green: green, blue: blue) }
@@ -526,7 +570,6 @@ private enum Theme {
     static var accent: Color { Color(paletteHex: ThemeManager.shared.palette.accent) }
     static var down: Color { Color(paletteHex: ThemeManager.shared.palette.cyan) }
     static var write: Color { Color(paletteHex: ThemeManager.shared.palette.green) }
-    static var sectionTitle: Color { Color(paletteHex: ThemeManager.shared.palette.gray) }
     static var track: Color { Color(paletteHex: ThemeManager.shared.palette.track) }
     static var background: Color { Color(paletteHex: ThemeManager.shared.palette.background) }
     static var block: Color { Color(paletteHex: ThemeManager.shared.palette.block) }
@@ -610,45 +653,47 @@ struct CPUPanel: View {
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                sectionTitle("CPU")
-                Spacer()
-                if let sample = store.sample {
-                    Text("\(sample.total, format: .number.precision(.fractionLength(0)))%")
-                        .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(usageTint(sample.total).color)
-                }
-            }
-            .padding(.bottom, 4)
-            if let sample = store.sample {
-                CurveCanvas(
-                    series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.percent) }],
-                    colors: [moduleAccent(colorKey, fallback: Theme.accent)],
-                    fillFirst: true,
-                    domain: 0...100
-                )
-
-                // 每核条形图：高度按占比填充，颜色按比例着色
-                HStack(spacing: 2) {
-                    ForEach(Array(sample.cores.enumerated()), id: \.offset) { index, core in
-                        VStack(spacing: 1) {
-                            ZStack(alignment: .bottom) {
-                                Capsule().fill(Theme.track)
-                                Capsule()
-                                    .fill(usageTint(core.percent).color)
-                                    .frame(height: max(2, 30 * core.percent / 100))
-                            }
-                            .frame(height: 30)
-                            Text(coreLabel(index, core.kind))
-                                .font(.system(size: 7))
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity)
+        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
+            PanelBlock {
+                blockHeader("CPU", kebab: true) {
+                    if let sample = store.sample {
+                        bigNumber("\(Int(sample.total.rounded()))%", usageTint(sample.total).color)
                     }
                 }
-            } else {
-                Text("采样中…").foregroundStyle(.secondary)
+                if store.sample != nil {
+                    CurveCanvas(
+                        series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.percent) }],
+                        colors: [moduleAccent(colorKey, fallback: Theme.accent)],
+                        fillFirst: true,
+                        domain: 0...100
+                    )
+                } else {
+                    Text("采样中…").foregroundStyle(Theme.secondary)
+                }
+            }
+            if let sample = store.sample {
+                // 每核条形图：高度按占比填充，颜色按比例着色
+                PanelBlock {
+                    HStack(spacing: 2) {
+                        ForEach(Array(sample.cores.enumerated()), id: \.offset) { index, core in
+                            VStack(spacing: 1) {
+                                ZStack(alignment: .bottom) {
+                                    Capsule().fill(Theme.track)
+                                    Capsule()
+                                        .fill(usageTint(core.percent).color)
+                                        .frame(height: max(2, 30 * core.percent / 100))
+                                }
+                                .frame(height: 30)
+                                Text(coreLabel(index, core.kind))
+                                    .font(.system(size: 7))
+                                    .foregroundStyle(Theme.secondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+                    panelRow("\(sample.cores.count) 个核心",
+                             "最高 \(Int((sample.cores.map(\.percent).max() ?? 0).rounded()))%")
+                }
             }
         }
     }
@@ -674,53 +719,45 @@ struct RAMPanel: View {
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                sectionTitle("内存")
-                Spacer()
-                if let sample = store.sample {
-                    Text("\(MemoryUsage.gigabytes(sample.usage.used), format: .number.precision(.fractionLength(1))) GB")
-                        .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(usageTint(ratio(sample)).color)
+        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
+            PanelBlock {
+                blockHeader("内存", kebab: true) {
+                    if let sample = store.sample {
+                        bigNumber("\(gb(sample.usage.used)) GB", usageTint(ratio(sample)).color)
+                    }
+                }
+                if store.sample == nil {
+                    Text("采样中…").foregroundStyle(Theme.secondary)
                 }
             }
-            .padding(.bottom, 4)
             if let sample = store.sample {
                 let total = MemoryUsage.gigabytes(sample.totalBytes)
-                CurveCanvas(
-                    series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, MemoryUsage.gigabytes($0.usedBytes)) }],
-                    colors: [moduleAccent(colorKey, fallback: Theme.accent)],
-                    fillFirst: true,
-                    domain: 0...total
-                )
-
-                VStack(alignment: .leading, spacing: 4) {
-                    detailRow("应用内存", sample.usage.application, total: total)
-                    detailRow("联动内存", sample.usage.wired, total: total)
-                    detailRow("已压缩", sample.usage.compressed, total: total)
+                PanelBlock {
+                    panelRow("应用内存", "\(gb(sample.usage.application)) GB")
+                    panelRow("联动内存", "\(gb(sample.usage.wired)) GB")
+                    panelRow("已压缩", "\(gb(sample.usage.compressed)) GB")
+                    panelRow("总内存", "\(String(format: "%.0f", total)) GB")
                 }
-                Text("总内存 \(String(format: "%.0f", total)) GB")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("采样中…").foregroundStyle(.secondary)
+                PanelBlock {
+                    blockHeader("历史")
+                    CurveCanvas(
+                        series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, MemoryUsage.gigabytes($0.usedBytes)) }],
+                        colors: [moduleAccent(colorKey, fallback: Theme.accent)],
+                        fillFirst: true,
+                        domain: 0...total
+                    )
+                }
             }
         }
+    }
+
+    private func gb(_ bytes: UInt64) -> String {
+        String(format: "%.1f", MemoryUsage.gigabytes(bytes))
     }
 
     // 比例 = 已使用 / 总内存
     private func ratio(_ sample: RAMSample) -> Double {
         MemoryUsage.gigabytes(sample.usage.used) / MemoryUsage.gigabytes(sample.totalBytes) * 100
-    }
-
-    private func detailRow(_ label: String, _ bytes: UInt64, total: Double) -> some View {
-        HStack {
-            Text(label).font(.caption)
-            Spacer()
-            Text("\(MemoryUsage.gigabytes(bytes), format: .number.precision(.fractionLength(1))) GB")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
-        }
     }
 }
 
@@ -734,19 +771,14 @@ struct NetPanel: View {
     private var downColor: Color { moduleAccent(colorKey, fallback: Theme.down, secondary: true) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                sectionTitle("网络")
-                Spacer()
-                if let rate = store.sample {
-                    VStack(alignment: .trailing) {
-                        Text("↑ " + networkRate(rate.upBytesPerSecond)).foregroundStyle(upColor)
-                        Text("↓ " + networkRate(rate.downBytesPerSecond)).foregroundStyle(downColor)
-                    }
-                    .font(.system(size: 16, weight: .medium).monospacedDigit())
+        PanelBlock {
+            blockHeader("网络", kebab: true)
+            if let rate = store.sample {
+                // 稿 `.two`：上行 / 下行两列大数字 + 图例
+                HStack(alignment: .top, spacing: 0) {
+                    rateColumn(networkRate(rate.upBytesPerSecond), upColor, "上行 ↑")
+                    rateColumn(networkRate(rate.downBytesPerSecond), downColor, "下行 ↓")
                 }
-            }
-            if store.sample != nil {
                 CurveCanvas(
                     series: [
                         store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.up) },
@@ -754,24 +786,29 @@ struct NetPanel: View {
                     ],
                     colors: [upColor, downColor]
                 )
-                HStack(spacing: 12) {
-                    legendDot(upColor, "上行")
-                    legendDot(downColor, "下行")
-                    Spacer()
-                    Text(curveWindowLabel(curveWindow)).font(.caption2).foregroundStyle(.secondary)
-                }
             } else {
-                Text("采样中…").foregroundStyle(.secondary)
+                Text("采样中…").foregroundStyle(Theme.secondary)
             }
         }
     }
+}
 
-    private func legendDot(_ color: Color, _ label: String) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(label).font(.caption).foregroundStyle(.secondary)
+// 两列速率（稿 `.two`，网络 / 磁盘共用）：22 细体数字居中 + 色点标签。
+func rateColumn(_ value: String, _ color: Color, _ label: String) -> some View {
+    VStack(spacing: 2) {
+        Text(value)
+            .font(.system(size: PanelMetrics.rateNumberFontSize, weight: .light).monospacedDigit())
+            .foregroundStyle(Theme.text)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+        HStack(spacing: 5) {
+            Circle().fill(color).frame(width: 8, height: 8)
+            Text(label)
+                .font(.system(size: PanelMetrics.headerFontSize))
+                .foregroundStyle(Theme.secondary)
         }
     }
+    .frame(maxWidth: .infinity)
 }
 
 struct LoadPanel: View {
@@ -781,46 +818,32 @@ struct LoadPanel: View {
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                sectionTitle("负载")
-                Spacer()
-                if let sample = store.sample {
-                    Text("\(sample.averages.load1, format: .number.precision(.fractionLength(2)))")
-                        .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(usageTint(sample.usagePercent).color)
+        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
+            PanelBlock {
+                blockHeader("负载", kebab: true) {
+                    if let sample = store.sample {
+                        bigNumber(String(format: "%.2f", sample.averages.load1), usageTint(sample.usagePercent).color)
+                    }
+                }
+                if store.sample != nil {
+                    CurveCanvas(
+                        series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.load1) }],
+                        colors: [moduleAccent(colorKey, fallback: Theme.accent)],
+                        fillFirst: true
+                    )
+                } else {
+                    Text("采样中…").foregroundStyle(Theme.secondary)
                 }
             }
-            .padding(.bottom, 4)
             if let sample = store.sample {
                 let tint = usageTint(sample.usagePercent).color
-                CurveCanvas(
-                    series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.load1) }],
-                    colors: [moduleAccent(colorKey, fallback: Theme.accent)],
-                    fillFirst: true
-                )
-
-                VStack(alignment: .leading, spacing: 4) {
-                    avgRow("1 分钟", sample.averages.load1, tint)
-                    avgRow("5 分钟", sample.averages.load5, tint)
-                    avgRow("15 分钟", sample.averages.load15, tint)
+                PanelBlock {
+                    panelRow("1 分钟", String(format: "%.2f", sample.averages.load1), valueColor: tint)
+                    panelRow("5 分钟", String(format: "%.2f", sample.averages.load5), valueColor: tint)
+                    panelRow("15 分钟", String(format: "%.2f", sample.averages.load15), valueColor: tint)
+                    panelRow("\(sample.cores) 核 · 比例", "\(Int(sample.usagePercent.rounded()))%", valueColor: tint)
                 }
-                Text("\(sample.cores) 核 · 比例 \(sample.usagePercent, format: .number.precision(.fractionLength(0)))%")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("采样中…").foregroundStyle(.secondary)
             }
-        }
-    }
-
-    private func avgRow(_ label: String, _ value: Double, _ tint: Color) -> some View {
-        HStack {
-            Text(label).font(.caption)
-            Spacer()
-            Text("\(value, format: .number.precision(.fractionLength(2)))")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(tint)
         }
     }
 }
@@ -835,66 +858,53 @@ struct DiskPanel: View {
     private var readColor: Color { moduleAccent(colorKey, fallback: Theme.accent, secondary: true) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                sectionTitle("磁盘")
-                Spacer()
+        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
+            PanelBlock {
+                blockHeader("磁盘", kebab: true) {
+                    if let capacity = store.capacity {
+                        bigNumber("\(gb(capacity.usedBytes)) GB", usageTint(capacity.usagePercent).color)
+                    }
+                }
                 if let capacity = store.capacity {
-                    Text("\(MemoryUsage.gigabytes(capacity.usedBytes), format: .number.precision(.fractionLength(1))) GB")
-                        .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(usageTint(capacity.usagePercent).color)
+                    let percent = capacity.usagePercent
+                    // 容量进度条：宽度按使用率填充，颜色按比例着色
+                    GeometryReader { geo in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(Theme.track)
+                            Capsule().fill(usageTint(percent).color).frame(width: geo.size.width * percent / 100)
+                        }
+                    }
+                    .frame(height: 8)
+                    Text("已用 \(String(format: "%.0f", percent))% · 可用 \(gb(capacity.availableBytes)) GB / 总 \(String(format: "%.0f", MemoryUsage.gigabytes(capacity.totalBytes))) GB")
+                        .font(.system(size: PanelMetrics.headerFontSize))
+                        .foregroundStyle(Theme.secondary)
+                } else {
+                    Text("采样中…").foregroundStyle(Theme.secondary)
                 }
             }
-            .padding(.bottom, 4)
-            if let capacity = store.capacity {
-                let percent = capacity.usagePercent
-                let tint = usageTint(percent).color
-
-                // 容量进度条：宽度按使用率填充，颜色按比例着色
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Theme.track)
-                        Capsule().fill(tint).frame(width: geo.size.width * percent / 100)
-                    }
-                }
-                .frame(height: 8)
-
-                Text("已用 \(String(format: "%.0f", percent))% · 可用 \(MemoryUsage.gigabytes(capacity.availableBytes), format: .number.precision(.fractionLength(1))) GB / 总 \(String(format: "%.0f", MemoryUsage.gigabytes(capacity.totalBytes))) GB")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                if let rate = store.rate {
+            if store.capacity != nil, let rate = store.rate {
+                PanelBlock {
                     // 十进制 MB/s
-                    Text("↑ \(rate.writeBytesPerSecond / 1_000_000, format: .number.precision(.fractionLength(1))) ↓ \(rate.readBytesPerSecond / 1_000_000, format: .number.precision(.fractionLength(1))) MB/s")
-                        .font(.system(size: 22, weight: .semibold).monospacedDigit())
-                }
-
-                if !store.history.isEmpty {
-                    CurveCanvas(
-                        series: [
-                            store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.write) },
-                            store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.read) },
-                        ],
-                        colors: [writeColor, readColor]
-                    )
-                    HStack(spacing: 12) {
-                        legendDot(writeColor, "写入")
-                        legendDot(readColor, "读取")
-                        Spacer()
-                        Text(curveWindowLabel(curveWindow)).font(.caption2).foregroundStyle(.secondary)
+                    HStack(alignment: .top, spacing: 0) {
+                        rateColumn(String(format: "%.1f MB/s", rate.readBytesPerSecond / 1_000_000), readColor, "读取")
+                        rateColumn(String(format: "%.1f MB/s", rate.writeBytesPerSecond / 1_000_000), writeColor, "写入")
+                    }
+                    if !store.history.isEmpty {
+                        CurveCanvas(
+                            series: [
+                                store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.write) },
+                                store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.read) },
+                            ],
+                            colors: [writeColor, readColor]
+                        )
                     }
                 }
-            } else {
-                Text("采样中…").foregroundStyle(.secondary)
             }
         }
     }
 
-    private func legendDot(_ color: Color, _ label: String) -> some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(label).font(.caption).foregroundStyle(.secondary)
-        }
+    private func gb(_ bytes: UInt64) -> String {
+        String(format: "%.1f", MemoryUsage.gigabytes(bytes))
     }
 }
 
@@ -905,42 +915,31 @@ struct GPUPanel: View {
     @AppStorage("popover.curveWindow") private var curveWindow = 60
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                sectionTitle("GPU")
-                Spacer()
-                if let utilization = store.metrics?.utilizationPercent {
-                    Text("\(utilization, format: .number.precision(.fractionLength(0)))%")
-                        .font(.system(size: 28, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(usageTint(utilization).color)
+        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
+            PanelBlock {
+                blockHeader("GPU", kebab: true) {
+                    if let utilization = store.metrics?.utilizationPercent {
+                        bigNumber("\(Int(utilization.rounded()))%", usageTint(utilization).color)
+                    }
                 }
-            }
-            .padding(.bottom, 4)
-            if let utilization = store.metrics?.utilizationPercent {
-                CurveCanvas(
-                    series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.utilization) }],
-                    colors: [moduleAccent(colorKey, fallback: Theme.accent)],
-                    fillFirst: true,
-                    domain: 0...100
-                )
-                HStack {
-                    Spacer()
-                    Text(curveWindowLabel(curveWindow)).font(.caption2).foregroundStyle(.secondary)
+                if store.metrics?.utilizationPercent != nil {
+                    CurveCanvas(
+                        series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.utilization) }],
+                        colors: [moduleAccent(colorKey, fallback: Theme.accent)],
+                        fillFirst: true,
+                        domain: 0...100
+                    )
+                } else {
+                    Text("采样中…").foregroundStyle(Theme.secondary)
                 }
-            } else {
-                Text("采样中…").foregroundStyle(.secondary)
             }
             if let memory = store.metrics?.memoryBytes {
-                HStack {
-                    Text("显存估算").font(.caption)
-                    Spacer()
-                    Text("\(MemoryUsage.gigabytes(memory), format: .number.precision(.fractionLength(2))) GB")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
+                PanelBlock {
+                    panelRow("显存估算", String(format: "%.2f GB", MemoryUsage.gigabytes(memory)))
+                    Text("Apple Silicon GPU 占用系统内存近似值")
+                        .font(.system(size: PanelMetrics.headerFontSize))
+                        .foregroundStyle(Theme.secondary)
                 }
-                Text("Apple Silicon GPU 占用系统内存近似值")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
         }
     }

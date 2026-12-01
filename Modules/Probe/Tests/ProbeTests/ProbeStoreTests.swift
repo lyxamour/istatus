@@ -38,8 +38,20 @@ final class ProbeStoreTests: XCTestCase {
         store.onChange = nil
     }
 
+    private var suiteName = ""
+
+    override func tearDown() {
+        if !suiteName.isEmpty {
+            UserDefaults.standard.removePersistentDomain(forName: suiteName)
+            // 套件名是临时目录下的绝对路径，plist 写在 <suiteName>.plist 而不进 ~/Library/Preferences：
+            // cfprefsd 在 tearDown 删文件之后还会异步写回空 plist，删文件本身挡不住堆积
+            try? FileManager.default.removeItem(atPath: suiteName + ".plist")
+        }
+    }
+
     func testProbedTargetsDeriveFromConfigBlocks() {
-        let suite = UserDefaults(suiteName: "probe-store-\(UUID().uuidString)")!
+        suiteName = NSTemporaryDirectory() + "probe-store-\(UUID().uuidString)"
+        let suite = UserDefaults(suiteName: suiteName)!
         let settings = AppSettings(defaults: suite)
         var config = MenuBarConfig(items: [])
         let first = config.addItem(metric: .cpuUsage)

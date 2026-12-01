@@ -1,103 +1,237 @@
 import XCTest
 
-// UI 自动化第一组：启动 app 断言菜单栏状态项数。
-// 注：NSStatusBarButton 的 accessibility identifier 不透出到 XCUITest statusItems 查询，
-// 故按数量断言，单模块定位留给后续手动验证。
-// 显示模式、7 个模块启用状态与合并菜单栏 / 下拉列表经启动参数（NSArgumentDomain）覆盖，不读也不改用户设置
-// （合并列表也给值，App 启动时就不会做首次迁移写入）。
+// UI 自动化：菜单栏按 menubar.config 渲染（#47 / #48）与菜单栏设置页（#50）。
+// 每个测试经启动参数把 menubar.config 交给 app：-istatus.defaultsSuite 让 app 改用测试专用套件（每次启动清空），
+// -istatus.uitest.menubarConfig 是该套件的初始 menubar.config。不读也不写用户自己的设置。
+// 测试运行器在沙盒里，读不到 app 的套件，编辑结果只按界面（设置页预览、菜单栏状态项与下拉）断言。
+// 注：NSStatusBarButton 的 accessibility identifier 不透出到 XCUITest statusItems 查询，菜单栏只按数量断言。
 final class StatusBarUITests: XCTestCase {
-    private static let modules = ["cpu", "ram", "net", "load", "disk", "gpu", "probe"]
+    // MARK: 配置与启动
 
-    private func launchApp(mode: String, combinedMenu: [String] = modules) -> XCUIApplication {
+    /// 固定 id：状态项 autosave 名随项 id，固定后不会在默认库里每跑一次留一批新键。
+    private static func id(_ n: Int) -> String { String(format: "00000000-0000-0000-0000-%012d", n) }
+
+    private static func block(_ n: Int, _ metric: String, label: String, probe: [String: Any]? = nil) -> [String: Any] {
+        var block: [String: Any] = ["id": id(n), "metric": metric, "form": "text", "label": label, "width": 0, "fontSize": 11]
+        if let probe { block["probe"] = probe }
+        return block
+    }
+
+    private static func item(_ n: Int, blocks: [[String: Any]], dropdown: [String]) -> [String: Any] {
+        ["id": id(n), "blocks": blocks, "dropdown": dropdown]
+    }
+
+    private static let cpu = block(101, "cpu.usage", label: "CPU")
+    private static let mem = block(102, "mem.usage", label: "MEM")
+    private static let net = block(103, "net.both", label: "NET")
+    // 拨测块指向本机回环，测试不向外网发包
+    private static let ping = block(104, "probe.rtt", label: "PING",
+                                    probe: ["id": id(201), "host": "127.0.0.1", "proto": "tcp", "port": 9, "intervalSeconds": 30, "timeoutSeconds": 1])
+    private static let cpuOnly = [item(1, blocks: [cpu], dropdown: ["cpu.overview"])]
+
+    private func launchApp(items: [[String: Any]], openSettings: Bool = false) -> XCUIApplication {
+        let json = try! JSONSerialization.data(withJSONObject: ["items": items])
+        // 参数域按属性列表解析：<十六进制> 即 Data
+        let data = "<" + json.map { String(format: "%02x", $0) }.joined() + ">"
         let app = XCUIApplication()
-        let modules = Self.modules
-        app.launchArguments = ["-tray.barMode", mode, "-settings.skipOnLaunch", "YES",
-                               "-combined.bar.modules", "(\(modules.joined(separator: ",")))",
-                               "-combined.menu.modules", "(\(combinedMenu.joined(separator: ",")))"]
-            + modules.flatMap { ["-module.enabled.\($0)", "YES"] }
+        app.launchArguments = ["-istatus.defaultsSuite", "com.istatus.app.uitest", "-istatus.uitest.menubarConfig", data]
+            + (openSettings ? [] : ["-settings.skipOnLaunch", "YES"])
         app.launch()
-        XCTAssertTrue(app.statusItems.firstMatch.waitForExistence(timeout: 15), "菜单栏状态项应存在")
+        if !items.isEmpty {
+            XCTAssertTrue(app.statusItems.firstMatch.waitForExistence(timeout: 15), "菜单栏状态项应存在")
+        }
         return app
     }
 
-    private func statusItemCount(mode: String) -> Int {
-        let app = launchApp(mode: mode)
-        let count = app.statusItems.count
-        app.terminate()
-        return count
+    private func waitCount(_ query: XCUIElementQuery, _ count: Int, _ message: String) {
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == \(count)"), object: query)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 5), .completed, message)
     }
 
-    // #40：单独模式每个启用模块一项（启动参数让 7 模块全开）
-    func testStatusBarItemsExist() {
-        XCTAssertEqual(statusItemCount(mode: "single"), 7)
+    private func waitGone(_ element: XCUIElement, _ message: String) {
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 5), .completed, message)
     }
 
-    // #40：合并模式只有一项
-    func testCombinedModeHasOneStatusItem() {
-        XCTAssertEqual(statusItemCount(mode: "combined"), 1)
+    private func element(_ app: XCUIApplication, _ id: String) -> XCUIElement {
+        app.descendants(matching: .any)[id].firstMatch
     }
 
-    // #37 / R39b：从面板 ⋮「更多」菜单打开设置窗口，侧栏 10 页（通用、调度、7 个模块页、合并）都在
-    func testSettingsWindowHasTenPagesIncludingCombined() {
-        let app = launchApp(mode: "single")
+    /// 点第一个状态项打开它的下拉，断言出现 / 不出现的分区，再点一次收起。
+    private func checkMenuBarDropdown(_ app: XCUIApplication, shows: [String], hides: [String] = [], _ message: String) {
         app.statusItems.firstMatch.click()
-        let more = app.descendants(matching: .any)["panel.more"].firstMatch
-        XCTAssertTrue(more.waitForExistence(timeout: 5), "面板应有 ⋮ 更多菜单")
-        more.click()
-        let open = app.menuItems["设置…（⌘,）"]
-        XCTAssertTrue(open.waitForExistence(timeout: 5), "更多菜单应有设置入口")
-        open.click()
-        for page in ["general", "schedule", "cpu", "ram", "gpu", "load", "disk", "net", "probe", "combined"] {
-            XCTAssertTrue(app.buttons["settings.page.\(page)"].waitForExistence(timeout: 5), "设置侧栏缺少 \(page) 页")
+        for section in shows {
+            XCTAssertTrue(element(app, "combined.section.\(section)").waitForExistence(timeout: 5), "\(message)：下拉应有 \(section)")
         }
-        app.buttons["settings.page.combined"].click()
-        for id in ["settings.combined.enabled", "settings.combined.bar", "settings.combined.menu"] {
-            XCTAssertTrue(app.descendants(matching: .any)[id].waitForExistence(timeout: 5), "合并页缺少 \(id)")
+        for section in hides {
+            XCTAssertFalse(element(app, "combined.section.\(section)").exists, "\(message)：下拉不应有 \(section)")
         }
+        app.statusItems.firstMatch.click()
+        waitGone(element(app, "panel.more"), "\(message)：再点状态项应收起下拉")
+    }
+
+    // MARK: 菜单栏与下拉
+
+    // #47：每个菜单栏项一个状态项
+    func testStatusItemsFollowMenuBarConfig() {
+        let app = launchApp(items: [
+            Self.item(1, blocks: [Self.cpu], dropdown: ["cpu.overview"]),
+            Self.item(2, blocks: [Self.mem], dropdown: ["mem.overview"]),
+            Self.item(3, blocks: [Self.net], dropdown: ["net.rate"]),
+        ])
+        waitCount(app.statusItems, 3, "三个菜单栏项应有三个状态项")
         app.terminate()
     }
 
-    // R39c：合并下拉按合并页「下拉」顺序单列显示分区，隐藏的分区不出现；点分区标题在旁边展开该模块完整卡片
-    func testCombinedMenuShowsSectionsInConfiguredOrder() {
-        let order = ["net", "cpu", "probe"]
-        let app = launchApp(mode: "combined", combinedMenu: order)
+    // #48：下拉按该项 dropdown 顺序单列显示分区，未启用的分区不出现；点分区标题在旁边展开该模块完整卡片
+    func testDropdownShowsSectionsInConfiguredOrder() {
+        let order = ["net.rate", "cpu.overview", "probe.list"]
+        let app = launchApp(items: [Self.item(1, blocks: [Self.cpu, Self.net, Self.ping], dropdown: order)])
         app.statusItems.firstMatch.click()
-        let sections = order.map { app.descendants(matching: .any)["combined.section.\($0)"].firstMatch }
-        XCTAssertTrue(sections[0].waitForExistence(timeout: 5), "合并下拉应有网络分区")
+        let sections = order.map { element(app, "combined.section.\($0)") }
+        XCTAssertTrue(sections[0].waitForExistence(timeout: 5), "下拉应有网络分区")
         let tops = sections.map(\.frame.minY)
-        print("R39 combined sections:", zip(order, tops).map { "\($0)@\(Int($1))" }.joined(separator: " "))
         XCTAssertEqual(tops, tops.sorted(), "分区应自上而下按 \(order) 排列")
         XCTAssertEqual(Set(tops).count, order.count)
-        for hidden in Set(Self.modules).subtracting(order) {
-            XCTAssertFalse(app.descendants(matching: .any)["combined.section.\(hidden)"].exists, "隐藏的 \(hidden) 分区不应出现")
+        for hidden in ["cpu.cores", "mem.overview", "net.ifaces"] {
+            XCTAssertFalse(element(app, "combined.section.\(hidden)").exists, "未启用的 \(hidden) 分区不应出现")
         }
         let more = app.descendants(matching: .any).matching(identifier: "panel.more")
-        XCTAssertEqual(more.count, 1, "只有合并下拉底行的 ⋮")
+        XCTAssertEqual(more.count, 1, "只有下拉底行的 ⋮")
         sections[1].click()
-        let flyout = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count == 2"), object: more)
-        XCTAssertEqual(XCTWaiter().wait(for: [flyout], timeout: 5), .completed, "点 CPU 分区标题应展开 CPU 完整卡片（带 ⋮）")
+        waitCount(more, 2, "点 CPU 分区标题应展开 CPU 完整卡片（带 ⋮）")
         app.terminate()
     }
 
-    // R39d：istatus 不在前台、弹窗开着时再点状态项，弹窗应关闭（不能先关后开）
+    // R39d：istatus 不在前台、下拉开着时再点状态项，下拉应关闭（不能先关后开）；单块、多块菜单栏项都测
     func testStatusItemClickClosesPopoverWhenNotFrontmost() {
-        for mode in ["single", "combined"] {
-            let app = launchApp(mode: mode)
+        let configs = [
+            ("单块", Self.cpuOnly),
+            ("多块", [Self.item(2, blocks: [Self.cpu, Self.mem, Self.ping], dropdown: ["cpu.overview", "mem.overview", "probe.list"])]),
+        ]
+        for (name, items) in configs {
+            let app = launchApp(items: items)
             let frame = app.statusItems.firstMatch.frame
             // XCUIElement.click 会先激活目标 App；改用前台 Finder 的屏幕坐标点状态项，模拟用户在别的 App 里直接点
             let finder = XCUIApplication(bundleIdentifier: "com.apple.finder")
             finder.activate()
             let item = finder.coordinate(withNormalizedOffset: .zero)
                 .withOffset(CGVector(dx: frame.midX - finder.frame.minX, dy: frame.midY - finder.frame.minY))
-            let more = app.descendants(matching: .any)["panel.more"].firstMatch
+            let more = element(app, "panel.more")
             item.click()
-            XCTAssertTrue(more.waitForExistence(timeout: 5), "\(mode)：首次点击应弹出面板")
+            XCTAssertTrue(more.waitForExistence(timeout: 5), "\(name)：首次点击应弹出下拉")
             item.click()
             let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: more)
-            XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 3), .completed, "\(mode)：再次点击应关闭面板")
+            XCTAssertEqual(XCTWaiter().wait(for: [closed], timeout: 3), .completed, "\(name)：再次点击应关闭下拉")
             Thread.sleep(forTimeInterval: 1) // 先关后开的重开发生在鼠标抬起之后，留出时间
-            XCTAssertFalse(more.exists, "\(mode)：面板关闭后不应被重新打开")
+            XCTAssertFalse(more.exists, "\(name)：下拉关闭后不应被重新打开")
             app.terminate()
         }
+    }
+
+    // MARK: 设置窗口与菜单栏设置页
+
+    // #51：从下拉 ⋮ 菜单打开设置窗口，侧栏三页（菜单栏、通用、调度），默认打开菜单栏页
+    func testSettingsWindowHasThreePagesAndOpensOnMenuBar() {
+        let app = launchApp(items: Self.cpuOnly)
+        app.statusItems.firstMatch.click()
+        let more = element(app, "panel.more")
+        XCTAssertTrue(more.waitForExistence(timeout: 5), "下拉应有 ⋮ 更多菜单")
+        more.click()
+        let open = app.menuItems["设置…（⌘,）"]
+        XCTAssertTrue(open.waitForExistence(timeout: 5), "更多菜单应有设置入口")
+        open.click()
+        for page in ["menubar", "general", "schedule"] {
+            XCTAssertTrue(app.buttons["settings.page.\(page)"].waitForExistence(timeout: 5), "设置侧栏缺少 \(page) 页")
+        }
+        XCTAssertTrue(element(app, "menubar.strip").waitForExistence(timeout: 5), "设置窗口应打开在菜单栏页")
+        XCTAssertFalse(app.buttons["settings.page.combined"].exists, "合并页已移除")
+        app.terminate()
+    }
+
+    // #50：预览条末尾 + 先选指标再建项；新项同时出现在预览条和菜单栏
+    func testAddItemViaMetricMenu() {
+        let app = launchApp(items: Self.cpuOnly, openSettings: true)
+        let add = element(app, "menubar.addItem")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "预览条应有添加菜单栏项的 +")
+        add.click()
+        let metric = app.menuItems["内存占用"]
+        XCTAssertTrue(metric.waitForExistence(timeout: 5), "+ 应弹出指标菜单")
+        metric.click()
+        XCTAssertTrue(element(app, "menubar.item.1").waitForExistence(timeout: 5), "预览条应出现第二个菜单栏项")
+        waitCount(app.statusItems, 2, "菜单栏应跟随出现第二个状态项")
+        app.terminate()
+    }
+
+    // #50：项内 + 加展示块（下拉随之开该模块分区）；点展示块弹出系统浮层（NSPopover，带箭头），改文案、移除展示块
+    func testAddEditAndRemoveBlock() {
+        let app = launchApp(items: Self.cpuOnly, openSettings: true)
+        let add = element(app, "menubar.item.0.addBlock")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "菜单栏项应有添加展示块的 +")
+        add.click()
+        let metric = app.menuItems["1 分钟负载"]
+        XCTAssertTrue(metric.waitForExistence(timeout: 5), "+ 应弹出指标菜单")
+        metric.click()
+        let added = element(app, "menubar.item.0.block.1")
+        XCTAssertTrue(added.waitForExistence(timeout: 5), "项内应出现第二个展示块")
+        checkMenuBarDropdown(app, shows: ["cpu.overview", "load.avg"], "加负载块后")
+
+        added.click()
+        XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "展示块设置应是系统浮层（带箭头）")
+        for id in ["menubar.block.metric", "menubar.block.form", "menubar.block.color.0", "menubar.block.width", "menubar.block.fontSize", "menubar.block.remove"] {
+            XCTAssertTrue(element(app, id).exists, "浮层缺少 \(id)")
+        }
+        let label = element(app, "menubar.block.label")
+        XCTAssertTrue(label.exists, "浮层缺少文案输入框")
+        // 双击选中原文案（单个词 LOAD），输入即替换
+        label.doubleClick()
+        label.typeText("UI")
+        // 关掉再打开：输入框读回的是配置里保存的文案
+        app.typeKey(.escape, modifierFlags: [])
+        waitGone(app.popovers.firstMatch, "Esc 应关闭浮层")
+        added.click()
+        XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "再点展示块应重新弹出浮层")
+        XCTAssertEqual(element(app, "menubar.block.label").value as? String, "UI", "文案改动应写入配置")
+
+        element(app, "menubar.block.remove").click()
+        waitGone(added, "移除后展示块应从预览条消失")
+        XCTAssertTrue(element(app, "menubar.item.0.block.0").exists, "CPU 块应保留")
+        waitCount(app.statusItems, 1, "菜单栏项仍在")
+        app.terminate()
+    }
+
+    // #50：悬停下拉预览出现分区开关；开一个未启用的分区、关一个已启用的分区，菜单栏下拉跟随
+    func testDropdownTogglesAppearOnHover() {
+        let app = launchApp(items: Self.cpuOnly, openSettings: true)
+        let dropdown = element(app, "menubar.dropdown")
+        XCTAssertTrue(dropdown.waitForExistence(timeout: 10), "应有下拉预览")
+        XCTAssertFalse(element(app, "menubar.dropdown.toggle.cpu.cores").exists, "未悬停时不显示开关")
+        // 先点预览条空白处让设置窗口成为主窗口：非主窗口里的第一下点击可能只激活窗口、不拨动开关
+        element(app, "menubar.strip").click()
+        dropdown.hover()
+        let cores = element(app, "menubar.dropdown.toggle.cpu.cores")
+        XCTAssertTrue(cores.waitForExistence(timeout: 5), "悬停后应显示未启用分区的开关")
+        cores.click()
+        element(app, "menubar.dropdown.toggle.cpu.overview").click()
+        // 移开鼠标开关隐藏；再悬停，开关状态读回保存的配置
+        element(app, "menubar.strip").hover()
+        waitGone(element(app, "menubar.dropdown.toggle.cpu.cores"), "移开鼠标后开关应隐藏")
+        dropdown.hover()
+        XCTAssertTrue(cores.waitForExistence(timeout: 5), "再悬停应显示开关")
+        XCTAssertEqual(cores.value as? Int, 1, "CPU 每核应已启用")
+        XCTAssertEqual(element(app, "menubar.dropdown.toggle.cpu.overview").value as? Int, 0, "CPU 概览应已关闭")
+        checkMenuBarDropdown(app, shows: ["cpu.cores"], hides: ["cpu.overview"], "切换分区后")
+        app.terminate()
+    }
+
+    // #50：移除唯一的菜单栏项 → 设置页显示空态，菜单栏没有 istatus 的状态项
+    func testRemoveItemShowsEmptyState() {
+        let app = launchApp(items: Self.cpuOnly, openSettings: true)
+        let remove = element(app, "menubar.selected.remove")
+        XCTAssertTrue(remove.waitForExistence(timeout: 10), "选中项卡片应有移除项")
+        remove.click()
+        XCTAssertTrue(element(app, "menubar.empty").waitForExistence(timeout: 5), "移除唯一项后应显示空态")
+        waitCount(app.statusItems, 0, "菜单栏应没有 istatus 的状态项")
+        app.terminate()
     }
 }

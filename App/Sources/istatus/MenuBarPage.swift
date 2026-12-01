@@ -98,9 +98,10 @@ struct MenuBarPage: View {
                 selectedItem = id
             } label: {
                 Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
-                    .frame(width: 18, height: 18)
-                    .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
             }
+            // 虚线框加在 Menu 外层：borderlessButton 菜单的 label 只保留文字 / 图像，加在 label 上的描边不画
+            .frame(width: 18, height: 18)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color.secondary, style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
             .accessibilityIdentifier("menubar.addItem")
             Text(Date.now.formatted(.dateTime.month().day().weekday().hour().minute()))
                 .font(.system(size: 12, weight: .medium)).monospacedDigit()
@@ -127,9 +128,9 @@ struct MenuBarPage: View {
                 model.edit { $0.addBlock(metric: metric, to: item.id) }
             } label: {
                 Image(systemName: "plus").font(.system(size: 9, weight: .semibold))
-                    .frame(width: 14, height: 14)
-                    .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
             }
+            .frame(width: 14, height: 14)
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
             .accessibilityIdentifier("menubar.item.\(index).addBlock")
         }
         .padding(.horizontal, 4)
@@ -150,7 +151,7 @@ struct MenuBarPage: View {
     }
 
     private func blockChip(_ block: DisplayBlock, item: MenuBarItem, itemIndex: Int, blockIndex: Int) -> some View {
-        let tint = block.colorHex.map { Color(hexValue: $0) } ?? Color.primary
+        let tint = block.colorHex.map { Color(hexValue: $0) } ?? usageColor(block.metric.sampleUsage)
         let editing = editingBlock == block.id
         return Button {
             selectedItem = item.id
@@ -251,10 +252,11 @@ struct MenuBarPage: View {
                 Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(.secondary)
                     .opacity(enabled ? 1 : 0)
             }
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(section.title).font(.system(size: 11)).foregroundStyle(.secondary)
-                Capsule().fill(Color.secondary.opacity(0.25)).frame(height: 3)
+                sectionSample(section)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             if dropdownHover {
                 Toggle("显示\(section.title)", isOn: Binding(get: { enabled }, set: { on in
                     model.edit { $0.setSection(section, enabled: on, in: item.id) }
@@ -280,6 +282,44 @@ struct MenuBarPage: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel(section.title)
         .accessibilityIdentifier("menubar.dropdown.section.\(section.rawValue)")
+    }
+
+    /// 分区示例内容（同原型 secBody）：一行示例读数 + 按用量着色的柱 / 每核小柱 / 曲线。
+    @ViewBuilder private func sectionSample(_ section: DropdownSection) -> some View {
+        Text(section.sampleRow).font(.system(size: 12)).lineLimit(1)
+        switch section {
+        case .cpuOverview: usageBar(23)
+        case .gpuOverview: usageBar(8)
+        case .memOverview: usageBar(61)
+        case .diskSpace: usageBar(47)
+        case .cpuCores:
+            HStack(spacing: 4) { ForEach([40, 12, 65, 8, 20, 5, 33, 11], id: \.self) { usageBar($0).frame(width: 22) } }
+        case .diskIO: sampleSparkline(color: Color(hexValue: 0x61afef))
+        case .netRate: sampleSparkline(color: Color(hexValue: 0x56b6c2))
+        default: EmptyView()
+        }
+    }
+
+    private func usageBar(_ percent: Int) -> some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.secondary.opacity(0.25))
+                Capsule().fill(usageColor(percent)).frame(width: geo.size.width * CGFloat(percent) / 100)
+            }
+        }
+        .frame(height: 6)
+    }
+
+    private func sampleSparkline(color: Color) -> some View {
+        let points: [CGFloat] = [0.3, 0.55, 0.4, 0.7, 0.2, 0.5, 0.65, 0.45, 0.8, 0.35, 0.6, 0.4]
+        return Path { path in
+            for (i, y) in points.enumerated() {
+                let p = CGPoint(x: CGFloat(i) * 120 / CGFloat(points.count - 1), y: 16 * (1 - y))
+                i == 0 ? path.move(to: p) : path.addLine(to: p)
+            }
+        }
+        .stroke(color, lineWidth: 1.3)
+        .frame(width: 120, height: 16)
     }
 
     // MARK: 选中项卡片
@@ -313,6 +353,11 @@ struct MenuBarPage: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
+}
+
+/// 用量配色（同原型 colorOf）：<50 绿、<80 黄、其余红。
+private func usageColor(_ percent: Int) -> Color {
+    Color(hexValue: percent < 50 ? 0x98c379 : percent < 80 ? 0xe5c07b : 0xe06c75)
 }
 
 /// 「+」指标菜单：按模块分组，选中指标后才建项 / 加块。
@@ -533,6 +578,42 @@ extension Metric {
         case .netBoth: return "↑120K ↓2.4M"
         case .loadOne: return "2.15"
         case .probeRTT: return "18ms"
+        }
+    }
+
+    /// 示例读数的用量（0…100），只用于预览配色（同原型 METRICS.val）。
+    var sampleUsage: Int {
+        switch self {
+        case .cpuUsage: return 23
+        case .gpuUsage: return 8
+        case .memUsage: return 61
+        case .memPressure: return 30
+        case .diskUsage: return 48
+        case .diskIO: return 20
+        case .netDown, .netBoth: return 40
+        case .netUp: return 10
+        case .loadOne: return 45
+        case .probeRTT: return 18
+        }
+    }
+}
+
+extension DropdownSection {
+    /// 下拉预览的示例行（设置页不接实时数据，同原型 secBody）。
+    var sampleRow: String {
+        switch self {
+        case .cpuOverview: return "用户 15% · 系统 8% · 空闲 77%"
+        case .cpuCores: return "8 核"
+        case .cpuProcesses: return "Xcode 31% · Safari 12% · WindowServer 6%"
+        case .gpuOverview: return "渲染 8% · 显存 1.2 GB"
+        case .memOverview: return "已用 19.5 / 32 GB · 压力 正常"
+        case .memProcesses: return "Xcode 4.1 GB · Chrome 2.3 GB · Slack 0.9 GB"
+        case .diskSpace: return "Macintosh HD 470 / 1000 GB"
+        case .diskIO: return "读 12 MB/s · 写 3 MB/s"
+        case .netRate: return "↑ 120 KB/s · ↓ 2.4 MB/s"
+        case .netInterfaces: return "Wi-Fi 192.168.1.23 · utun3 10.8.0.2"
+        case .loadAverage: return "1.82 · 1.64 · 1.40"
+        case .probeList: return "1.1.1.1 icmp 18 ms · git.corp tcp:22 42 ms"
         }
     }
 }

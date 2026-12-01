@@ -5,7 +5,7 @@ final class AppSettingsTests: XCTestCase {
     private var suiteName: String = ""
 
     private func makeSettings() -> AppSettings {
-        suiteName = "test-\(UUID().uuidString)"
+        suiteName = NSTemporaryDirectory() + "test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         return AppSettings(defaults: defaults)
@@ -14,6 +14,9 @@ final class AppSettingsTests: XCTestCase {
     override func tearDown() {
         if !suiteName.isEmpty {
             UserDefaults.standard.removePersistentDomain(forName: suiteName)
+            // 套件名是临时目录下的绝对路径，plist 写在 <suiteName>.plist 而不进 ~/Library/Preferences：
+            // cfprefsd 在 tearDown 删文件之后还会异步写回空 plist，删文件本身挡不住堆积
+            try? FileManager.default.removeItem(atPath: suiteName + ".plist")
         }
     }
 

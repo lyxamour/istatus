@@ -5,7 +5,7 @@ final class MenuBarConfigTests: XCTestCase {
     private var suiteName: String = ""
 
     private func makeSettings() -> AppSettings {
-        suiteName = "test-\(UUID().uuidString)"
+        suiteName = NSTemporaryDirectory() + "test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defaults.removePersistentDomain(forName: suiteName)
         return AppSettings(defaults: defaults)
@@ -14,10 +14,9 @@ final class MenuBarConfigTests: XCTestCase {
     override func tearDown() {
         if !suiteName.isEmpty {
             UserDefaults.standard.removePersistentDomain(forName: suiteName)
-            // removePersistentDomain 留下空 plist；删文件，避免每次测试在 ~/Library/Preferences 堆积
-            let plist = FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Preferences/\(suiteName).plist")
-            try? FileManager.default.removeItem(at: plist)
+            // 套件名是临时目录下的绝对路径，plist 写在 <suiteName>.plist 而不进 ~/Library/Preferences：
+            // cfprefsd 在 tearDown 删文件之后还会异步写回空 plist，删文件本身挡不住堆积
+            try? FileManager.default.removeItem(atPath: suiteName + ".plist")
         }
     }
 
@@ -33,7 +32,7 @@ final class MenuBarConfigTests: XCTestCase {
 
     // #51：升级不迁移旧设置；旧模型的键在启动时删掉，其余键保留
     func testUpgradeRemovesOldKeysWithoutMigrating() {
-        suiteName = "test-\(UUID().uuidString)"
+        suiteName = NSTemporaryDirectory() + "test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         let old: [String: Any] = [
             "tray.barMode": "combined", "tray.order": ["probe", "net"],

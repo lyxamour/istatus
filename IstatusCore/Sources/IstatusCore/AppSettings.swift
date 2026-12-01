@@ -34,7 +34,23 @@ public final class AppSettings {
         for key in legacyKeys where defaults.object(forKey: key) != nil { defaults.removeObject(forKey: key) }
     }
 
-    public static let shared = AppSettings()
+    /// UI 测试经启动参数 -istatus.defaultsSuite <套件名> 改用测试专用套件（每次启动清空），不读写用户自己的设置；
+    /// -istatus.uitest.menubarConfig <JSON Data> 是该套件的初始 menubar.config。
+    /// 不直接传 -menubar.config：参数域优先于写入，设置页的编辑会被读回的参数值盖掉；测试运行器在沙盒里，写不到 app 的套件。
+    /// 仅调试版生效，发布版忽略这两个参数。
+    public static let shared: AppSettings = {
+        #if DEBUG
+        let standard = UserDefaults.standard
+        guard let name = standard.string(forKey: "istatus.defaultsSuite"), let suite = UserDefaults(suiteName: name) else {
+            return AppSettings()
+        }
+        suite.removePersistentDomain(forName: name)
+        if let seed = standard.data(forKey: "istatus.uitest.menubarConfig") { suite.set(seed, forKey: menuBarConfigKey) }
+        return AppSettings(defaults: suite)
+        #else
+        return AppSettings()
+        #endif
+    }()
 
     public enum ThemeChoice: String, CaseIterable {
         case system, dark, light, nord

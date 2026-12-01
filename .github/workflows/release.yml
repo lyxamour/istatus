@@ -17,6 +17,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Xcode version
+        id: xcode
+        run: echo "version=$(xcodebuild -version | tr -s ' \n' '-')" >> "$GITHUB_OUTPUT"
+
+      # 发布包须干净构建：只缓存依赖下载（SourcePackages），不缓存编译产物
+      - uses: actions/cache@v6
+        with:
+          path: build/release/DerivedData/SourcePackages
+          key: ${{ runner.os }}-release-spm-${{ steps.xcode.outputs.version }}-${{ hashFiles('project.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-release-spm-${{ steps.xcode.outputs.version }}-
+
       - name: Generate Xcode project
         run: brew install xcodegen && xcodegen generate
 

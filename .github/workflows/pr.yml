@@ -3,13 +3,16 @@ name: PR
 on:
   pull_request:
     branches: [master]
+  # master 上构建一次写入缓存：PR 只能读本 ref 与默认分支的缓存
+  push:
+    branches: [master]
 
 # 不使用任何机密；fork PR 同样可跑
 permissions:
   contents: read
 
 concurrency:
-  group: pr-${{ github.event.pull_request.number }}
+  group: pr-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -19,6 +22,23 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+
+      # Xcode 版本进缓存 key：runner 镜像换 Xcode 后旧编译产物不可复用
+      - name: Xcode version
+        id: xcode
+        run: echo "version=$(xcodebuild -version | tr -s ' \n' '-')" >> "$GITHUB_OUTPUT"
+
+      # 缓存 xcodebuild DerivedData（含 SourcePackages）与各 Swift 包 .build，增量编译
+      - uses: actions/cache@v6
+        with:
+          path: |
+            build/debug/DerivedData
+            IstatusCore/.build
+            Modules/*/.build
+          key: ${{ runner.os }}-pr-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.swift', 'istatus.xcodeproj/project.pbxproj') }}-${{ hashFiles('**/*.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-pr-${{ steps.xcode.outputs.version }}-${{ hashFiles('**/Package.swift', 'istatus.xcodeproj/project.pbxproj') }}-
+            ${{ runner.os }}-pr-${{ steps.xcode.outputs.version }}-
 
       # 与本地 Makefile 一致：Debug 构建（ad-hoc 签名，无需证书）+ 全部 Swift 包测试
       - name: Build

@@ -27,18 +27,17 @@ final class CPUReaderIntegrationTests: XCTestCase {
         throw CancellationError()
     }
 
+    // Percentages can stay equal (e.g. 100% on a saturated runner), but raw per-core ticks always advance.
     func testValuesChangeBetweenSamples() throws {
         let reader = CPUReader()
-        _ = try reader.read() // prime baseline
-        var first = try nextSample(after: reader)
-        for _ in 0..<10 {
-            let second = try nextSample(after: reader)
-            if first.total != second.total || zip(first.cores, second.cores).contains { $0.percent != $1.percent } {
-                return
-            }
-            first = second
+        let first = try reader.coreTicks()
+        Thread.sleep(forTimeInterval: 0.3)
+        let second = try reader.coreTicks()
+        XCTAssertEqual(first.count, second.count)
+        let advanced = zip(first, second).contains { old, new in
+            UInt64(new.user &- old.user) + UInt64(new.system &- old.system) + UInt64(new.idle &- old.idle) + UInt64(new.nice &- old.nice) > 0
         }
-        XCTFail("no sample change after 10 polls")
+        XCTAssertTrue(advanced, "no core tick counter advanced in 0.3s")
     }
 
     func testECoreKindsOnAppleSilicon() throws {

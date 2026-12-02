@@ -1,8 +1,19 @@
 import Foundation
 
-/// 展示块的呈现形式。
+/// 呈现形式（展示块与下拉条目共用；图标只给展示块）：文字、曲线、柱状图（每个样本一根柱，新的在右）、
+/// 面积图（曲线下方填充）、进度条、环形（按百分比填充的圆环）、图标。rawValue 是持久化键，已有值不改名。
 public enum BlockForm: String, Codable, CaseIterable {
-    case text, sparkline, bar, icon
+    case text, sparkline, column, area, bar, ring, icon
+
+    /// 需要历史序列才能画的形式。
+    public var needsHistory: Bool { [.sparkline, .column, .area].contains(self) }
+    /// 需要百分比（有上限的读数）才能画的形式。
+    public var needsPercent: Bool { [.bar, .ring].contains(self) }
+
+    /// 按能力过滤后的形式，顺序同 allCases。
+    public static func available(history: Bool, percent: Bool, icon: Bool) -> [BlockForm] {
+        allCases.filter { ($0 != .icon || icon) && (history || !$0.needsHistory) && (percent || !$0.needsPercent) }
+    }
 }
 
 /// 展示块文字的行数：一行 = 文案与读数并排；两行 = 文案在上、读数在下。
@@ -41,14 +52,12 @@ public enum Metric: String, Codable, CaseIterable {
         }
     }
 
-    /// 百分比类指标有上限，支持柱；速率、负载、延迟无上限，不支持柱；压力是三档状态，不画曲线。
-    public var forms: [BlockForm] {
-        switch self {
-        case .cpuUsage, .gpuUsage, .memUsage, .diskUsage: return [.text, .sparkline, .bar, .icon]
-        case .memPressure: return [.text, .bar, .icon]
-        case .diskIO, .netDown, .netUp, .netBoth, .loadOne, .probeRTT: return [.text, .sparkline, .icon]
-        }
-    }
+    /// 有历史序列（MetricReadings 给 series）：压力是三档状态、磁盘容量不留历史，其余都有。
+    public var hasHistory: Bool { ![.memPressure, .diskUsage].contains(self) }
+    /// 有百分比（有上限）：用量类与压力档；速率、负载、延迟无上限。
+    public var hasPercent: Bool { [.cpuUsage, .gpuUsage, .memUsage, .memPressure, .diskUsage].contains(self) }
+
+    public var forms: [BlockForm] { BlockForm.available(history: hasHistory, percent: hasPercent, icon: true) }
 
     public var defaultLabel: String {
         switch self {
@@ -125,6 +134,23 @@ public enum DropdownSection: String, Codable, CaseIterable {
     public var hasCurve: Bool {
         [.cpuOverview, .gpuOverview, .netRate, .loadAverage].contains(self)
     }
+
+    /// 可选形式：有历史序列给曲线类，有百分比给进度条 / 环形；每核、进程、接口、拨测自有布局，不给形式。
+    public var forms: [BlockForm] {
+        let history = [.cpuOverview, .gpuOverview, .memOverview, .diskIO, .netRate, .loadAverage].contains(self)
+        let percent = [.cpuOverview, .gpuOverview, .memOverview, .diskSpace].contains(self)
+        return history || percent ? BlockForm.available(history: history, percent: percent, icon: false) : []
+    }
+
+    /// 默认形式 = 加形式选择之前的样子：带曲线的是面积图，有百分比的是进度条，其余文字。
+    public var defaultForm: BlockForm {
+        hasCurve ? .area : forms.contains(.bar) ? .bar : .text
+    }
+
+    /// 不支持的形式（旧配置、手写 JSON、编辑越界）回落默认形式。
+    func validForm(_ form: BlockForm?) -> BlockForm {
+        form.flatMap { forms.contains($0) ? $0 : nil } ?? defaultForm
+    }
 }
 
 /// CPU 每核条目的显示方式。
@@ -145,11 +171,14 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
     public var coreStyle: CoreStyle
     /// 拨测条目自带的目标，与拨测展示块独立。
     public var probeTargets: [ProbeTarget]
+    /// 呈现形式，限 section.forms；种类没有可选形式时为 section.defaultForm（不起作用）。
+    public var form: BlockForm
 
     /// 新条目：参数取默认；拨测条目缺省带一个默认目标。
     public init(id: UUID = UUID(), section: DropdownSection, probeTargets: [ProbeTarget]? = nil) {
         self.id = id
         self.section = section
+        form = section.defaultForm
         curveWindow = nil
         volume = nil
         interface = nil
@@ -167,6 +196,8 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
         interface = try c.decodeIfPresent(String.self, forKey: .interface)
         coreStyle = try c.decodeIfPresent(CoreStyle.self, forKey: .coreStyle) ?? .bars
         probeTargets = try c.decodeIfPresent([ProbeTarget].self, forKey: .probeTargets) ?? []
+        // 缺键（旧配置）、未知形式名、种类不支持的形式都回落默认形式
+        form = section.validForm(try? c.decodeIfPresent(BlockForm.self, forKey: .form))
     }
 }
 
@@ -204,7 +235,9 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         metric = try c.decode(Metric.self, forKey: .metric)
-        form = try c.decode(BlockForm.self, forKey: .form)
+        // 未知形式名或指标已不支持的形式（如磁盘容量曲线）回落文字，不让整份配置解码失败
+        let forms = metric.forms
+        form = (try? c.decodeIfPresent(BlockForm.self, forKey: .form)).flatMap { forms.contains($0) ? $0 : nil } ?? .text
         colorHex = try c.decodeIfPresent(UInt32.self, forKey: .colorHex)
         label = try c.decode(String.self, forKey: .label)
         width = try c.decode(Int.self, forKey: .width)
@@ -341,7 +374,7 @@ public struct MenuBarConfig: Codable, Equatable {
         items[i].dropdown.insert(items[i].dropdown.remove(at: from), at: to)
     }
 
-    /// 编辑一个下拉条目的参数（id、种类不变）。
+    /// 编辑一个下拉条目的参数（id、种类不变；形式限种类支持的形式，否则回落默认形式）。
     public mutating func updateEntry(id: UUID, in itemID: UUID, _ edit: (inout DropdownEntry) -> Void) {
         guard let i = items.firstIndex(where: { $0.id == itemID }),
               let j = items[i].dropdown.firstIndex(where: { $0.id == id }) else { return }
@@ -349,6 +382,7 @@ public struct MenuBarConfig: Codable, Equatable {
         edit(&entry)
         entry.id = id
         entry.section = items[i].dropdown[j].section
+        entry.form = entry.section.validForm(entry.form)
         items[i].dropdown[j] = entry
     }
 }

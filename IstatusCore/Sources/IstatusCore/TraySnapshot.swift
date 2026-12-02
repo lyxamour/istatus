@@ -24,17 +24,23 @@ public struct TraySnapshot: Equatable {
         }
     }
 
-    /// 迷你图变体（tray-B-final.html）：line 面积/纯折线、dual 上下行双波同格交叠、
-    /// blocks RAM 记忆块阵、bar GPU 细条、pins 磁盘读写双针、hidden 不画图。
+    /// 序列画法：曲线（折线）、面积图（折线 + 下方填充）、柱状图（每个样本一根柱，新的在右）。
+    public enum SeriesStyle: Equatable {
+        case line, area, columns
+    }
+
+    /// 迷你图变体（tray-B-final.html）：line 单序列、dual 上下行双序列（柱状图时同列堆叠）、
+    /// blocks RAM 记忆块阵、bar 进度细条、ring 环形、pins 磁盘读写双针、hidden 不画图。
     public enum Spark: Equatable {
-        case line([Double], filled: Bool)
-        case dual(up: [Double], down: [Double])
+        case line([Double], style: SeriesStyle)
+        case dual(up: [Double], down: [Double], style: SeriesStyle = .line)
         case blocks(usedFraction: Double)
         case bar(fraction: Double)
+        case ring(fraction: Double)
         case pins(write: Double, read: Double)
         case probe(status: Int, text: String)
-        /// 拨测块「曲线」形式：左侧延迟曲线，读数旁仍带状态点
-        case probeLine([Double], status: Int, text: String)
+        /// 拨测块序列形式（曲线 / 面积图 / 柱状图）：左侧延迟序列，读数旁仍带状态点
+        case probeLine([Double], status: Int, text: String, style: SeriesStyle = .line)
         /// 展示块「图标」形式：SF Symbol 名
         case icon(symbol: String)
         case hidden
@@ -67,7 +73,7 @@ extension TraySnapshot.Spark {
     /// 读数旁的拨测状态点与读数文字（.probe / .probeLine）；其它形式为 nil。
     public var probeDot: (status: Int, text: String)? {
         switch self {
-        case .probe(let status, let text), .probeLine(_, let status, let text): return (status, text)
+        case .probe(let status, let text), .probeLine(_, let status, let text, _): return (status, text)
         default: return nil
         }
     }

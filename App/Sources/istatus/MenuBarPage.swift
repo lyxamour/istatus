@@ -159,21 +159,16 @@ struct MenuBarPage: View {
         // 取色同菜单栏 TrayItemView：示例读数带负载档，按托盘色板与 TrayTint 规则着色（预览 = 实际）
         let settings = AppSettings.shared
         let palette = settings.theme.trayPalette(darkAppearance: colorScheme == .dark)
-        let snapshot = MenuBarRender.model(for: block, reading: MetricReading(parts: block.metric.sampleParts(settings.levelThresholds))).snapshot
-        let tint = Color(hexValue: TrayTint.graphic(snapshot.level(), block: block.colorHex, palette: palette,
-                                                    fallback: block.form == .bar ? \.foreground : \.accent))
+        let snapshot = MenuBarRender.model(for: block, reading: block.metric.sampleReading(settings.levelThresholds)).snapshot
         let editing = editingBlock == block.id
         return Button {
             selectedItem = item.id
             editingBlock = block.id
         } label: {
-            // 同菜单栏 TrayItemView：图形在左，右侧文字一行并排或两行（较短一行按对齐方式摆放）
-            HStack(spacing: 3) {
-                switch block.form {
-                case .icon: Image(systemName: block.metric.symbol).font(.system(size: CGFloat(block.fontSize))).foregroundStyle(tint)
-                case .sparkline: Image(systemName: "chart.xyaxis.line").font(.system(size: CGFloat(block.fontSize))).foregroundStyle(tint)
-                case .bar: Capsule().fill(tint).frame(width: 14, height: 3)
-                case .text: EmptyView()
+            // 同菜单栏 TrayItemView：图形在左（就用 TrayItemView 画，预览 = 实际），右侧文字一行并排或两行（较短一行按对齐方式摆放）
+            HStack(spacing: 5) {
+                if block.form != .text {
+                    TrayGraphic(snapshot: snapshot, colorHex: block.colorHex, onChip: item.blocks.count > 1)
                 }
                 // 行内容取 MenuBarRender.model（同菜单栏）：文案行弱化，读数逐段按 TrayTint 着色（无色为标签色）
                 let size = CGFloat(block.fontSize)
@@ -226,6 +221,7 @@ struct MenuBarPage: View {
         }
         .help("点按编辑\(block.metric.title)，拖动排序")
         .accessibilityLabel("\(block.metric.title) 展示块")
+        .accessibilityValue(block.form.title)
         .accessibilityIdentifier("menubar.item.\(itemIndex).block.\(blockIndex)")
     }
 
@@ -389,22 +385,21 @@ struct MenuBarPage: View {
         }
         .help("点按编辑\(entry.section.title)，拖动排序")
         .accessibilityLabel(entry.section.title)
+        .accessibilityValue(entry.section.forms.isEmpty ? "" : entry.form.title)
         .accessibilityIdentifier("menubar.dropdown.entry.\(index)")
     }
 
-    /// 条目示例内容（同原型 secBody）：一行示例读数（带条目参数）+ 按用量着色的柱 / 每核小柱 / 曲线。
+    /// 条目示例内容（同原型 secBody）：一行示例读数（带条目参数）+ 按条目形式画的主图（EntryGraphic，同菜单栏下拉）/ 每核小柱。
     @ViewBuilder private func entrySample(_ entry: DropdownEntry) -> some View {
         Text(entry.sampleRow).font(.system(size: 12)).lineLimit(1)
-        switch entry.section {
-        case .cpuOverview: usageBar(23)
-        case .gpuOverview: usageBar(8)
-        case .memOverview: usageBar(61)
-        case .diskSpace: usageBar(47)
-        case .cpuCores where entry.coreStyle == .bars:
+        if !entry.section.forms.isEmpty {
+            let t = AppSettings.shared.levelThresholds
+            // 网络同下拉：上行、下行各按本方向阈值着色
+            EntryGraphic(form: entry.form, series: entry.section.sampleSeries,
+                         colors: entry.section == .netRate ? [levelTint(t.upload(120_000)), levelTint(t.download(2_400_000))] : [],
+                         domain: entry.section.samplePercent == nil ? nil : 0...100, percent: entry.section.samplePercent)
+        } else if entry.section == .cpuCores, entry.coreStyle == .bars {
             HStack(spacing: 4) { ForEach([40, 12, 65, 8, 20, 5, 33, 11], id: \.self) { usageBar($0).frame(width: 22) } }
-        case .diskIO: sampleSparkline(color: Color(hexValue: 0x61afef))
-        case .netRate: sampleSparkline(color: levelTint(AppSettings.shared.levelThresholds.download(2_400_000)))
-        default: EmptyView()
         }
     }
 
@@ -416,18 +411,6 @@ struct MenuBarPage: View {
             }
         }
         .frame(height: 6)
-    }
-
-    private func sampleSparkline(color: Color) -> some View {
-        let points: [CGFloat] = [0.3, 0.55, 0.4, 0.7, 0.2, 0.5, 0.65, 0.45, 0.8, 0.35, 0.6, 0.4]
-        return Path { path in
-            for (i, y) in points.enumerated() {
-                let p = CGPoint(x: CGFloat(i) * 120 / CGFloat(points.count - 1), y: 16 * (1 - y))
-                i == 0 ? path.move(to: p) : path.addLine(to: p)
-            }
-        }
-        .stroke(color, lineWidth: 1.3)
-        .frame(width: 120, height: 16)
     }
 
     // MARK: 选中项卡片
@@ -508,10 +491,11 @@ struct BlockEditor: View {
                 }
                 GridRow {
                     rowLabel("形式")
+                    // 形式多达 7 种，分段控件放不下，用弹出菜单；只列指标能画的形式
                     Picker("形式", selection: binding(\.form)) {
                         ForEach(block.metric.forms, id: \.self) { Text($0.title).tag($0) }
                     }
-                    .pickerStyle(.segmented).labelsHidden()
+                    .labelsHidden()
                     .accessibilityIdentifier("menubar.block.form")
                 }
                 GridRow {
@@ -684,7 +668,7 @@ struct ProbeTargetRows: View {
     }
 }
 
-/// 下拉条目设置浮层：按种类给参数（曲线时间窗、卷、接口、每核样式、拨测目标），底部移除。
+/// 下拉条目设置浮层：按种类给参数（形式、曲线时间窗、卷、接口、每核样式、拨测目标），底部移除。
 struct EntryEditor: View {
     let entry: DropdownEntry
     let update: ((inout DropdownEntry) -> Void) -> Void
@@ -694,7 +678,18 @@ struct EntryEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(entry.section.title).font(.system(size: 13, weight: .semibold))
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
-                if entry.section.hasCurve {
+                if !entry.section.forms.isEmpty {
+                    GridRow {
+                        rowLabel("形式")
+                        // 只列该内容能画的形式（无历史不给曲线类，无百分比不给进度条 / 环形）
+                        Picker("形式", selection: Binding(get: { entry.form }, set: { v in update { $0.form = v } })) {
+                            ForEach(entry.section.forms, id: \.self) { Text($0.title).tag($0) }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("menubar.entry.form")
+                    }
+                }
+                if entry.form.needsHistory, !entry.section.forms.isEmpty {
                     GridRow {
                         rowLabel("曲线")
                         Picker("曲线时间窗", selection: Binding(get: { entry.curveWindow ?? 0 }, set: { v in update { $0.curveWindow = v == 0 ? nil : v } })) {
@@ -747,7 +742,7 @@ struct EntryEditor: View {
                 }
             }
             if entry.section == .probeList { probeTargets }
-            if !entry.section.hasCurve, ![.diskSpace, .netRate, .cpuCores, .probeList].contains(entry.section) {
+            if entry.section.forms.isEmpty, ![.cpuCores, .probeList].contains(entry.section) {
                 Text("此内容没有可调设置。").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             HStack {
@@ -921,8 +916,52 @@ extension BlockForm {
         switch self {
         case .text: return "文字"
         case .sparkline: return "曲线"
-        case .bar: return "柱"
+        case .column: return "柱状图"
+        case .area: return "面积图"
+        case .bar: return "进度条"
+        case .ring: return "环形"
         case .icon: return "图标"
+        }
+    }
+}
+
+extension Metric {
+    /// 预览条示例读数（含序列、占比、拨测状态），经 MenuBarRender.model 得到与菜单栏同构的快照。
+    func sampleReading(_ t: LevelThresholds) -> MetricReading {
+        let wave: [Double] = [0.3, 0.55, 0.4, 0.7, 0.2, 0.5, 0.65, 0.45, 0.8, 0.35, 0.6, 0.4, 0.5]
+        let scale = Double(sampleUsage)
+        return MetricReading(parts: sampleParts(t), fraction: Double(sampleUsage) / 100,
+                             series: hasHistory ? wave.map { $0 * scale } : [],
+                             downSeries: self == .netBoth ? wave.reversed().map { $0 * scale } : nil,
+                             probeStatus: self == .probeRTT ? 1 : nil)
+    }
+}
+
+extension DropdownSection {
+    /// 下拉预览示例序列（设置页不接实时数据）：百分比类在 0…100 内；网络为上行、下行两条（同下拉）。
+    var sampleSeries: [[(Date, Double)]] {
+        let wave: [Double] = [0.3, 0.55, 0.4, 0.7, 0.2, 0.5, 0.65, 0.45, 0.8, 0.35, 0.6, 0.4]
+        let start = Date(timeIntervalSince1970: 0)
+        func line(_ scale: Double, reversed: Bool = false) -> [(Date, Double)] {
+            (reversed ? wave.reversed() : wave).enumerated().map { (start.addingTimeInterval(Double($0.offset)), $0.element * scale) }
+        }
+        switch self {
+        case .netRate: return [line(150_000), line(3_000_000, reversed: true)]
+        case .cpuOverview: return [line(40)]
+        case .gpuOverview: return [line(15)]
+        case .memOverview: return [line(10).map { ($0.0, $0.1 + 55) }]
+        default: return [line(1)]
+        }
+    }
+
+    /// 下拉预览示例百分比（同 sampleRow）；无百分比的内容为 nil。
+    var samplePercent: Double? {
+        switch self {
+        case .cpuOverview: return 23
+        case .gpuOverview: return 8
+        case .memOverview: return 61
+        case .diskSpace: return 47
+        default: return nil
         }
     }
 }
@@ -946,5 +985,28 @@ extension BlockAlignment {
         case .center: return .center
         case .trailing: return .trailing
         }
+    }
+}
+
+/// 预览条展示块的图形：直接用菜单栏的 TrayItemView（只画迷你图）绘制，取色、几何与菜单栏一致。
+private struct TrayGraphic: NSViewRepresentable {
+    let snapshot: TraySnapshot
+    let colorHex: UInt32?
+    let onChip: Bool
+
+    func makeNSView(context: Context) -> TrayItemView {
+        let view = TrayItemView(frame: .zero)
+        view.graphicOnly = true
+        return view
+    }
+
+    func updateNSView(_ view: TrayItemView, context: Context) {
+        view.moduleAccent = colorHex.map { NSColor(hex: $0) }
+        view.onChip = onChip
+        view.apply(snapshot)
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: TrayItemView, context: Context) -> CGSize? {
+        CGSize(width: nsView.desiredWidth, height: 24)
     }
 }

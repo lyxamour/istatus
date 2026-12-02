@@ -7,7 +7,7 @@ final class TraySnapshotTests: XCTestCase {
         TraySnapshot(
             top: [TraySnapshot.TextPart("CPU", role: .dim)],
             bottom: [TraySnapshot.TextPart(String(format: "%.0f", percent)), TraySnapshot.TextPart("%", unit: true)],
-            spark: .line(curve, filled: true)
+            spark: .line(curve, style: .area)
         )
     }
 
@@ -50,7 +50,7 @@ final class TraySnapshotTests: XCTestCase {
     // 迷你图变体互换 → 不等（text/graphic 切换后必然重绘，R4）
     func testSparkVariantAffectEquality() {
         let a = TraySnapshot(top: [], bottom: [], spark: .hidden)
-        let b = TraySnapshot(top: [], bottom: [], spark: .line([1, 2], filled: true))
+        let b = TraySnapshot(top: [], bottom: [], spark: .line([1, 2], style: .area))
         XCTAssertNotEqual(a, b)
     }
 

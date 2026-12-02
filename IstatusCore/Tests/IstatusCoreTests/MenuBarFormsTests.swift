@@ -1,0 +1,118 @@
+import XCTest
+@testable import IstatusCore
+
+/// R56：展示块与下拉条目共用一组形式（文字、曲线、柱状图、面积图、进度条、环形；展示块另有图标），按能力过滤：
+/// 没有历史序列不给曲线 / 柱状图 / 面积图，没有百分比不给进度条 / 环形。
+final class MenuBarFormsTests: XCTestCase {
+    private let allEntryForms: [BlockForm] = [.text, .sparkline, .column, .area, .bar, .ring]
+
+    // MARK: 能力过滤
+
+    func testBlockFormsFollowMetricCapability() {
+        XCTAssertEqual(Metric.cpuUsage.forms, allEntryForms + [.icon])
+        XCTAssertEqual(Metric.netBoth.forms, [.text, .sparkline, .column, .area, .icon])
+        XCTAssertEqual(Metric.memPressure.forms, [.text, .bar, .ring, .icon])
+        XCTAssertEqual(Metric.diskUsage.forms, [.text, .bar, .ring, .icon]) // 容量没有历史序列
+        for metric in Metric.allCases {
+            XCTAssertEqual(metric.forms.contains(where: \.needsHistory), metric.hasHistory, "\(metric)")
+            XCTAssertEqual(metric.forms.contains(where: \.needsPercent), metric.hasPercent, "\(metric)")
+            XCTAssertTrue(metric.forms.contains(.text) && metric.forms.contains(.icon), "\(metric)")
+        }
+    }
+
+    func testEntryFormsFollowSectionCapability() {
+        XCTAssertEqual(DropdownSection.cpuOverview.forms, allEntryForms)
+        XCTAssertEqual(DropdownSection.memOverview.forms, allEntryForms)
+        XCTAssertEqual(DropdownSection.netRate.forms, [.text, .sparkline, .column, .area])
+        XCTAssertEqual(DropdownSection.loadAverage.forms, [.text, .sparkline, .column, .area])
+        XCTAssertEqual(DropdownSection.diskIO.forms, [.text, .sparkline, .column, .area])
+        XCTAssertEqual(DropdownSection.diskSpace.forms, [.text, .bar, .ring])
+        for section: DropdownSection in [.cpuCores, .cpuProcesses, .memProcesses, .netInterfaces, .probeList] {
+            XCTAssertEqual(section.forms, [], "\(section) 自有布局，不给形式选择")
+        }
+        for section in DropdownSection.allCases {
+            XCTAssertFalse(section.forms.contains(.icon), "下拉条目没有图标形式")
+            if !section.forms.isEmpty { XCTAssertTrue(section.forms.contains(section.defaultForm), "\(section)") }
+        }
+    }
+
+    // 默认形式 = 加形式之前的样子：带曲线的是面积图，内存 / 磁盘容量是进度条，磁盘读写只有文字
+    func testNewEntryUsesSectionDefaultForm() {
+        XCTAssertEqual(DropdownEntry(section: .cpuOverview).form, .area)
+        XCTAssertEqual(DropdownEntry(section: .netRate).form, .area)
+        XCTAssertEqual(DropdownEntry(section: .memOverview).form, .bar)
+        XCTAssertEqual(DropdownEntry(section: .diskSpace).form, .bar)
+        XCTAssertEqual(DropdownEntry(section: .diskIO).form, .text)
+    }
+
+    func testEntryEditKeepsOnlySupportedForm() {
+        let item = MenuBarItem(metrics: [.netBoth])
+        var config = MenuBarConfig(items: [item])
+        config.addEntry(.cpuOverview, to: item.id)
+        let net = config.items[0].dropdown[0].id, cpu = config.items[0].dropdown[1].id
+        config.updateEntry(id: cpu, in: item.id) { $0.form = .column }
+        XCTAssertEqual(config.items[0].dropdown[1].form, .column)
+        config.updateEntry(id: net, in: item.id) { $0.form = .ring } // 速率没有百分比
+        XCTAssertEqual(config.items[0].dropdown[0].form, .area)
+    }
+
+    // 旧配置（条目没有 form、块的形式已不被支持、未知形式名）照常解码，不回落默认配置
+    func testDecodeFallsBackInvalidFormsWithoutResettingConfig() throws {
+        let json = #"""
+        {"items":[{"id":"00000000-0000-0000-0000-000000000001",
+          "blocks":[
+            {"id":"00000000-0000-0000-0000-000000000101","metric":"disk.usage","form":"sparkline","label":"SSD","width":0,"fontSize":11},
+            {"id":"00000000-0000-0000-0000-000000000102","metric":"cpu.usage","form":"column","label":"CPU","width":0,"fontSize":11},
+            {"id":"00000000-0000-0000-0000-000000000103","metric":"cpu.usage","form":"pie","label":"C2","width":0,"fontSize":11}],
+          "dropdown":[
+            {"id":"00000000-0000-0000-0000-000000000301","section":"cpu.overview"},
+            {"id":"00000000-0000-0000-0000-000000000302","section":"net.rate","form":"ring"},
+            {"id":"00000000-0000-0000-0000-000000000303","section":"mem.overview","form":"pie"},
+            {"id":"00000000-0000-0000-0000-000000000304","section":"disk.space","form":"ring"}]}]}
+        """#
+        let config = try JSONDecoder().decode(MenuBarConfig.self, from: Data(json.utf8))
+        XCTAssertEqual(config.items[0].blocks.map(\.form), [.text, .column, .text])
+        XCTAssertEqual(config.items[0].blocks.map(\.label), ["SSD", "CPU", "C2"])
+        XCTAssertEqual(config.items[0].dropdown.map(\.form), [.area, .area, .bar, .ring])
+    }
+
+    func testEntryFormRoundTrips() throws {
+        var entry = DropdownEntry(section: .gpuOverview)
+        entry.form = .column
+        let decoded = try JSONDecoder().decode(DropdownEntry.self, from: JSONEncoder().encode(entry))
+        XCTAssertEqual(decoded, entry)
+    }
+
+    // MARK: 绘制模型
+
+    private func spark(_ metric: Metric, _ form: BlockForm, _ reading: MetricReading) -> TraySnapshot.Spark {
+        var block = DisplayBlock(metric: metric)
+        block.form = form
+        return MenuBarRender.model(for: block, reading: reading).snapshot.spark
+    }
+
+    func testFormSelectsSeriesStyleAndRing() {
+        let cpu = MetricReading(parts: [TraySnapshot.TextPart("42%")], fraction: 0.42, series: [10, 20, 42])
+        let net = MetricReading(parts: [TraySnapshot.TextPart("↓1M", role: .down)], series: [1, 2], downSeries: [3, 4])
+        let probe = MetricReading(parts: [TraySnapshot.TextPart("36ms")], series: [30, 41, 36], probeStatus: 1)
+
+        XCTAssertEqual(spark(.cpuUsage, .sparkline, cpu), .line([10, 20, 42], style: .line))
+        XCTAssertEqual(spark(.cpuUsage, .column, cpu), .line([10, 20, 42], style: .columns))
+        XCTAssertEqual(spark(.cpuUsage, .area, cpu), .line([10, 20, 42], style: .area))
+        XCTAssertEqual(spark(.cpuUsage, .ring, cpu), .ring(fraction: 0.42))
+        XCTAssertEqual(spark(.netBoth, .column, net), .dual(up: [1, 2], down: [3, 4], style: .columns))
+        XCTAssertEqual(spark(.probeRTT, .area, probe), .probeLine([30, 41, 36], status: 1, text: "36ms", style: .area))
+        XCTAssertEqual(spark(.probeRTT, .column, probe).probeDot?.text, "36ms")
+    }
+
+    // 柱状图：每个样本一根柱，新的在右；按窗内最大值（或给定上限）归一，多序列（上下行）同列堆叠
+    func testColumnsKeepNewestOnRightAndNormalise() {
+        XCTAssertEqual(MenuBarRender.columns([[1, 2, 3, 4]], count: 3), [[0.5], [0.75], [1]])
+        XCTAssertEqual(MenuBarRender.columns([[50, 100, 150]], count: 5, ceiling: 100), [[0.5], [1], [1]])
+        XCTAssertEqual(MenuBarRender.columns([[1, 1], [3, 1]], count: 2), [[0.25, 0.75], [0.25, 0.25]]) // 列和 4 与 2，按 4 归一
+        XCTAssertEqual(MenuBarRender.columns([[1, 2, 3], [4]], count: 5), [[3.0 / 7, 4.0 / 7]]) // 按末尾对齐
+        XCTAssertEqual(MenuBarRender.columns([[0, -1]], count: 2), [[0], [0]])
+        XCTAssertEqual(MenuBarRender.columns([], count: 2), [])
+        XCTAssertEqual(MenuBarRender.columns([[1, 2]], count: 0), [])
+    }
+}

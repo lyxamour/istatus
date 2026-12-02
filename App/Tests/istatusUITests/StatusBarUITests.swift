@@ -286,6 +286,52 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
+    /// 等元素的 accessibilityValue 变成 expected（设置页预览按配置标出当前形式）。
+    private func waitValue(_ element: XCUIElement, _ expected: String, _ message: String) {
+        let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: element)
+        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 5), .completed, message)
+    }
+
+    // R56：展示块与下拉条目的「形式」都能切成柱状图（选项含环形等 CPU 能画的形式）；菜单栏下拉按条目形式画柱状图
+    func testSwitchBlockAndDropdownEntryToColumnForm() {
+        let app = launchApp(items: Self.cpuOnly, openSettings: true)
+        let chip = element(app, "menubar.item.0.block.0")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "预览条应有 CPU 展示块")
+        chip.click()
+        XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "点展示块应弹出浮层")
+        element(app, "menubar.block.form").click()
+        XCTAssertTrue(app.menuItems["环形"].waitForExistence(timeout: 5), "CPU 使用率的形式应含环形")
+        XCTAssertTrue(app.menuItems["图标"].exists, "展示块的形式应含图标")
+        app.menuItems["柱状图"].click()
+        waitValue(chip, "柱状图", "展示块应切成柱状图")
+        app.typeKey(.escape, modifierFlags: [])
+        waitGone(app.popovers.firstMatch, "Esc 应关闭展示块浮层")
+
+        let entry = element(app, "menubar.dropdown.entry.0")
+        waitValue(entry, "面积图", "CPU 概览条目默认是面积图（同改动前的曲线填充）")
+        entry.click()
+        let form = element(app, "menubar.entry.form")
+        XCTAssertTrue(form.waitForExistence(timeout: 5), "条目浮层应有形式选择")
+        form.click()
+        XCTAssertTrue(app.menuItems["进度条"].waitForExistence(timeout: 5), "CPU 概览的形式应含进度条")
+        XCTAssertFalse(app.menuItems["图标"].exists, "下拉条目没有图标形式")
+        app.menuItems["柱状图"].click()
+        waitValue(entry, "柱状图", "条目应切成柱状图")
+        app.typeKey(.escape, modifierFlags: [])
+        waitGone(app.popovers.firstMatch, "Esc 应关闭条目浮层")
+
+        // 设置页预览也可能透出同 id 的图形：按打开下拉前后的数量差断言菜单栏下拉里多了一个柱状图
+        let columns = app.descendants(matching: .any).matching(identifier: "entry.graphic.column")
+        let before = columns.count
+        app.statusItems.firstMatch.click()
+        XCTAssertTrue(element(app, "combined.section.cpu.overview").waitForExistence(timeout: 5), "下拉应有 CPU 概览")
+        waitCount(columns, before + 1, "菜单栏下拉的 CPU 概览应画柱状图")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "entry.graphic.area").count, 0, "不应再画面积图")
+        app.statusItems.firstMatch.click()
+        waitGone(element(app, "panel.more"), "再点状态项应收起下拉")
+        app.terminate()
+    }
+
     // R48：拖动下拉条目，松手后次序 = 预览次序
     func testDragReordersDropdownEntries() {
         let app = launchApp(items: [Self.item(1, blocks: [Self.cpu], dropdown: ["cpu.overview", "mem.overview", "net.rate"])], openSettings: true)

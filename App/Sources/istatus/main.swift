@@ -741,8 +741,9 @@ struct CombinedPanel: View {
         let window = TimeInterval(entry.curveWindow ?? curveWindow)
         switch entry.section {
         case .cpuOverview:
-            if cpu.sample != nil {
-                curve([cpu.series(window: window).map { ($0.date, $0.percent) }], [Theme.accent], domain: 0...100)
+            if let total = cpu.sample?.total {
+                EntryGraphic(form: entry.form, series: [cpu.series(window: window).map { ($0.date, $0.percent) }], domain: 0...100, percent: total)
+                if entry.form == .text { panelRow("使用率", "\(Int(total.rounded()))%", valueColor: usageTint(total).color) }
             } else { sampling }
         case .cpuCores:
             if let sample = cpu.sample {
@@ -753,17 +754,20 @@ struct CombinedPanel: View {
             Text("暂无数据").font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
         case .memOverview:
             if let sample = ram.sample {
-                usageBar(ramPercent(sample))
+                let total = Double(max(sample.totalBytes, 1))
+                EntryGraphic(form: entry.form, series: [ram.series(window: window).map { ($0.date, Double($0.usedBytes) / total * 100) }],
+                             domain: 0...100, percent: ramPercent(sample))
                 panelRow("应用 · 联动 · 已压缩", "\(gb(sample.usage.application)) · \(gb(sample.usage.wired)) · \(gb(sample.usage.compressed)) GB")
             } else { sampling }
         case .gpuOverview:
-            if gpu.metrics?.utilizationPercent != nil {
-                curve([gpu.series(window: window).map { ($0.date, $0.utilization) }], [Theme.accent], domain: 0...100)
+            if let utilization = gpu.metrics?.utilizationPercent {
+                EntryGraphic(form: entry.form, series: [gpu.series(window: window).map { ($0.date, $0.utilization) }], domain: 0...100, percent: utilization)
+                if entry.form == .text { panelRow("使用率", "\(Int(utilization.rounded()))%", valueColor: usageTint(utilization).color) }
                 if let memory = gpu.metrics?.memoryBytes { panelRow("显存估算", String(format: "%.2f GB", MemoryUsage.gigabytes(memory))) }
             } else { sampling }
         case .loadAverage:
             if let sample = load.sample {
-                curve([load.series(window: window).map { ($0.date, $0.load1) }], [Theme.accent])
+                EntryGraphic(form: entry.form, series: [load.series(window: window).map { ($0.date, $0.load1) }])
                 panelRow("1 · 5 · 15 分钟", String(format: "%.2f · %.2f · %.2f", sample.averages.load1, sample.averages.load5, sample.averages.load15))
             } else { sampling }
         case .netRate:
@@ -775,16 +779,17 @@ struct CombinedPanel: View {
                     rateColumn(networkRate(rate.downBytesPerSecond), down, "下行 ↓", valueColor: down)
                 }
                 let series = net.series(window: window, interface: entry.interface)
-                curve([series.map { ($0.date, $0.up) }, series.map { ($0.date, $0.down) }], [up, down])
+                EntryGraphic(form: entry.form, series: [series.map { ($0.date, $0.up) }, series.map { ($0.date, $0.down) }], colors: [up, down])
             } else { sampling }
         case .diskSpace:
             if let capacity = capacity(entry) {
                 if let volume = entry.volume { panelRow("卷", volume) }
-                usageBar(capacity.usagePercent)
+                EntryGraphic(form: entry.form, percent: capacity.usagePercent)
                 panelRow("已用 \(String(format: "%.0f", capacity.usagePercent))%", "可用 \(gb(capacity.availableBytes)) GB")
             } else { sampling }
         case .diskIO:
             if let rate = disk.rate {
+                EntryGraphic(form: entry.form, series: [disk.series(window: window).map { ($0.date, $0.read + $0.write) }])
                 panelRow("读 · 写", String(format: "%.1f · %.1f MB/s", rate.readBytesPerSecond / 1_000_000, rate.writeBytesPerSecond / 1_000_000))
             } else { sampling }
         case .probeList:
@@ -816,10 +821,6 @@ struct CombinedPanel: View {
 
     private var sampling: some View { Text("采样中…").foregroundStyle(Theme.secondary) }
 
-    private func curve(_ series: [[(Date, Double)]], _ colors: [Color], domain: ClosedRange<Double>? = nil) -> some View {
-        CurveCanvas(series: series, colors: colors, fillFirst: true, domain: domain, height: 44)
-    }
-
     private func gb(_ bytes: UInt64) -> String { String(format: "%.1f", MemoryUsage.gigabytes(bytes)) }
 
     private func ramPercent(_ sample: RAMSample) -> Double {
@@ -844,6 +845,91 @@ struct CombinedPanel: View {
             .font(.system(size: 17, weight: .light).monospacedDigit())
             .tracking(-0.17)
             .lineLimit(1)
+    }
+}
+
+// 下拉条目主图（R56）：按条目形式画曲线 / 面积图 / 柱状图 / 进度条 / 环形，文字形式不画图。
+// 菜单栏下拉与设置页下拉预览共用（预览 = 实际）；colors 为空用主题强调色，柱状图与曲线同 domain 上限归一。
+struct EntryGraphic: View {
+    let form: BlockForm
+    var series: [[(Date, Double)]] = []
+    var colors: [Color] = []
+    var domain: ClosedRange<Double>? = nil
+    var percent: Double? = nil
+
+    var body: some View {
+        if form != .text, form != .icon {
+            content
+                .accessibilityElement()
+                .accessibilityLabel(form.title)
+                .accessibilityIdentifier("entry.graphic.\(form.rawValue)")
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        let colors = self.colors.isEmpty ? [Theme.accent] : self.colors
+        switch form {
+        case .sparkline, .area:
+            CurveCanvas(series: series, colors: colors, fillFirst: form == .area, domain: domain, height: 44)
+        case .column:
+            ColumnCanvas(series: series.map { $0.map(\.1) }, colors: colors, ceiling: domain?.upperBound, height: 44)
+        case .bar:
+            usageBar(percent ?? 0)
+        case .ring:
+            UsageRing(percent: percent ?? 0)
+        case .text, .icon:
+            EmptyView()
+        }
+    }
+}
+
+// 柱状图：每个样本一根柱（最多 60 根，新的在右），多序列同列堆叠；几何同菜单栏（MenuBarRender.columns）。
+// shortcut: 窗口样本多于 60 时只画最近 60 个；要整窗可先按 CurveSeries 降采样再画。
+struct ColumnCanvas: View {
+    let series: [[Double]]
+    let colors: [Color]
+    var ceiling: Double? = nil
+    var height: CGFloat = 44
+
+    var body: some View {
+        Canvas { context, size in
+            let slots = 60
+            let slot = size.width / CGFloat(slots)
+            let columns = MenuBarRender.columns(series, count: slots, ceiling: ceiling)
+            for (i, column) in columns.enumerated() {
+                let x = size.width - CGFloat(columns.count - i) * slot
+                var y = size.height
+                for (j, fraction) in column.enumerated() {
+                    let h = max(1, CGFloat(fraction) * size.height)
+                    y -= h
+                    context.fill(Path(CGRect(x: x, y: y, width: max(1, slot - 1.5), height: h)),
+                                 with: .color(colors[min(j, colors.count - 1)]))
+                }
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+// 环形：按百分比自顶部顺时针填充，中间百分比读数；颜色按用量档（同进度条）。
+struct UsageRing: View {
+    let percent: Double
+
+    var body: some View {
+        let clamped = min(max(percent, 0), 100)
+        HStack {
+            ZStack {
+                Circle().stroke(Theme.track, lineWidth: 6)
+                Circle().trim(from: 0, to: clamped / 100)
+                    .stroke(usageTint(percent).color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text("\(Int(percent.rounded()))%")
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(Theme.text)
+            }
+            .frame(width: 44, height: 44)
+            Spacer(minLength: 0)
+        }
     }
 }
 

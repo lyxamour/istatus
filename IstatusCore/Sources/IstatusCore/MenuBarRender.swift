@@ -70,15 +70,27 @@ public enum MenuBarRender {
         case .text:
             guard let status = reading.probeStatus else { return .hidden }
             return .probe(status: status, text: reading.parts.map(\.text).joined())
-        case .sparkline:
+        case .sparkline, .column, .area:
+            let style: TraySnapshot.SeriesStyle = block.form == .column ? .columns : block.form == .area ? .area : .line
             if let status = reading.probeStatus {
-                return .probeLine(reading.series, status: status, text: reading.parts.map(\.text).joined())
+                return .probeLine(reading.series, status: status, text: reading.parts.map(\.text).joined(), style: style)
             }
-            if let down = reading.downSeries { return .dual(up: reading.series, down: down) }
-            return .line(reading.series, filled: true)
+            if let down = reading.downSeries { return .dual(up: reading.series, down: down, style: style) }
+            return .line(reading.series, style: style)
         case .bar: return .bar(fraction: reading.fraction)
+        case .ring: return .ring(fraction: reading.fraction)
         case .icon: return .icon(symbol: block.metric.symbol)
         }
+    }
+
+    /// 柱状图几何（菜单栏、下拉、设置预览共用）：各序列取末尾 count 个样本（按末尾对齐，新的在右），
+    /// 同列多序列堆叠；按 ceiling（nil = 窗内最大列和）归一。返回每列各序列的高度占比，负值按 0，单段上限 1。
+    public static func columns(_ series: [[Double]], count: Int, ceiling: Double? = nil) -> [[Double]] {
+        guard let shortest = series.map(\.count).min(), count > 0 else { return [] }
+        let n = min(count, shortest)
+        let rows = (0..<n).map { i in series.map { max(0, $0[$0.count - n + i]) } }
+        let scale = ceiling ?? rows.map { $0.reduce(0, +) }.max() ?? 0
+        return rows.map { row in row.map { scale > 0 ? min($0 / scale, 1) : 0 } }
     }
 }
 

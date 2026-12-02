@@ -19,6 +19,8 @@ final class TrayItemView: NSView {
     // 左右边距（MenuBarRender.padding）：多块项里块与块相接一侧为 0，内容间距只剩 blockGap
     var leadingPad: CGFloat = 4
     var trailingPad: CGFloat = 10
+    // 只画迷你图（设置页预览条复用本视图画图形，文字由 SwiftUI 排），宽度 = 迷你图宽
+    var graphicOnly = false
     private static let inlineGap: CGFloat = 3
     private static let sparkHeight: CGFloat = 17
     private var valueFont: NSFont { NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold) }
@@ -32,6 +34,7 @@ final class TrayItemView: NSView {
     // 菜单栏项宽度 = 左边距 + 迷你图 + 间距 5 + 文字宽 + 右边距；AppDelegate 据此设 item.length
     var desiredWidth: CGFloat {
         guard let snap = snapshot else { return 40 }
+        if graphicOnly { return sparkWidth(snap.spark) }
         let top = attributed(snap.top).size().width
         var bottom = attributed(snap.bottom).size().width
         if snap.spark.probeDot != nil { bottom += 8 } // 状态点直径 5 + 间距 3
@@ -47,7 +50,7 @@ final class TrayItemView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let snap = snapshot else { return }
-        var x = leadingPad
+        var x = graphicOnly ? 0 : leadingPad
         let spark = sparkWidth(snap.spark)
         if spark > 0 {
             let rect = NSRect(
@@ -59,6 +62,7 @@ final class TrayItemView: NSView {
             drawSpark(snap.spark, in: rect)
             x += spark + 5
         }
+        if graphicOnly { return }
         let top = attributed(snap.top)
         let bottom = attributed(snap.bottom)
         let w1 = top.size().width
@@ -201,6 +205,7 @@ final class TrayItemView: NSView {
         case .line, .dual, .probeLine: return 36
         case .blocks: return 33
         case .bar: return 18
+        case .ring: return 16
         case .icon: return 18
         case .pins: return 38
         case .probe: return 0 // 拨测块的点+文字并入文字宽（attributed 不含点，宽度里补点径+间距）
@@ -213,17 +218,25 @@ final class TrayItemView: NSView {
         switch spark {
         case .hidden:
             break
-        case .line(let data, let filled):
-            drawSeries(data, rect: rect, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), filled: filled)
-        case .probeLine(let data, _, _): // 状态点随读数画在文字旁；曲线同延迟档
-            drawSeries(data, rect: rect, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), filled: true)
-        case .dual(let up, let down): // 上下行各按本方向的档；方向靠读数里的 ↑ ↓ 区分
-            drawSeries(up, rect: rect, color: readable(graphicColor(snapshot?.level(.up), fallback: \.accent), minimum: 3), filled: false)
-            drawSeries(down, rect: rect, color: readable(graphicColor(snapshot?.level(.down), fallback: \.accent), minimum: 3), filled: false)
+        case .line(let data, let style):
+            drawSeries(data, rect: rect, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), style: style)
+        case .probeLine(let data, _, _, let style): // 状态点随读数画在文字旁；序列同延迟档
+            drawSeries(data, rect: rect, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), style: style)
+        case .dual(let up, let down, let style): // 上下行各按本方向的档；方向靠读数里的 ↑ ↓ 区分
+            let upColor = readable(graphicColor(snapshot?.level(.up), fallback: \.accent), minimum: 3)
+            let downColor = readable(graphicColor(snapshot?.level(.down), fallback: \.accent), minimum: 3)
+            if style == .columns {
+                drawColumns([up, down], colors: [upColor, downColor], in: rect)
+            } else {
+                drawSeries(up, rect: rect, color: upColor, style: style)
+                drawSeries(down, rect: rect, color: downColor, style: style)
+            }
         case .blocks(let fraction):
             drawBlocks(fraction, in: rect)
         case .bar(let fraction):
             drawBar(fraction, in: rect, color: readable(graphicColor(level, fallback: \.foreground)))
+        case .ring(let fraction):
+            drawRing(fraction, in: rect, color: readable(graphicColor(level, fallback: \.foreground), minimum: 3))
         case .pins(let write, let read):
             drawPins(write: write, read: read, in: rect)
         case .probe(let status, let text):
@@ -243,8 +256,10 @@ final class TrayItemView: NSView {
         image.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))
     }
 
-    // 折线：近期数据窗归一（min ×0.75 / max ×1.3），端点亮点；filled 加 16% 面积填充
-    private func drawSeries(_ data: [Double], rect: NSRect, color: NSColor, filled: Bool) {
+    // 折线：近期数据窗归一（min ×0.75 / max ×1.3），端点亮点；面积图加 16% 面积填充；柱状图转 drawColumns
+    private func drawSeries(_ data: [Double], rect: NSRect, color: NSColor, style: TraySnapshot.SeriesStyle) {
+        if style == .columns { return drawColumns([data], colors: [color], in: rect) }
+        let filled = style == .area
         guard data.count > 1, let lo0 = data.min(), let hi0 = data.max() else { return }
         let lo = lo0 * (1 - 0.25)
         let hi = hi0 * (1 + 0.3)
@@ -302,6 +317,42 @@ final class TrayItemView: NSView {
             color.withAlphaComponent(0.2 + activity * 0.75).setFill()
             block.fill()
         }
+    }
+
+    // 柱状图：每个样本一根柱（13 槽，新的在右），按窗内最大列和归一；多序列（上下行）同列堆叠，几何同 MenuBarRender.columns
+    private func drawColumns(_ series: [[Double]], colors: [NSColor], in rect: NSRect) {
+        let slots = 13
+        let slot = rect.width / CGFloat(slots)
+        let columns = MenuBarRender.columns(series, count: slots)
+        let height = rect.height - 1.5
+        for (i, column) in columns.enumerated() {
+            let x = rect.maxX - CGFloat(columns.count - i) * slot
+            var y = rect.minY
+            for (j, fraction) in column.enumerated() {
+                let h = max(0.6, CGFloat(fraction) * height) // 零值也留一道底线，看得出有样本
+                colors[min(j, colors.count - 1)].setFill()
+                NSRect(x: x, y: y, width: max(1, slot - 0.8), height: h).fill(using: .sourceOver)
+                y += h
+            }
+        }
+    }
+
+    // 环形：14px 圆环，32% 轨道 + 自顶部顺时针按占比填充
+    private func drawRing(_ fraction: Double, in rect: NSRect, color: NSColor) {
+        let radius: CGFloat = 6
+        let center = NSPoint(x: rect.midX, y: rect.midY)
+        let track = NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius))
+        track.lineWidth = 2.5
+        color.withAlphaComponent(0.32).setStroke()
+        track.stroke()
+        let clamped = min(max(fraction, 0), 1)
+        guard clamped > 0 else { return }
+        let arc = NSBezierPath()
+        arc.appendArc(withCenter: center, radius: radius, startAngle: 90, endAngle: 90 - 360 * clamped, clockwise: true)
+        arc.lineWidth = 2.5
+        arc.lineCapStyle = .round
+        color.setStroke()
+        arc.stroke()
     }
 
     // GPU 细条：18×2 轨道 + 按占比填充

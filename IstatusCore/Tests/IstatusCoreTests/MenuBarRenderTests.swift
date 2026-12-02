@@ -63,12 +63,12 @@ final class MenuBarRenderTests: XCTestCase {
         return MenuBarRender.model(for: block, reading: reading).snapshot.spark
     }
 
-    // 形式决定迷你图：曲线 = 面积折线（网络双向 = 上下行双波）、柱 = 占比细条、图标 = 指标图标；拨测文字带状态点
+    // 形式决定迷你图：曲线 = 折线（网络双向 = 上下行双波）、柱 = 占比细条、图标 = 指标图标；拨测文字带状态点
     func testFormSelectsSparkPerMetric() {
         let net = MetricReading(parts: [TraySnapshot.TextPart("↓ 1.0 MB/s", role: .down)], series: [1, 2], downSeries: [3, 4])
         let probe = MetricReading(parts: [TraySnapshot.TextPart("12ms")], probeStatus: 1)
 
-        XCTAssertEqual(spark(.cpuUsage, .sparkline, cpuReading), .line([10, 20, 42], filled: true))
+        XCTAssertEqual(spark(.cpuUsage, .sparkline, cpuReading), .line([10, 20, 42], style: .line))
         XCTAssertEqual(spark(.netBoth, .sparkline, net), .dual(up: [1, 2], down: [3, 4]))
         XCTAssertEqual(spark(.cpuUsage, .bar, cpuReading), .bar(fraction: 0.42))
         XCTAssertEqual(spark(.diskUsage, .icon, cpuReading), .icon(symbol: "internaldrive"))
@@ -82,7 +82,7 @@ final class MenuBarRenderTests: XCTestCase {
         XCTAssertEqual(result, .probeLine([30, 41, 36], status: 2, text: "36ms"))
         XCTAssertEqual(result.probeDot?.status, 2)
         XCTAssertEqual(result.probeDot?.text, "36ms")
-        XCTAssertNil(TraySnapshot.Spark.line([1, 2], filled: true).probeDot)
+        XCTAssertNil(TraySnapshot.Spark.line([1, 2], style: .area).probeDot)
     }
 
     // 状态项自动保存名按项 id 固定

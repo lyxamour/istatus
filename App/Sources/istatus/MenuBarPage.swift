@@ -119,7 +119,7 @@ struct MenuBarPage: View {
 
     private func itemChip(_ item: MenuBarItem, index: Int) -> some View {
         let selected = index == selectedIndex
-        return HStack(spacing: 2) {
+        return HStack(spacing: MenuBarRender.blockGap) {
             ForEach(Array(item.blocks.enumerated()), id: \.element.id) { j, block in
                 blockChip(block, item: item, itemIndex: index, blockIndex: j)
             }
@@ -189,7 +189,8 @@ struct MenuBarPage: View {
                 }
             }
             .lineLimit(1)
-            .padding(.horizontal, 4)
+            .padding(.leading, MenuBarRender.padding(index: blockIndex, count: item.blocks.count).leading)
+            .padding(.trailing, MenuBarRender.padding(index: blockIndex, count: item.blocks.count).trailing)
             // 固定宽度照实截断，预览即可看到过窄的效果（#47 交接风险）
             .frame(width: block.width > 0 ? CGFloat(block.width) : nil, height: 24, alignment: .leading)
             .clipped()

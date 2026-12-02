@@ -16,6 +16,9 @@ final class TrayItemView: NSView {
     // 展示块行数与两行对齐（一行时对齐不起作用）
     var lines: BlockLines = .two
     var alignment: BlockAlignment = .leading
+    // 左右边距（MenuBarRender.padding）：多块项里块与块相接一侧为 0，内容间距只剩 blockGap
+    var leadingPad: CGFloat = 4
+    var trailingPad: CGFloat = 10
     private static let inlineGap: CGFloat = 3
     private static let sparkHeight: CGFloat = 17
     private var valueFont: NSFont { NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold) }
@@ -26,7 +29,7 @@ final class TrayItemView: NSView {
         invalidateIntrinsicContentSize()
     }
 
-    // 菜单栏项宽度 = 左 4 + 迷你图 + 间距 5 + 文字宽 + 右 10；AppDelegate 据此设 item.length
+    // 菜单栏项宽度 = 左边距 + 迷你图 + 间距 5 + 文字宽 + 右边距；AppDelegate 据此设 item.length
     var desiredWidth: CGFloat {
         guard let snap = snapshot else { return 40 }
         let top = attributed(snap.top).size().width
@@ -35,7 +38,7 @@ final class TrayItemView: NSView {
         let textWidth = lines == .one ? top + (top > 0 ? Self.inlineGap : 0) + bottom : max(top, bottom)
         let spark = sparkWidth(snap.spark)
         let gap: CGFloat = spark > 0 ? 5 : 0
-        return (4 + spark + gap + textWidth + 10).rounded(.up)
+        return (leadingPad + spark + gap + textWidth + trailingPad).rounded(.up)
     }
 
     override var intrinsicContentSize: NSSize {
@@ -44,7 +47,7 @@ final class TrayItemView: NSView {
 
     override func draw(_ dirtyRect: NSRect) {
         guard let snap = snapshot else { return }
-        var x: CGFloat = 4
+        var x = leadingPad
         let spark = sparkWidth(snap.spark)
         if spark > 0 {
             let rect = NSRect(

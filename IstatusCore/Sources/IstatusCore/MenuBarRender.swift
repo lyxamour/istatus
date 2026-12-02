@@ -9,22 +9,30 @@ public enum MenuBarRender {
         public let width: CGFloat
     }
 
-    /// 一个状态项的计划：块按配置顺序，length 为各块宽度之和。
+    /// 同一状态项内相邻两块内容之间的固定间距（块间不留内边距，只留这一段）。
+    public static let blockGap: CGFloat = 2
+
+    /// 块内左右边距：只在状态项两端留（左 4、右 10，同单块托盘稿），块与块相接一侧为 0。
+    public static func padding(index: Int, count: Int) -> (leading: CGFloat, trailing: CGFloat) {
+        (index == 0 ? 4 : 0, index == count - 1 ? 10 : 0)
+    }
+
+    /// 一个状态项的计划：块按配置顺序，length 为各块宽度与块间距之和。
     public struct ItemPlan: Equatable {
         public let itemID: UUID
         public let blocks: [BlockFrame]
-        public var length: CGFloat { blocks.reduce(0) { $0 + $1.width } }
-        /// 块间分隔线横坐标：除首块外各块的起点。
-        public var dividers: [CGFloat] { blocks.dropFirst().map(\.x) }
+        public var length: CGFloat { blocks.last.map { $0.x + $0.width } ?? 0 }
+        /// 块间分隔线横坐标：块间距的中线。
+        public var dividers: [CGFloat] { blocks.dropFirst().map { $0.x - MenuBarRender.blockGap / 2 } }
     }
 
-    /// 块宽：配置宽度 > 0 用配置值，否则用 autoWidths（UI 层按内容量得的宽度）。
+    /// 块宽：配置宽度 > 0 用配置值，否则用 autoWidths（UI 层按内容量得的宽度）；相邻块间隔 blockGap。
     public static func plan(_ config: MenuBarConfig, autoWidths: [UUID: CGFloat]) -> [ItemPlan] {
         config.items.map { item in
             var x: CGFloat = 0
             let blocks = item.blocks.map { block in
                 let width = block.width > 0 ? CGFloat(block.width) : autoWidths[block.id] ?? 0
-                defer { x += width }
+                defer { x += width + blockGap }
                 return BlockFrame(blockID: block.id, x: x, width: width)
             }
             return ItemPlan(itemID: item.id, blocks: blocks)

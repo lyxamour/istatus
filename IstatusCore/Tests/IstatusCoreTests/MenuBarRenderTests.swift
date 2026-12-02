@@ -17,12 +17,25 @@ final class MenuBarRenderTests: XCTestCase {
 
         XCTAssertEqual(plans.map(\.itemID), [first.id, second.id])
         XCTAssertEqual(plans[0].blocks.map(\.blockID), [first.blocks[0].id, first.blocks[1].id])
-        XCTAssertEqual(plans[0].blocks.map(\.x), [0, 70])
+        XCTAssertEqual(plans[0].blocks.map(\.x), [0, 72])
         XCTAssertEqual(plans[0].blocks.map(\.width), [70, 50])
-        XCTAssertEqual(plans[0].length, 120)
-        XCTAssertEqual(plans[0].dividers, [70])
+        XCTAssertEqual(plans[0].length, 122)
+        XCTAssertEqual(plans[0].dividers, [71])
         XCTAssertEqual(plans[1].length, 40)
         XCTAssertEqual(plans[1].dividers, [])
+    }
+
+    // R49：同一状态项内相邻块内容间距固定 2pt（前块右边距 + 块间距 + 后块左边距）；两端边距同单块（左 4、右 10）
+    func testAdjacentBlocksAreTwoPointsApart() {
+        let count = 3
+        for i in 0..<(count - 1) {
+            let gap = MenuBarRender.padding(index: i, count: count).trailing + MenuBarRender.blockGap
+                + MenuBarRender.padding(index: i + 1, count: count).leading
+            XCTAssertEqual(gap, 2, "块 \(i) 与块 \(i + 1) 的内容间距")
+        }
+        XCTAssertEqual(MenuBarRender.padding(index: 0, count: count).leading, 4)
+        XCTAssertEqual(MenuBarRender.padding(index: count - 1, count: count).trailing, 10)
+        XCTAssertTrue(MenuBarRender.padding(index: 0, count: 1) == (4, 10), "单块边距不变")
     }
 
     private let cpuReading = MetricReading(parts: [TraySnapshot.TextPart("42"), TraySnapshot.TextPart("%", unit: true)],

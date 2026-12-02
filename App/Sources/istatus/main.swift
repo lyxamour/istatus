@@ -270,9 +270,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         var blockViews: [UUID: TrayItemView] = [:]
         var widths: [UUID: CGFloat] = [:]
         for item in config.items {
-            for block in item.blocks {
+            for (index, block) in item.blocks.enumerated() {
                 guard let model = models[block.id] else { continue }
                 let tray = TrayItemView(frame: .zero)
+                (tray.leadingPad, tray.trailingPad) = MenuBarRender.padding(index: index, count: item.blocks.count)
                 tray.moduleAccent = model.colorHex.map { NSColor(hex: $0) }
                 tray.fontSize = model.fontSize
                 tray.lines = model.lines

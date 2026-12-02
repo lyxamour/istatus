@@ -12,6 +12,9 @@ build:
 	CONFIGURATION=Debug "$(BUILD_SCRIPT)" "$(BUILD_DEBUG_DIR)"
 
 test:
+	@if grep -rnE 'suiteName( *=|:) *"[^"]' IstatusCore/Tests Modules/*/Tests; then \
+		echo "error: test UserDefaults suite names must start with NSTemporaryDirectory(); see .claude/rules/host-and-ci-gotchas.md" >&2; exit 1; \
+	fi
 	@set -e; \
 	swift test --package-path "$(CURDIR)/IstatusCore"; \
 	for module in $(MODULES); do \

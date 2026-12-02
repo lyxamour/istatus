@@ -51,12 +51,12 @@ public enum MenuBarRender {
         public let alignment: BlockAlignment
     }
 
-    /// 无读数时显示文案 + 「—」。网络上下行两行：下行一行、上行一行，不显示文案。
+    /// 无读数时显示文案 + 「—」。网络上下行两行：第一行上行、第二行下行，不显示文案。
     public static func model(for block: DisplayBlock, reading: MetricReading?) -> BlockModel {
         let snapshot = reading.map { reading in
             if block.metric == .netBoth, block.lines == .two {
-                return TraySnapshot(top: reading.parts.filter { $0.role == .down },
-                                    bottom: reading.parts.filter { $0.role == .up }, spark: spark(block, reading))
+                return TraySnapshot(top: reading.parts.filter { $0.role == .up },
+                                    bottom: reading.parts.filter { $0.role == .down }, spark: spark(block, reading))
             }
             return TraySnapshot(top: block.label.isEmpty ? [] : [TraySnapshot.TextPart(block.label, role: .dim)],
                                 bottom: reading.parts, spark: spark(block, reading))

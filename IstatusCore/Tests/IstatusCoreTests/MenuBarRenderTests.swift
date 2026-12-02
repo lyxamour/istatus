@@ -111,16 +111,16 @@ final class MenuBarRenderTests: XCTestCase {
         XCTAssertEqual(MenuBarRender.model(for: block, reading: nil).lines, .one)
     }
 
-    // R46：网络上下行两行 = 第一行下行、第二行上行、无文案；一行 = 文案 ↓ 下行 ↑ 上行（文案为空不显示）
-    func testNetBothLinesSplitDownThenUp() {
+    // R46 / R63：网络上下行两行 = 第一行上行、第二行下行、无文案；一行 = 文案 ↓ 下行 ↑ 上行（文案为空不显示）
+    func testNetBothLinesSplitUpThenDown() {
         let down = TraySnapshot.TextPart("↓ 20.1 KB/s", role: .down)
         let up = TraySnapshot.TextPart("↑ 51.4 KB/s", role: .up)
         let reading = MetricReading(parts: [down, TraySnapshot.TextPart(" "), up])
         var block = DisplayBlock(metric: .netBoth)
         block.alignment = .center
         let two = MenuBarRender.model(for: block, reading: reading)
-        XCTAssertEqual(two.snapshot.top, [down])
-        XCTAssertEqual(two.snapshot.bottom, [up])
+        XCTAssertEqual(two.snapshot.top, [up])
+        XCTAssertEqual(two.snapshot.bottom, [down])
         XCTAssertEqual(two.alignment, .center)
 
         block.lines = .one
@@ -211,7 +211,7 @@ final class MenuBarLevelColorTests: XCTestCase {
             XCTAssertEqual(TrayTint.text(both.parts[0], block: nil, palette: p), p.red)
             XCTAssertEqual(TrayTint.text(both.parts[2], block: nil, palette: p), p.green, "上行低档为绿，不再固定黄")
         }
-        // 两行网速：下行一行、上行一行，双曲线各取本方向的档
+        // 两行网速：上行一行、下行一行，双曲线各取本方向的档
         var block = DisplayBlock(metric: .netBoth)
         block.form = .sparkline
         block.lines = .two

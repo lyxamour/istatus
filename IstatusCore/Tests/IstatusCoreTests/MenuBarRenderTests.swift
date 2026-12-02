@@ -87,4 +87,24 @@ final class MenuBarRenderTests: XCTestCase {
         XCTAssertEqual(model.alignment, .trailing)
         XCTAssertEqual(MenuBarRender.model(for: block, reading: nil).lines, .one)
     }
+
+    // R46：网络上下行两行 = 第一行下行、第二行上行、无文案；一行 = 文案 ↓ 下行 ↑ 上行（文案为空不显示）
+    func testNetBothLinesSplitDownThenUp() {
+        let down = TraySnapshot.TextPart("↓ 20.1 KB/s", role: .down)
+        let up = TraySnapshot.TextPart("↑ 51.4 KB/s", role: .up)
+        let reading = MetricReading(parts: [down, TraySnapshot.TextPart(" "), up])
+        var block = DisplayBlock(metric: .netBoth)
+        block.alignment = .center
+        let two = MenuBarRender.model(for: block, reading: reading)
+        XCTAssertEqual(two.snapshot.top, [down])
+        XCTAssertEqual(two.snapshot.bottom, [up])
+        XCTAssertEqual(two.alignment, .center)
+
+        block.lines = .one
+        let one = MenuBarRender.model(for: block, reading: reading).snapshot
+        XCTAssertEqual(one.top, [TraySnapshot.TextPart("NET", role: .dim)])
+        XCTAssertEqual(one.bottom, [down, TraySnapshot.TextPart(" "), up])
+        block.label = ""
+        XCTAssertEqual(MenuBarRender.model(for: block, reading: reading).snapshot.top, [])
+    }
 }

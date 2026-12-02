@@ -165,17 +165,25 @@ struct MenuBarPage: View {
                 case .bar: Capsule().fill(tint).frame(width: 14, height: 3)
                 case .text: EmptyView()
                 }
-                let label = Text(block.label).font(.system(size: CGFloat(block.fontSize) - 2, weight: .bold)).foregroundStyle(.secondary)
-                let value = Text(block.metric.sampleValue).font(.system(size: CGFloat(block.fontSize)).monospacedDigit()).foregroundStyle(tint)
+                // 行内容取 MenuBarRender.model（同菜单栏）：文案行弱化，读数行按块色
+                let snapshot = MenuBarRender.model(for: block, reading: MetricReading(parts: block.metric.sampleParts)).snapshot
+                let size = CGFloat(block.fontSize)
+                let line = { (parts: [TraySnapshot.TextPart]) in
+                    parts.first?.role == .dim
+                        ? Text(parts.map(\.text).joined()).font(.system(size: size - 2, weight: .bold)).foregroundStyle(.secondary)
+                        : Text(parts.map(\.text).joined()).font(.system(size: size).monospacedDigit()).foregroundStyle(tint)
+                }
                 if block.lines == .one {
                     HStack(spacing: 3) {
-                        if !block.label.isEmpty { label }
-                        value
+                        if !snapshot.top.isEmpty { line(snapshot.top) }
+                        line(snapshot.bottom)
                     }
                 } else {
                     VStack(alignment: block.alignment.horizontal, spacing: 0) {
-                        if !block.label.isEmpty { label.frame(height: CGFloat(block.fontSize) - 1) }
-                        value.frame(height: CGFloat(block.fontSize) + 1)
+                        if !snapshot.top.isEmpty {
+                            line(snapshot.top).frame(height: snapshot.top.first?.role == .dim ? size - 1 : size + 1)
+                        }
+                        line(snapshot.bottom).frame(height: size + 1)
                     }
                     .fixedSize()
                 }
@@ -602,10 +610,16 @@ extension Metric {
         case .diskIO: return "1.2M"
         case .netDown: return "↓2.4M"
         case .netUp: return "↑120K"
-        case .netBoth: return "↑120K ↓2.4M"
+        case .netBoth: return "↓2.4M ↑120K"
         case .loadOne: return "2.15"
         case .probeRTT: return "18ms"
         }
+    }
+
+    /// 示例读数分段：上下行拆成下行 / 上行两段（同 MetricReadings），供 MenuBarRender.model 分行。
+    var sampleParts: [TraySnapshot.TextPart] {
+        guard self == .netBoth else { return [TraySnapshot.TextPart(sampleValue)] }
+        return [TraySnapshot.TextPart("↓2.4M", role: .down), TraySnapshot.TextPart(" "), TraySnapshot.TextPart("↑120K", role: .up)]
     }
 
     /// 示例读数的用量（0…100），只用于预览配色（同原型 METRICS.val）。

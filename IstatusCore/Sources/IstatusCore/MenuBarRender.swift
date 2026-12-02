@@ -10,7 +10,7 @@ public enum MenuBarRender {
     }
 
     /// 同一状态项内相邻两块内容之间的固定间距（块间不留内边距，只留这一段）。
-    public static let blockGap: CGFloat = 2
+    public static let blockGap: CGFloat = 5
 
     /// 块内左右边距：只在状态项两端留（左 4、右 10，同单块托盘稿），块与块相接一侧为 0。
     public static func padding(index: Int, count: Int) -> (leading: CGFloat, trailing: CGFloat) {

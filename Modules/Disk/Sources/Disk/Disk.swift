@@ -17,13 +17,9 @@ public final class DiskReader {
 
     public init() {}
 
-    /// 根卷容量：volumeAvailableCapacity 不含可回收空间；importantUsage 口径
-    /// 会多出 purgeable 部分（本机实测差约 2GB，见 research/disk-io），改用须在 UI 注明。
+    /// 根卷容量（口径见 DiskCapacity.of(volume:)）。
     public static func rootCapacity() -> DiskCapacity? {
-        let url = URL(fileURLWithPath: "/")
-        guard let values = try? url.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]),
-              let total = values.volumeTotalCapacity, let available = values.volumeAvailableCapacity else { return nil }
-        return DiskCapacity(totalBytes: UInt64(total), availableBytes: UInt64(available))
+        DiskCapacity.of(volume: "/")
     }
 
     /// 枚举 IOBlockStorageDriver 驱动，读取累计读写字节；驱动去重聚合在 DiskAggregator。

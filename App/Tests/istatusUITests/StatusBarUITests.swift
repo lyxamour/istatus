@@ -17,8 +17,13 @@ final class StatusBarUITests: XCTestCase {
         return block
     }
 
-    private static func item(_ n: Int, blocks: [[String: Any]], dropdown: [String]) -> [String: Any] {
+    /// dropdown 元素：旧格式分区名（String，走旧配置迁移）或新格式条目（entry(...)）。
+    private static func item(_ n: Int, blocks: [[String: Any]], dropdown: [Any]) -> [String: Any] {
         ["id": id(n), "blocks": blocks, "dropdown": dropdown]
+    }
+
+    private static func entry(_ n: Int, _ section: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+        extra.merging(["id": id(n), "section": section]) { $1 }
     }
 
     private static let cpu = block(101, "cpu.usage", label: "CPU")
@@ -83,16 +88,20 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
-    // #48：下拉按该项 dropdown 顺序单列显示分区，未启用的分区不出现；点分区标题在旁边展开该模块完整卡片
+    // #48 / R48：下拉按该项 dropdown 条目顺序单列显示，未添加的内容不出现；拨测条目列自己的目标；点条目标题在旁边展开该模块完整卡片
     func testDropdownShowsSectionsInConfiguredOrder() {
         let order = ["net.rate", "cpu.overview", "probe.list"]
-        let app = launchApp(items: [Self.item(1, blocks: [Self.cpu, Self.net, Self.ping], dropdown: order)])
+        let probe: [String: Any] = ["probeTargets": [["id": Self.id(202), "host": "127.0.0.2", "proto": "tcp", "port": 9, "intervalSeconds": 30, "timeoutSeconds": 1]]]
+        let entries = [Self.entry(301, order[0]), Self.entry(302, order[1], ["curveWindow": 300]), Self.entry(303, order[2], probe)]
+        let app = launchApp(items: [Self.item(1, blocks: [Self.cpu], dropdown: entries)])
         app.statusItems.firstMatch.click()
         let sections = order.map { element(app, "combined.section.\($0)") }
         XCTAssertTrue(sections[0].waitForExistence(timeout: 5), "下拉应有网络分区")
         let tops = sections.map(\.frame.minY)
         XCTAssertEqual(tops, tops.sorted(), "分区应自上而下按 \(order) 排列")
         XCTAssertEqual(Set(tops).count, order.count)
+        XCTAssertTrue(app.staticTexts["TCP 127.0.0.2:9"].exists || app.staticTexts.containing(NSPredicate(format: "label CONTAINS '127.0.0.2'")).count > 0,
+                      "拨测条目应列出自己的目标")
         for hidden in ["cpu.cores", "mem.overview", "net.ifaces"] {
             XCTAssertFalse(element(app, "combined.section.\(hidden)").exists, "未启用的 \(hidden) 分区不应出现")
         }
@@ -174,7 +183,7 @@ final class StatusBarUITests: XCTestCase {
         metric.click()
         let added = element(app, "menubar.item.0.block.1")
         XCTAssertTrue(added.waitForExistence(timeout: 5), "项内应出现第二个展示块")
-        checkMenuBarDropdown(app, shows: ["cpu.overview", "load.avg"], "加负载块后")
+        checkMenuBarDropdown(app, shows: ["cpu.overview"], hides: ["load.avg"], "加负载块后下拉不变（R48 不联动）")
 
         added.click()
         XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "展示块设置应是系统浮层（带箭头）")
@@ -222,27 +231,49 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
-    // #50：悬停下拉预览出现分区开关；开一个未启用的分区、关一个已启用的分区，菜单栏下拉跟随
-    func testDropdownTogglesAppearOnHover() {
+    // R48：下拉预览 + 添加条目（添加后弹出条目设置），改设置；点条目弹出设置并移除；菜单栏下拉跟随
+    func testAddEditAndRemoveDropdownEntry() {
         let app = launchApp(items: Self.cpuOnly, openSettings: true)
-        let dropdown = element(app, "menubar.dropdown")
-        XCTAssertTrue(dropdown.waitForExistence(timeout: 10), "应有下拉预览")
-        XCTAssertFalse(element(app, "menubar.dropdown.toggle.cpu.cores").exists, "未悬停时不显示开关")
-        // 先点预览条空白处让设置窗口成为主窗口：非主窗口里的第一下点击可能只激活窗口、不拨动开关
-        element(app, "menubar.strip").click()
-        dropdown.hover()
-        let cores = element(app, "menubar.dropdown.toggle.cpu.cores")
-        XCTAssertTrue(cores.waitForExistence(timeout: 5), "悬停后应显示未启用分区的开关")
-        cores.click()
-        element(app, "menubar.dropdown.toggle.cpu.overview").click()
-        // 移开鼠标开关隐藏；再悬停，开关状态读回保存的配置
-        element(app, "menubar.strip").hover()
-        waitGone(element(app, "menubar.dropdown.toggle.cpu.cores"), "移开鼠标后开关应隐藏")
-        dropdown.hover()
-        XCTAssertTrue(cores.waitForExistence(timeout: 5), "再悬停应显示开关")
-        XCTAssertEqual(cores.value as? Int, 1, "CPU 每核应已启用")
-        XCTAssertEqual(element(app, "menubar.dropdown.toggle.cpu.overview").value as? Int, 0, "CPU 概览应已关闭")
-        checkMenuBarDropdown(app, shows: ["cpu.cores"], hides: ["cpu.overview"], "切换分区后")
+        let add = element(app, "menubar.dropdown.add")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "下拉预览应有 +")
+        add.click()
+        let kind = app.menuItems["CPU 每核"]
+        XCTAssertTrue(kind.waitForExistence(timeout: 5), "+ 应弹出内容菜单")
+        XCTAssertFalse(app.menuItems["CPU 进程排行"].exists, "无数据源的内容不应出现在 + 菜单")
+        kind.click()
+        XCTAssertTrue(element(app, "menubar.dropdown.entry.1").waitForExistence(timeout: 5), "预览应出现第二个条目")
+        XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "添加后应弹出条目设置浮层")
+        let style = element(app, "menubar.entry.coreStyle")
+        XCTAssertTrue(style.exists, "CPU 每核条目应有样式设置")
+        style.descendants(matching: .any)["数字"].firstMatch.click()
+        app.typeKey(.escape, modifierFlags: [])
+        waitGone(app.popovers.firstMatch, "Esc 应关闭浮层")
+        checkMenuBarDropdown(app, shows: ["cpu.overview", "cpu.cores"], "添加 CPU 每核后")
+
+        element(app, "menubar.dropdown.entry.0").click()
+        let remove = element(app, "menubar.entry.remove")
+        XCTAssertTrue(remove.waitForExistence(timeout: 5), "点条目应弹出带移除的设置浮层")
+        remove.click()
+        waitGone(element(app, "menubar.dropdown.entry.1"), "移除后预览只剩一个条目")
+        XCTAssertEqual(element(app, "menubar.dropdown.entry.0").label, "CPU 每核")
+        checkMenuBarDropdown(app, shows: ["cpu.cores"], hides: ["cpu.overview"], "移除 CPU 概览后")
+        app.terminate()
+    }
+
+    // R48：拖动下拉条目，松手后次序 = 预览次序
+    func testDragReordersDropdownEntries() {
+        let app = launchApp(items: [Self.item(1, blocks: [Self.cpu], dropdown: ["cpu.overview", "mem.overview", "net.rate"])], openSettings: true)
+        let last = element(app, "menubar.dropdown.entry.2")
+        XCTAssertTrue(last.waitForExistence(timeout: 10), "预览应有三个条目")
+        let order = { (0..<3).map { self.element(app, "menubar.dropdown.entry.\($0)").label } }
+        let original = order()
+        element(app, "menubar.dropdown.entry.0").coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+            .click(forDuration: 0.6, thenDragTo: last.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)),
+                   withVelocity: .slow, thenHoldForDuration: 0.3)
+        let expected = [original[1], original[2], original[0]]
+        let deadline = Date().addingTimeInterval(5)
+        while order() != expected, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+        XCTAssertEqual(order(), expected, "松手后条目次序应等于拖动预览次序")
         app.terminate()
     }
 

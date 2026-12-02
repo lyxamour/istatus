@@ -115,6 +115,59 @@ public enum DropdownSection: String, Codable, CaseIterable {
         case .probeList: return "拨测"
         }
     }
+
+    /// 可在「+」里添加的种类：进程排行、网络接口还没有数据源，不提供（旧配置里已有的照常解码、显示占位）。
+    public var isAddable: Bool {
+        ![.cpuProcesses, .memProcesses, .netInterfaces].contains(self)
+    }
+
+    /// 带曲线的种类：可单独设曲线时间窗。
+    public var hasCurve: Bool {
+        [.cpuOverview, .gpuOverview, .netRate, .loadAverage].contains(self)
+    }
+}
+
+/// CPU 每核条目的显示方式。
+public enum CoreStyle: String, Codable, CaseIterable {
+    case bars, numbers
+}
+
+/// 下拉条目：菜单栏项下拉里的一个内容区，带自己的 id 与参数；同一种类可出现多次。
+public struct DropdownEntry: Codable, Identifiable, Equatable {
+    public var id: UUID
+    public var section: DropdownSection
+    /// 曲线时间窗（秒）；nil = 跟随全局 popover.curveWindow。只对带曲线的种类生效。
+    public var curveWindow: Int?
+    /// 磁盘容量的卷（挂载路径）；nil = 根卷。
+    public var volume: String?
+    /// 网络速率的接口名；nil = 全部接口合计。
+    public var interface: String?
+    public var coreStyle: CoreStyle
+    /// 拨测条目自带的目标，与拨测展示块独立。
+    public var probeTargets: [ProbeTarget]
+
+    /// 新条目：参数取默认；拨测条目缺省带一个默认目标。
+    public init(id: UUID = UUID(), section: DropdownSection, probeTargets: [ProbeTarget]? = nil) {
+        self.id = id
+        self.section = section
+        curveWindow = nil
+        volume = nil
+        interface = nil
+        coreStyle = .bars
+        self.probeTargets = probeTargets ?? (section == .probeList ? [ProbeTarget(host: ProbeTarget.defaultTargets[0].host)] : [])
+    }
+
+    /// 参数字段缺省时取默认值，不让整份配置解码失败回落默认配置。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        section = try c.decode(DropdownSection.self, forKey: .section)
+        curveWindow = try c.decodeIfPresent(Int.self, forKey: .curveWindow)
+        volume = try c.decodeIfPresent(String.self, forKey: .volume)
+        interface = try c.decodeIfPresent(String.self, forKey: .interface)
+        coreStyle = try c.decodeIfPresent(CoreStyle.self, forKey: .coreStyle) ?? .bars
+        probeTargets = try c.decodeIfPresent([ProbeTarget].self, forKey: .probeTargets) ?? []
+    }
 }
 
 /// 展示块：菜单栏项里的一个指标显示单元。
@@ -162,23 +215,35 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
     }
 }
 
-/// 菜单栏项：一组有序展示块 + 自己的下拉（启用的分区，按显示顺序）。
+/// 菜单栏项：一组有序展示块 + 自己的下拉（用户管理的条目列表，按显示顺序，与展示块无联动）。
 public struct MenuBarItem: Codable, Identifiable, Equatable {
     public var id: UUID
     public var blocks: [DisplayBlock]
-    public var dropdown: [DropdownSection]
+    public var dropdown: [DropdownEntry]
 
-    /// 新项的下拉：每个用到的模块开它的首个分区，按目录顺序。
+    /// 新项的下拉：只有一个条目，对应首个指标所属模块的首个种类；之后加块、换指标都不再改下拉。
     public init(id: UUID = UUID(), metrics: [Metric]) {
         self.id = id
         blocks = metrics.map { DisplayBlock(metric: $0) }
-        let used = Set(metrics.map(\.module))
-        dropdown = DropdownSection.allCases.filter { used.contains($0.module) && $0 == .first(of: $0.module) }
+        dropdown = metrics.first.flatMap { DropdownSection.first(of: $0.module) }.map { [DropdownEntry(section: $0)] } ?? []
     }
 
-    /// 下拉「拨测」分区列出的目标 = 本项拨测展示块自带的目标，按块顺序。
+    /// 旧配置的 dropdown 是分区名数组：按原顺序转成默认参数的条目；旧拨测分区列的是本项拨测块的目标，迁移时照搬。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        blocks = try c.decode([DisplayBlock].self, forKey: .blocks)
+        if let legacy = try? c.decode([DropdownSection].self, forKey: .dropdown) {
+            let blockTargets = blocks.compactMap(\.probe)
+            dropdown = legacy.map { DropdownEntry(section: $0, probeTargets: $0 == .probeList ? blockTargets : nil) }
+        } else {
+            dropdown = try c.decode([DropdownEntry].self, forKey: .dropdown)
+        }
+    }
+
+    /// 本项需要拨测的目标 = 拨测展示块自带的目标 + 拨测下拉条目的目标，按块、条目顺序（去重由 ProbeStore 按地址做）。
     public var probeTargets: [ProbeTarget] {
-        blocks.compactMap(\.probe)
+        blocks.compactMap(\.probe) + dropdown.flatMap(\.probeTargets)
     }
 }
 
@@ -192,16 +257,18 @@ public struct MenuBarConfig: Codable, Equatable {
 
     /// 全新安装与升级（不迁移旧设置）：一个含 CPU、内存、网络的菜单栏项。
     public static func makeDefault() -> MenuBarConfig {
-        MenuBarConfig(items: [MenuBarItem(metrics: [.cpuUsage, .memUsage, .netBoth])])
+        var item = MenuBarItem(metrics: [.cpuUsage, .memUsage, .netBoth])
+        item.dropdown = [.cpuOverview, .memOverview, .netRate].map { DropdownEntry(section: $0) }
+        return MenuBarConfig(items: [item])
     }
 
-    /// 需要采样的模块 = 任一展示块用到的模块，按 Module.allCases 顺序。
+    /// 需要采样的模块 = 任一展示块或下拉条目用到的模块，按 Module.allCases 顺序。
     public var sampledModules: [AppSettings.Module] {
-        let used = Set(items.flatMap { $0.blocks.map(\.metric.module) })
+        let used = Set(items.flatMap { $0.blocks.map(\.metric.module) + $0.dropdown.map(\.section.module) })
         return AppSettings.Module.allCases.filter(used.contains)
     }
 
-    /// 需要拨测的目标 = 全部拨测展示块自带的目标，按项、块顺序（去重由 ProbeStore 做）。
+    /// 需要拨测的目标 = 全部拨测展示块与拨测下拉条目的目标，按项顺序（去重由 ProbeStore 做）。
     public var probeTargets: [ProbeTarget] {
         items.flatMap(\.probeTargets)
     }
@@ -222,7 +289,7 @@ public struct MenuBarConfig: Codable, Equatable {
         items.insert(items.remove(at: from), at: to)
     }
 
-    /// 末尾追加展示块，返回其 id；该模块在此项下拉里还没有启用的分区时，追加该模块的首个分区。
+    /// 末尾追加展示块，返回其 id；下拉不随之改动。
     /// probe：拨测块的目标，nil 用默认目标；非拨测指标忽略。
     @discardableResult
     public mutating func addBlock(metric: Metric, to itemID: UUID, probe: ProbeTarget? = nil) -> UUID? {
@@ -230,9 +297,6 @@ public struct MenuBarConfig: Codable, Equatable {
         var block = DisplayBlock(metric: metric)
         if let probe, block.probe != nil { block.probe = probe }
         items[i].blocks.append(block)
-        if !items[i].dropdown.contains(where: { $0.module == metric.module }), let first = DropdownSection.first(of: metric.module) {
-            items[i].dropdown.append(first)
-        }
         return block.id
     }
 
@@ -248,7 +312,7 @@ public struct MenuBarConfig: Codable, Equatable {
         items[i].blocks.insert(items[i].blocks.remove(at: from), at: to)
     }
 
-    /// 编辑一个展示块，改完按 DisplayBlock.normalized 规整；换指标时下拉规则同 addBlock。
+    /// 编辑一个展示块，改完按 DisplayBlock.normalized 规整；下拉不随之改动。
     public mutating func updateBlock(id: UUID, in itemID: UUID, _ edit: (inout DisplayBlock) -> Void) {
         guard let i = items.firstIndex(where: { $0.id == itemID }),
               let j = items[i].blocks.firstIndex(where: { $0.id == id }) else { return }
@@ -256,31 +320,41 @@ public struct MenuBarConfig: Codable, Equatable {
         var block = old
         edit(&block)
         items[i].blocks[j] = block.normalized(from: old)
-        let module = block.metric.module
-        if module != old.metric.module, !items[i].dropdown.contains(where: { $0.module == module }),
-           let first = DropdownSection.first(of: module) {
-            items[i].dropdown.append(first)
-        }
     }
 
-    /// 下拉分区开关：开 = 追加到末尾（已开不变），关 = 移除。
-    public mutating func setSection(_ section: DropdownSection, enabled: Bool, in itemID: UUID) {
+    /// 下拉末尾追加一个该种类的条目（同种类可多个），返回其 id。
+    @discardableResult
+    public mutating func addEntry(_ section: DropdownSection, to itemID: UUID) -> UUID? {
+        guard let i = items.firstIndex(where: { $0.id == itemID }) else { return nil }
+        let entry = DropdownEntry(section: section)
+        items[i].dropdown.append(entry)
+        return entry.id
+    }
+
+    public mutating func removeEntry(id: UUID, from itemID: UUID) {
         guard let i = items.firstIndex(where: { $0.id == itemID }) else { return }
-        if !enabled {
-            items[i].dropdown.removeAll { $0 == section }
-        } else if !items[i].dropdown.contains(section) {
-            items[i].dropdown.append(section)
-        }
+        items[i].dropdown.removeAll { $0.id == id }
     }
 
-    public mutating func moveSection(in itemID: UUID, from: Int, to: Int) {
+    public mutating func moveEntry(in itemID: UUID, from: Int, to: Int) {
         guard let i = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[i].dropdown.insert(items[i].dropdown.remove(at: from), at: to)
     }
+
+    /// 编辑一个下拉条目的参数（id、种类不变）。
+    public mutating func updateEntry(id: UUID, in itemID: UUID, _ edit: (inout DropdownEntry) -> Void) {
+        guard let i = items.firstIndex(where: { $0.id == itemID }),
+              let j = items[i].dropdown.firstIndex(where: { $0.id == id }) else { return }
+        var entry = items[i].dropdown[j]
+        edit(&entry)
+        entry.id = id
+        entry.section = items[i].dropdown[j].section
+        items[i].dropdown[j] = entry
+    }
 }
 
-/// 拖动排序的实时预览（设置页菜单栏项 / 展示块 / 下拉分区共用）：拖动元素悬停到哪个元素上就占到它的位置，
-/// 其余元素保持相对次序；松手按 move 提交（moveItem / moveBlock / moveSection），取消则丢弃预览、原序不变。
+/// 拖动排序的实时预览（设置页菜单栏项 / 展示块 / 下拉条目共用）：拖动元素悬停到哪个元素上就占到它的位置，
+/// 其余元素保持相对次序；松手按 move 提交（moveItem / moveBlock / moveEntry），取消则丢弃预览、原序不变。
 public struct ReorderPreview<Element: Equatable>: Equatable {
     public let original: [Element]
     public let dragged: Element

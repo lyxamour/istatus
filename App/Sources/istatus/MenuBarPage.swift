@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 import IstatusCore
 
 // 菜单栏设置页（#50，原型变体 1 = iStat 7 式「在预览上编辑」）：预览条上点项选中、点展示块弹出设置，
-// 拖动项 / 展示块排序，+ 先选指标再建项；下方左侧为选中项的下拉预览，悬停显示分区开关与把手。
+// 拖动项 / 展示块排序，+ 先选指标再建项；下方左侧为选中项的下拉预览：+ 添加条目、点条目弹出设置、拖动条目排序。
 // 只依赖 SwiftUI + IstatusCore（离屏渲染脚本单独编译本文件）；颜色用系统语义色随深浅切换。
 
 /// 页面数据：每次编辑经 MenuBarConfig 的 API 改动并立即写 menubar.config，菜单栏经 UserDefaults.didChangeNotification 跟随。
@@ -38,13 +38,13 @@ struct MenuBarPage: View {
     @State private var editingBlock: UUID?
     @State private var reorder: Reorder?
     @State private var dragCount = 0
-    @State private var dropdownHover = false
+    @State private var editingEntry: UUID?
 
     /// 拖动中的实时排序预览：拖动期间按预览次序显示，松手才写配置。
     enum Reorder: Equatable {
         case items(ReorderPreview<UUID>)
         case blocks(ReorderPreview<UUID>, item: UUID)
-        case sections(ReorderPreview<DropdownSection>, item: UUID)
+        case entries(ReorderPreview<UUID>, item: UUID)
     }
 
     init(model: @autoclosure @escaping () -> MenuBarConfigModel = MenuBarConfigModel()) {
@@ -62,7 +62,7 @@ struct MenuBarPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("菜单栏").font(.system(size: 24, weight: .bold)).padding(.bottom, 6)
-                Text("点菜单栏中的项选中它，点项内的展示块弹出设置；拖动菜单栏项、展示块排序；点 + 添加。悬停下方下拉预览可开关、拖动分区。")
+                Text("点菜单栏中的项选中它，点项内的展示块弹出设置；拖动菜单栏项、展示块排序；点 + 添加。下方下拉预览同样点 + 添加内容、点条目编辑、拖动排序。")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 12)
@@ -233,21 +233,16 @@ struct MenuBarPage: View {
         return preview.order.compactMap { id in item.blocks.first { $0.id == id } }
     }
 
-    private func shownSections(_ item: MenuBarItem) -> [DropdownSection] {
-        guard case .sections(let preview, let owner) = reorder, owner == item.id else { return item.dropdown }
-        return preview.order
+    private func shownEntries(_ item: MenuBarItem) -> [DropdownEntry] {
+        guard case .entries(let preview, let owner) = reorder, owner == item.id else { return item.dropdown }
+        return preview.order.compactMap { id in item.dropdown.first { $0.id == id } }
     }
 
     private func isDragged(_ id: UUID) -> Bool {
         switch reorder {
-        case .items(let preview), .blocks(let preview, _): return preview.dragged == id
-        default: return false
+        case .items(let preview), .blocks(let preview, _), .entries(let preview, _): return preview.dragged == id
+        case nil: return false
         }
-    }
-
-    private func isDraggedSection(_ section: DropdownSection, item: UUID) -> Bool {
-        guard case .sections(let preview, let owner) = reorder else { return false }
-        return owner == item && preview.dragged == section
     }
 
     /// SwiftUI 不回调拖动取消（拖到别处松手、Esc）：拖动期间轮询鼠标左键，松开后还没 performDrop 就丢弃预览、回到原序。
@@ -291,10 +286,10 @@ struct MenuBarPage: View {
             guard preview.original == config.items.first(where: { $0.id == item })?.blocks.map(\.id),
                   let move = preview.move else { return false }
             model.edit { $0.moveBlock(in: item, from: move.from, to: move.to) }
-        case .sections(let preview, let item):
-            guard preview.original == config.items.first(where: { $0.id == item })?.dropdown,
+        case .entries(let preview, let item):
+            guard preview.original == config.items.first(where: { $0.id == item })?.dropdown.map(\.id),
                   let move = preview.move else { return false }
-            model.edit { $0.moveSection(in: item, from: move.from, to: move.to) }
+            model.edit { $0.moveEntry(in: item, from: move.from, to: move.to) }
         case nil:
             return false
         }
@@ -304,18 +299,38 @@ struct MenuBarPage: View {
     // MARK: 下拉编辑
 
     private func dropdownEditor(_ item: MenuBarItem, index: Int) -> some View {
-        let hidden = DropdownSection.allCases.filter { !item.dropdown.contains($0) }
-        return VStack(alignment: .leading, spacing: 8) {
-            Text("菜单栏项 \(index + 1) · 下拉菜单").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("菜单栏项 \(index + 1) · 下拉菜单").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Menu {
+                    ForEach(DropdownSection.allCases.filter(\.isAddable), id: \.self) { section in
+                        Button(section.title) {
+                            var id: UUID?
+                            model.edit { id = $0.addEntry(section, to: item.id) }
+                            editingEntry = id
+                        }
+                    }
+                } label: {
+                    Image(systemName: "plus").font(.system(size: 9, weight: .semibold))
+                }
+                .menuStyle(.borderlessButton)
+                .menuIndicator(.hidden)
+                .fixedSize()
+                .frame(width: 16, height: 16)
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
+                .help("添加下拉内容")
+                .accessibilityLabel("添加下拉内容")
+                .accessibilityIdentifier("menubar.dropdown.add")
+            }
+            .frame(width: 300)
             // 行距由各行上下 3pt 补齐：空隙也落在行的放置目标里，松手按预览提交
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(shownSections(item), id: \.self) { section in
-                    sectionRow(section, item: item, enabled: true)
+                ForEach(Array(shownEntries(item).enumerated()), id: \.element.id) { i, entry in
+                    entryRow(entry, item: item, index: i)
                 }
-                if dropdownHover {
-                    ForEach(hidden, id: \.self) { sectionRow($0, item: item, enabled: false) }
-                } else if item.dropdown.isEmpty {
-                    Text("下拉没有分区。悬停这里开启分区。").foregroundStyle(.secondary).padding(8)
+                if item.dropdown.isEmpty {
+                    Text("下拉没有内容。点右上角 + 添加。").foregroundStyle(.secondary).padding(8)
                 }
             }
             .padding(6)
@@ -323,61 +338,67 @@ struct MenuBarPage: View {
             .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .windowBackgroundColor)))
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
             .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
-            .onHover { dropdownHover = $0 }
+            .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: {}, commit: commitReorder))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("下拉菜单")
             .accessibilityIdentifier("menubar.dropdown")
-            Text("悬停预览显示开关与把手（同 iStat 7 Edit Menu）").font(.system(size: 11)).foregroundStyle(.secondary)
+            Text("点条目编辑设置，拖动排序；下拉内容与菜单栏展示块互不联动。").font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
 
-    private func sectionRow(_ section: DropdownSection, item: MenuBarItem, enabled: Bool) -> some View {
-        HStack(spacing: 8) {
-            if dropdownHover {
+    private func entryRow(_ entry: DropdownEntry, item: MenuBarItem, index: Int) -> some View {
+        let editing = editingEntry == entry.id
+        return Button {
+            selectedItem = item.id
+            editingEntry = entry.id
+        } label: {
+            HStack(spacing: 8) {
                 Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(.secondary)
-                    .opacity(enabled ? 1 : 0)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(entry.section.title).font(.system(size: 11)).foregroundStyle(.secondary)
+                    entrySample(entry)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            VStack(alignment: .leading, spacing: 4) {
-                Text(section.title).font(.system(size: 11)).foregroundStyle(.secondary)
-                sectionSample(section)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if dropdownHover {
-                Toggle("显示\(section.title)", isOn: Binding(get: { enabled }, set: { on in
-                    model.edit { $0.setSection(section, enabled: on, in: item.id) }
-                }))
-                .toggleStyle(.switch).controlSize(.mini).labelsHidden()
-                .accessibilityIdentifier("menubar.dropdown.toggle.\(section.rawValue)")
-            }
+            .padding(8)
+            .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.1)))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(editing ? Color.primary.opacity(0.7) : Color.clear, lineWidth: 1))
+            .contentShape(Rectangle())
         }
-        .padding(8)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.1)))
-        .opacity(enabled ? (isDraggedSection(section, item: item.id) ? 0.5 : 1) : 0.5)
+        .buttonStyle(.plain)
+        .opacity(isDragged(entry.id) ? 0.5 : 1)
         .padding(.vertical, 3)
-        .contentShape(Rectangle())
         .onDrag {
-            if enabled { startReorder(.sections(ReorderPreview(original: item.dropdown, dragged: section), item: item.id)) }
-            return NSItemProvider(object: section.rawValue as NSString)
+            startReorder(.entries(ReorderPreview(original: item.dropdown.map(\.id), dragged: entry.id), item: item.id))
+            return NSItemProvider(object: entry.id.uuidString as NSString)
         }
         .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: {
-            guard enabled, case .sections(var preview, let owner) = reorder, owner == item.id else { return }
-            preview.hover(over: section)
-            reorder = .sections(preview, item: owner)
+            guard case .entries(var preview, let owner) = reorder, owner == item.id else { return }
+            preview.hover(over: entry.id)
+            reorder = .entries(preview, item: owner)
         }, commit: commitReorder))
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(section.title)
-        .accessibilityIdentifier("menubar.dropdown.section.\(section.rawValue)")
+        .popover(isPresented: Binding(get: { editing }, set: { if !$0 { editingEntry = nil } }), arrowEdge: .trailing) {
+            EntryEditor(entry: entry, update: { change in
+                model.edit { $0.updateEntry(id: entry.id, in: item.id, change) }
+            }, remove: {
+                editingEntry = nil
+                model.edit { $0.removeEntry(id: entry.id, from: item.id) }
+            })
+        }
+        .help("点按编辑\(entry.section.title)，拖动排序")
+        .accessibilityLabel(entry.section.title)
+        .accessibilityIdentifier("menubar.dropdown.entry.\(index)")
     }
 
-    /// 分区示例内容（同原型 secBody）：一行示例读数 + 按用量着色的柱 / 每核小柱 / 曲线。
-    @ViewBuilder private func sectionSample(_ section: DropdownSection) -> some View {
-        Text(section.sampleRow).font(.system(size: 12)).lineLimit(1)
-        switch section {
+    /// 条目示例内容（同原型 secBody）：一行示例读数（带条目参数）+ 按用量着色的柱 / 每核小柱 / 曲线。
+    @ViewBuilder private func entrySample(_ entry: DropdownEntry) -> some View {
+        Text(entry.sampleRow).font(.system(size: 12)).lineLimit(1)
+        switch entry.section {
         case .cpuOverview: usageBar(23)
         case .gpuOverview: usageBar(8)
         case .memOverview: usageBar(61)
         case .diskSpace: usageBar(47)
-        case .cpuCores:
+        case .cpuCores where entry.coreStyle == .bars:
             HStack(spacing: 4) { ForEach([40, 12, 65, 8, 20, 5, 33, 11], id: \.self) { usageBar($0).frame(width: 22) } }
         case .diskIO: sampleSparkline(color: Color(hexValue: 0x61afef))
         case .netRate: sampleSparkline(color: Color(hexValue: 0x56b6c2))
@@ -550,47 +571,12 @@ struct BlockEditor: View {
         .frame(width: 360)
     }
 
-    @ViewBuilder private var probeRows: some View {
-        let target = block.probe ?? ProbeTarget(host: "")
-        GridRow {
-            rowLabel("协议")
-            Picker("协议", selection: Binding(get: { target.proto }, set: { proto in
-                update { $0.probe?.proto = proto; $0.probe?.port = nil } // 切协议回落默认端口
-            })) {
-                ForEach(ProbeProtocol.allCases, id: \.self) { Text($0.displayName).tag($0) }
-            }
-            .pickerStyle(.segmented).labelsHidden()
-            .accessibilityIdentifier("menubar.block.probe.proto")
-        }
-        if target.proto == .http {
-            GridRow {
-                rowLabel("URL")
-                TextField("https://", text: Binding(get: { target.url ?? "" }, set: { url in update { $0.probe?.url = url.isEmpty ? nil : url } }))
-                    .textFieldStyle(.roundedBorder).labelsHidden()
-                    .accessibilityIdentifier("menubar.block.probe.url")
-            }
-        } else {
-            GridRow {
-                rowLabel("地址")
-                TextField("主机名或 IP", text: Binding(get: { target.host }, set: { host in update { $0.probe?.host = host } }))
-                    .textFieldStyle(.roundedBorder).labelsHidden()
-                    .accessibilityIdentifier("menubar.block.probe.host")
-            }
-        }
-        GridRow {
-            rowLabel("数值")
-            HStack(spacing: 6) {
-                if let defaultPort = target.proto.defaultPort {
-                    number("端口", value: target.port ?? defaultPort, range: 1...65535, id: "menubar.block.probe.port") { port in
-                        update { $0.probe?.port = port == defaultPort ? nil : port }
-                    }
-                }
-                number("间隔(秒)", value: target.intervalSeconds, range: 1...3600, id: "menubar.block.probe.interval") { v in
-                    update { $0.probe?.intervalSeconds = v }
-                }
-                number("超时(秒)", value: target.timeoutSeconds, range: 1...60, id: "menubar.block.probe.timeout") { v in
-                    update { $0.probe?.timeoutSeconds = v }
-                }
+    private var probeRows: some View {
+        ProbeTargetRows(target: block.probe ?? ProbeTarget(host: ""), idPrefix: "menubar.block.probe") { change in
+            update { block in
+                guard var target = block.probe else { return }
+                change(&target)
+                block.probe = target
             }
         }
     }
@@ -613,16 +599,6 @@ struct BlockEditor: View {
         }
     }
 
-    private func number(_ label: String, value: Int, range: ClosedRange<Int>, id: String, set: @escaping (Int) -> Void) -> some View {
-        HStack(spacing: 3) {
-            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
-            TextField(label, value: Binding(get: { value }, set: { set(min(max($0, range.lowerBound), range.upperBound)) }),
-                      format: .number.grouping(.never))
-                .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 54)
-                .accessibilityIdentifier(id)
-        }
-    }
-
     private func swatch(_ hex: UInt32?, name: String, index: Int) -> some View {
         let selected = block.colorHex == hex
         return Button { update { $0.colorHex = hex } } label: {
@@ -642,6 +618,182 @@ struct BlockEditor: View {
         .accessibilityLabel(name)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("menubar.block.color.\(index)")
+    }
+}
+
+/// 拨测目标字段（Grid 行）：协议、地址或 URL、端口 / 间隔 / 超时；展示块浮层与拨测下拉条目浮层共用。
+struct ProbeTargetRows: View {
+    let target: ProbeTarget
+    let idPrefix: String
+    let update: ((inout ProbeTarget) -> Void) -> Void
+
+    var body: some View {
+        GridRow {
+            rowLabel("协议")
+            Picker("协议", selection: Binding(get: { target.proto }, set: { proto in
+                update { $0.proto = proto; $0.port = nil } // 切协议回落默认端口
+            })) {
+                ForEach(ProbeProtocol.allCases, id: \.self) { Text($0.displayName).tag($0) }
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .accessibilityIdentifier("\(idPrefix).proto")
+        }
+        if target.proto == .http {
+            GridRow {
+                rowLabel("URL")
+                TextField("https://", text: Binding(get: { target.url ?? "" }, set: { url in update { $0.url = url.isEmpty ? nil : url } }))
+                    .textFieldStyle(.roundedBorder).labelsHidden()
+                    .accessibilityIdentifier("\(idPrefix).url")
+            }
+        } else {
+            GridRow {
+                rowLabel("地址")
+                TextField("主机名或 IP", text: Binding(get: { target.host }, set: { host in update { $0.host = host } }))
+                    .textFieldStyle(.roundedBorder).labelsHidden()
+                    .accessibilityIdentifier("\(idPrefix).host")
+            }
+        }
+        GridRow {
+            rowLabel("数值")
+            HStack(spacing: 6) {
+                if let defaultPort = target.proto.defaultPort {
+                    number("端口", value: target.port ?? defaultPort, range: 1...65535, id: "\(idPrefix).port") { port in
+                        update { $0.port = port == defaultPort ? nil : port }
+                    }
+                }
+                number("间隔(秒)", value: target.intervalSeconds, range: 1...3600, id: "\(idPrefix).interval") { v in
+                    update { $0.intervalSeconds = v }
+                }
+                number("超时(秒)", value: target.timeoutSeconds, range: 1...60, id: "\(idPrefix).timeout") { v in
+                    update { $0.timeoutSeconds = v }
+                }
+            }
+        }
+    }
+
+    private func rowLabel(_ text: String) -> some View {
+        Text(text).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+    }
+
+    private func number(_ label: String, value: Int, range: ClosedRange<Int>, id: String, set: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 3) {
+            Text(label).font(.system(size: 11)).foregroundStyle(.secondary)
+            TextField(label, value: Binding(get: { value }, set: { set(min(max($0, range.lowerBound), range.upperBound)) }),
+                      format: .number.grouping(.never))
+                .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 54)
+                .accessibilityIdentifier(id)
+        }
+    }
+}
+
+/// 下拉条目设置浮层：按种类给参数（曲线时间窗、卷、接口、每核样式、拨测目标），底部移除。
+struct EntryEditor: View {
+    let entry: DropdownEntry
+    let update: ((inout DropdownEntry) -> Void) -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(entry.section.title).font(.system(size: 13, weight: .semibold))
+            Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+                if entry.section.hasCurve {
+                    GridRow {
+                        rowLabel("曲线")
+                        Picker("曲线时间窗", selection: Binding(get: { entry.curveWindow ?? 0 }, set: { v in update { $0.curveWindow = v == 0 ? nil : v } })) {
+                            Text("跟随全局").tag(0)
+                            Text("60 秒").tag(60)
+                            Text("5 分钟").tag(300)
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                        .accessibilityIdentifier("menubar.entry.curveWindow")
+                    }
+                }
+                if entry.section == .diskSpace {
+                    GridRow {
+                        rowLabel("卷")
+                        Picker("卷", selection: Binding(get: { entry.volume ?? "" }, set: { v in update { $0.volume = v.isEmpty || v == "/" ? nil : v } })) {
+                            Text("启动卷").tag("")
+                            ForEach(DiskCapacity.volumes().filter { $0.path != "/" }, id: \.path) { Text($0.name).tag($0.path) }
+                            if let volume = entry.volume, !DiskCapacity.volumes().contains(where: { $0.path == volume }) {
+                                Text("\(volume)（未挂载）").tag(volume)
+                            }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("menubar.entry.volume")
+                    }
+                }
+                if entry.section == .netRate {
+                    GridRow {
+                        rowLabel("接口")
+                        Picker("接口", selection: Binding(get: { entry.interface ?? "" }, set: { v in update { $0.interface = v.isEmpty ? nil : v } })) {
+                            Text("全部接口").tag("")
+                            ForEach(NetAggregator.interfaceNames(), id: \.self) { Text($0).tag($0) }
+                            if let name = entry.interface, !NetAggregator.interfaceNames().contains(name) {
+                                Text("\(name)（不存在）").tag(name)
+                            }
+                        }
+                        .labelsHidden()
+                        .accessibilityIdentifier("menubar.entry.interface")
+                    }
+                }
+                if entry.section == .cpuCores {
+                    GridRow {
+                        rowLabel("样式")
+                        Picker("每核样式", selection: Binding(get: { entry.coreStyle }, set: { v in update { $0.coreStyle = v } })) {
+                            Text("柱").tag(CoreStyle.bars)
+                            Text("数字").tag(CoreStyle.numbers)
+                        }
+                        .pickerStyle(.segmented).labelsHidden()
+                        .accessibilityIdentifier("menubar.entry.coreStyle")
+                    }
+                }
+            }
+            if entry.section == .probeList { probeTargets }
+            if !entry.section.hasCurve, ![.diskSpace, .netRate, .cpuCores, .probeList].contains(entry.section) {
+                Text("此内容没有可调设置。").font(.system(size: 11)).foregroundStyle(.secondary)
+            }
+            HStack {
+                Spacer()
+                Button("移除", role: .destructive, action: remove)
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("menubar.entry.remove")
+            }
+        }
+        .padding(14)
+        .frame(width: 360)
+    }
+
+    // 拨测目标列表：每个目标一组字段 + 删除；末尾添加（默认目标）
+    @ViewBuilder private var probeTargets: some View {
+        ForEach(Array(entry.probeTargets.enumerated()), id: \.element.id) { i, target in
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("目标 \(i + 1)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("删除") { update { $0.probeTargets.removeAll { $0.id == target.id } } }
+                        .controlSize(.small)
+                        .accessibilityIdentifier("menubar.entry.probe.\(i).remove")
+                }
+                Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 8) {
+                    ProbeTargetRows(target: target, idPrefix: "menubar.entry.probe.\(i)") { change in
+                        update { entry in
+                            guard let j = entry.probeTargets.firstIndex(where: { $0.id == target.id }) else { return }
+                            change(&entry.probeTargets[j])
+                        }
+                    }
+                }
+            }
+        }
+        Button {
+            update { $0.probeTargets.append(ProbeTarget(host: ProbeTarget.defaultTargets[0].host)) }
+        } label: {
+            Label("添加目标", systemImage: "plus")
+        }
+        .accessibilityIdentifier("menubar.entry.probe.add")
+    }
+
+    private func rowLabel(_ text: String) -> some View {
+        Text(text).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
     }
 }
 
@@ -737,6 +889,20 @@ extension DropdownSection {
         case .netInterfaces: return "Wi-Fi 192.168.1.23 · utun3 10.8.0.2"
         case .loadAverage: return "1.82 · 1.64 · 1.40"
         case .probeList: return "1.1.1.1 icmp 18 ms · git.corp tcp:22 42 ms"
+        }
+    }
+}
+
+extension DropdownEntry {
+    /// 条目示例行：种类示例 + 参数（卷、接口、拨测目标），与运行时下拉显示的内容对应。
+    var sampleRow: String {
+        switch section {
+        case .diskSpace: return volume.map { "\(($0 as NSString).lastPathComponent) 470 / 1000 GB" } ?? section.sampleRow
+        case .netRate: return interface.map { "\($0) ↑ 120 KB/s · ↓ 2.4 MB/s" } ?? section.sampleRow
+        case .cpuCores where coreStyle == .numbers: return "P0 40% · P1 12% · P2 65% · E3 8%"
+        case .probeList:
+            return probeTargets.isEmpty ? "没有目标" : probeTargets.map { "\($0.displayAddress) \($0.proto.displayName)" }.joined(separator: " · ")
+        default: return section.sampleRow
         }
     }
 }

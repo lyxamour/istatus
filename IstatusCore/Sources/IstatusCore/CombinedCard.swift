@@ -1,35 +1,40 @@
 import CoreGraphics
 import Foundation
 
-/// 菜单栏项下拉（#48，iStat 式单列分区）：分区 = 该菜单栏项 dropdown 的分区按存储顺序、点分区标题展开的子卡片，以及子卡片定位。
+/// 菜单栏项下拉（#48，iStat 式单列）：条目 = 该菜单栏项 dropdown 的条目按存储顺序、点条目标题展开的子卡片，以及子卡片定位。
 public struct CombinedCard: Equatable {
     // 子卡片与合并卡片的水平间距（稿 `.combo-wrap` gap 8）
     public static let flyoutGap = 8.0
 
-    public private(set) var sections: [DropdownSection]
-    /// 展开子卡片的分区（子卡片 = 该分区所属模块的完整卡片）；nil = 收起
-    public private(set) var expanded: DropdownSection?
+    public private(set) var entries: [DropdownEntry]
+    /// 展开子卡片的条目 id（子卡片 = 该条目所属模块的完整卡片）；nil = 收起
+    public private(set) var expanded: UUID?
 
-    public init(sections: [DropdownSection] = []) {
-        self.sections = Self.unique(sections)
+    public init(entries: [DropdownEntry] = []) {
+        self.entries = Self.unique(entries)
     }
 
-    /// 分区增减 / 换序：展开的分区被移除则收起子卡片。
-    public mutating func setSections(_ newSections: [DropdownSection]) {
-        sections = Self.unique(newSections)
-        if let section = expanded, !sections.contains(section) { expanded = nil }
+    /// 展开中的条目。
+    public var expandedEntry: DropdownEntry? {
+        entries.first { $0.id == expanded }
     }
 
-    /// 点分区标题：展开该分区所属模块的完整卡片；再点同一标题收起。
-    public mutating func toggle(_ section: DropdownSection) {
-        guard sections.contains(section) else { return }
-        expanded = expanded == section ? nil : section
+    /// 条目增减 / 换序 / 改参数：展开的条目被移除则收起子卡片。
+    public mutating func setEntries(_ newEntries: [DropdownEntry]) {
+        entries = Self.unique(newEntries)
+        if expandedEntry == nil { expanded = nil }
     }
 
-    // 手写 / 旧版 JSON 可能含重复分区：保留首次出现，顺序不变（视图按分区做 id，须唯一）
-    private static func unique(_ sections: [DropdownSection]) -> [DropdownSection] {
-        var seen = Set<DropdownSection>()
-        return sections.filter { seen.insert($0).inserted }
+    /// 点条目标题：展开该条目所属模块的完整卡片；再点同一标题收起。
+    public mutating func toggle(_ id: UUID) {
+        guard entries.contains(where: { $0.id == id }) else { return }
+        expanded = expanded == id ? nil : id
+    }
+
+    // 手写 JSON 可能含重复 id：保留首次出现，顺序不变（视图按条目 id 做标识，须唯一）
+    private static func unique(_ entries: [DropdownEntry]) -> [DropdownEntry] {
+        var seen = Set<UUID>()
+        return entries.filter { seen.insert($0.id).inserted }
     }
 
     /// 子卡片窗口位置（屏幕坐标、左下原点）：顶边与分区顶边对齐（top = 分区顶距卡片顶，负值夹到 0），默认放卡片右侧；

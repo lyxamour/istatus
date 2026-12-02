@@ -35,4 +35,28 @@ final class NetStoreSeriesTests: XCTestCase {
         XCTAssertEqual(series.count, 61)
         XCTAssertEqual(series[0].up, 239, accuracy: 0.001)
     }
+
+    /// R48：按接口记的历史与合计历史分开，按接口取曲线；没记过的接口为空。
+    func testInterfaceSeriesSeparateFromTotal() {
+        let store = NetStore()
+        let base = 100_000.0
+        for i in 0..<10 {
+            let date = Date(timeIntervalSinceReferenceDate: base + Double(i))
+            store.record(up: 100, down: 100, at: date)
+            store.record(up: Double(i), down: 1, at: date, interface: "en0")
+        }
+        XCTAssertEqual(store.series(window: 60, interface: "en0").map(\.up), (0..<10).map(Double.init))
+        XCTAssertEqual(store.series(window: 60).map(\.up), Array(repeating: 100, count: 10))
+        XCTAssertEqual(store.series(window: 60, interface: "en9").count, 0)
+    }
+
+    /// R48：两次读之间给出各接口速率（排除 loopback）。
+    func testReaderReportsPerInterfaceRates() throws {
+        let reader = NetReader()
+        XCTAssertNil(try reader.read())
+        Thread.sleep(forTimeInterval: 0.2)
+        _ = try reader.read()
+        XCTAssertFalse(reader.interfaceRates.isEmpty)
+        XCTAssertFalse(reader.interfaceRates.keys.contains("lo0"))
+    }
 }

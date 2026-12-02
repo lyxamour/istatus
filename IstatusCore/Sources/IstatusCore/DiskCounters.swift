@@ -75,4 +75,21 @@ public struct DiskCapacity: Equatable {
     public var usagePercent: Double {
         totalBytes == 0 ? 0 : Double(usedBytes) / Double(totalBytes) * 100
     }
+
+    /// 卷容量：volumeAvailableCapacity 不含可回收空间；importantUsage 口径
+    /// 会多出 purgeable 部分（本机实测差约 2GB，见 research/disk-io），改用须在 UI 注明。
+    public static func of(volume path: String) -> DiskCapacity? {
+        let url = URL(fileURLWithPath: path)
+        guard let values = try? url.resourceValues(forKeys: [.volumeTotalCapacityKey, .volumeAvailableCapacityKey]),
+              let total = values.volumeTotalCapacity, let available = values.volumeAvailableCapacity else { return nil }
+        return DiskCapacity(totalBytes: UInt64(total), availableBytes: UInt64(available))
+    }
+
+    /// 已挂载的可见卷（挂载路径、卷名），供下拉磁盘容量条目选择卷。
+    public static func volumes() -> [(path: String, name: String)] {
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeNameKey], options: [.skipHiddenVolumes]) ?? []
+        return urls.map { url in
+            (url.path, (try? url.resourceValues(forKeys: [.volumeNameKey]).volumeName) ?? url.lastPathComponent)
+        }
+    }
 }

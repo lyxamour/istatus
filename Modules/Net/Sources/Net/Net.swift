@@ -6,7 +6,9 @@ import IstatusCore
 public enum NetReaderError: Error { case systemCall(Int32) }
 
 public final class NetReader {
-    private var previous: (counters: NetCounters, at: TimeInterval)?
+    private var previous: (counters: [String: NetCounters], at: TimeInterval)?
+    /// 上次 read() 的各接口速率（排除 loopback；该接口计数回退或新出现时缺席）。
+    public private(set) var interfaceRates: [String: NetRate] = [:]
 
     public init() {}
 
@@ -54,17 +56,25 @@ public final class NetReader {
 
     /// 两次采样差分得速率；首次采样建立基线返回 nil，计数器重置时丢弃该次差值返回 nil。
     public func read() throws -> NetRate? {
-        let counters = NetAggregator.aggregate(try Self.currentInterfaceCounters())
+        let counters = NetAggregator.byName(try Self.currentInterfaceCounters())
         let now = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
         defer { previous = (counters, now) }
         guard let previous else { return nil }
-        return counters.rate(since: previous.counters, elapsed: now - previous.at)
+        let elapsed = now - previous.at
+        interfaceRates = [:]
+        for (name, current) in counters {
+            if let old = previous.counters[name], let rate = current.rate(since: old, elapsed: elapsed) { interfaceRates[name] = rate }
+        }
+        return NetAggregator.total(counters).rate(since: NetAggregator.total(previous.counters), elapsed: elapsed)
     }
 }
 
 public final class NetStore: ObservableObject {
     @Published public private(set) var sample: NetRate?
     @Published public private(set) var history: [(date: Date, up: Double, down: Double)] = []
+    /// 各接口最近速率与曲线历史（下拉网络条目选了接口时用）
+    @Published public private(set) var interfaceSamples: [String: NetRate] = [:]
+    @Published public private(set) var interfaceHistory: [String: [(date: Date, up: Double, down: Double)]] = [:]
     private let reader = NetReader()
 
     public init() {}
@@ -73,22 +83,35 @@ public final class NetStore: ObservableObject {
         do {
             guard let rate = try reader.read() else { return }
             self.sample = rate
-            record(up: rate.upBytesPerSecond, down: rate.downBytesPerSecond, at: Date())
+            let now = Date()
+            record(up: rate.upBytesPerSecond, down: rate.downBytesPerSecond, at: now)
+            interfaceSamples = reader.interfaceRates
+            for (name, rate) in reader.interfaceRates {
+                record(up: rate.upBytesPerSecond, down: rate.downBytesPerSecond, at: now, interface: name)
+            }
         } catch {
             NSLog("Net sampling failed: %@", String(describing: error))
         }
     }
 
-    /// 追加采样点并裁剪到 300s 窗口（测试注入同走此路）。
-    public func record(up: Double, down: Double, at date: Date) {
-        history.append((date, up, down))
-        history.removeAll { date.timeIntervalSince($0.date) > 300 }
+    /// 追加采样点并裁剪到 300s 窗口（测试注入同走此路）；interface 非 nil 记到该接口的历史。
+    public func record(up: Double, down: Double, at date: Date, interface: String? = nil) {
+        guard let interface else {
+            history.append((date, up, down))
+            history.removeAll { date.timeIntervalSince($0.date) > 300 }
+            return
+        }
+        var points = interfaceHistory[interface] ?? []
+        points.append((date, up, down))
+        points.removeAll { date.timeIntervalSince($0.date) > 300 }
+        interfaceHistory[interface] = points
     }
 
-    /// 曲线数据：60s 视图返回原始点，5m 视图返回 5s 桶均值降采样（上下行各自聚合，桶边界一致）。
-    public func series(window: TimeInterval) -> [(date: Date, up: Double, down: Double)] {
-        let ups = CurveSeries.reduce(history.map { ($0.date, $0.up) }, window: window)
-        let downs = CurveSeries.reduce(history.map { ($0.date, $0.down) }, window: window)
+    /// 曲线数据：60s 视图返回原始点，5m 视图返回 5s 桶均值降采样（上下行各自聚合，桶边界一致）；interface 非 nil 取该接口。
+    public func series(window: TimeInterval, interface: String? = nil) -> [(date: Date, up: Double, down: Double)] {
+        let points = interface.map { interfaceHistory[$0] ?? [] } ?? history
+        let ups = CurveSeries.reduce(points.map { ($0.date, $0.up) }, window: window)
+        let downs = CurveSeries.reduce(points.map { ($0.date, $0.down) }, window: window)
         return ups.indices.map { (date: ups[$0].0, up: ups[$0].1, down: downs[$0].1) }
     }
 }

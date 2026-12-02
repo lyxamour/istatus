@@ -82,38 +82,31 @@ final class MenuBarEditorTests: XCTestCase {
         XCTAssertNil(config.items[0].blocks[0].probe)
     }
 
-    func testChangingMetricToNewModuleEnablesItsFirstSection() {
+    // R48：换指标（含换到新模块）不改下拉
+    func testChangingMetricNeverChangesDropdown() {
         var (config, item) = oneItem([.cpuUsage])
         let block = config.items[0].blocks[0].id
+        let before = config.items[0].dropdown
         config.updateBlock(id: block, in: item) { $0.metric = .diskIO }
-        XCTAssertEqual(config.items[0].dropdown, [.cpuOverview, .diskSpace])
-        config.updateBlock(id: block, in: item) { $0.metric = .diskUsage } // 同模块不再追加
-        XCTAssertEqual(config.items[0].dropdown, [.cpuOverview, .diskSpace])
+        config.updateBlock(id: block, in: item) { $0.metric = .probeRTT }
+        XCTAssertEqual(config.items[0].dropdown, before)
     }
 
-    func testSectionToggleAppendsAndRemoves() {
-        var (config, item) = oneItem([.cpuUsage, .memUsage])
-        XCTAssertEqual(config.items[0].dropdown, [.cpuOverview, .memOverview])
-        config.setSection(.cpuCores, enabled: true, in: item)
-        config.setSection(.cpuOverview, enabled: true, in: item) // 已开不动
-        XCTAssertEqual(config.items[0].dropdown, [.cpuOverview, .memOverview, .cpuCores])
-        config.setSection(.cpuOverview, enabled: false, in: item)
-        XCTAssertEqual(config.items[0].dropdown, [.memOverview, .cpuCores])
-        config.setSection(.probeList, enabled: true, in: item) // 下拉可开块里没有的模块
-        XCTAssertEqual(config.items[0].dropdown, [.memOverview, .cpuCores, .probeList])
-    }
-
-    func testMoveSection() {
-        var (config, item) = oneItem([.cpuUsage, .memUsage, .netBoth])
-        config.moveSection(in: item, from: 2, to: 0)
-        XCTAssertEqual(config.items[0].dropdown, [.netRate, .cpuOverview, .memOverview])
+    // 下拉条目可加块里没有的模块，同种类可多个
+    func testEntriesIndependentOfBlocks() {
+        var (config, item) = oneItem([.cpuUsage])
+        config.addEntry(.memOverview, to: item)
+        config.addEntry(.memOverview, to: item)
+        XCTAssertEqual(config.items[0].dropdown.map(\.section), [.cpuOverview, .memOverview, .memOverview])
+        XCTAssertEqual(config.items[0].blocks.map(\.metric), [.cpuUsage])
     }
 
     func testEditsOnUnknownIDsAreIgnored() {
         var (config, _) = oneItem([.cpuUsage])
         let before = config
         config.updateBlock(id: UUID(), in: config.items[0].id) { $0.label = "x" }
-        config.setSection(.cpuCores, enabled: true, in: UUID())
+        config.addEntry(.cpuCores, to: UUID())
+        config.updateEntry(id: UUID(), in: config.items[0].id) { $0.coreStyle = .numbers }
         XCTAssertEqual(config, before)
     }
 

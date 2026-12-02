@@ -26,7 +26,7 @@ final class MenuBarConfigTests: XCTestCase {
         let config = makeSettings().menuBarConfig
         XCTAssertEqual(config.items.count, 1)
         XCTAssertEqual(config.items[0].blocks.map(\.metric), [.cpuUsage, .memUsage, .netBoth])
-        XCTAssertEqual(config.items[0].dropdown, [.cpuOverview, .memOverview, .netRate])
+        XCTAssertEqual(config.items[0].dropdown.map(\.section), [.cpuOverview, .memOverview, .netRate])
         XCTAssertEqual(config.sampledModules, [.cpu, .ram, .net])
     }
 
@@ -87,7 +87,7 @@ final class MenuBarConfigTests: XCTestCase {
         let b = config.addItem(metric: .gpuUsage)
         let c = config.addItem(metric: .probeRTT)
         XCTAssertEqual(config.items.map(\.id), [a, b, c])
-        XCTAssertEqual(config.items[1].dropdown, [.gpuOverview])
+        XCTAssertEqual(config.items[1].dropdown.map(\.section), [.gpuOverview])
 
         config.moveItem(from: 2, to: 0)
         XCTAssertEqual(config.items.map(\.id), [c, a, b])
@@ -138,32 +138,135 @@ final class MenuBarConfigTests: XCTestCase {
         config.addBlock(metric: .cpuUsage, to: item, probe: target) // ignored for non-probe metric
         config.addItem(metric: .probeRTT)
         XCTAssertEqual(config.items[0].blocks.map(\.probe), [nil, target, nil])
-        XCTAssertEqual(config.probeTargets.map(\.host), ["1.1.1.1", "119.29.29.29"])
+        // the new probe item's block target, then its default probe entry's own target (ProbeStore dedupes by endpoint)
+        XCTAssertEqual(config.probeTargets.map(\.host), ["1.1.1.1", "119.29.29.29", "119.29.29.29"])
     }
 
     // MARK: dropdown
 
-    func testAddingBlockEnablesFirstSectionOfModuleWithoutOne() {
+    // R48: a new item gets one default entry for its initial metric; blocks never change the dropdown afterwards
+    func testNewItemGetsOneDefaultEntryAndBlocksNeverChangeDropdown() throws {
         var config = MenuBarConfig(items: [])
         let item = config.addItem(metric: .cpuUsage)
-        config.addBlock(metric: .diskIO, to: item)
-        XCTAssertEqual(config.items[0].dropdown, [.cpuOverview, .diskSpace]) // module's first section, appended
-    }
-
-    func testAddingBlockKeepsDropdownWhenModuleAlreadyShown() {
-        var config = MenuBarConfig(items: [])
-        let item = config.addItem(metric: .cpuUsage)
-        config.items[0].dropdown = [.cpuProcesses] // user picked another CPU section
-        config.addBlock(metric: .cpuUsage, to: item)
-        XCTAssertEqual(config.items[0].dropdown, [.cpuProcesses])
-    }
-
-    func testRemovingBlockKeepsDropdown() throws {
-        var config = MenuBarConfig(items: [])
-        let item = config.addItem(metric: .cpuUsage)
-        let disk = try XCTUnwrap(config.addBlock(metric: .diskUsage, to: item))
+        XCTAssertEqual(config.items[0].dropdown.map(\.section), [.cpuOverview])
+        let before = config.items[0].dropdown
+        let disk = try XCTUnwrap(config.addBlock(metric: .diskIO, to: item))
+        config.addBlock(metric: .probeRTT, to: item)
+        XCTAssertEqual(config.items[0].dropdown, before)
         config.removeBlock(id: disk, from: item)
-        XCTAssertEqual(config.items[0].dropdown, [.cpuOverview, .diskSpace]) // dropdown stays user-owned
+        XCTAssertEqual(config.items[0].dropdown, before)
+        XCTAssertEqual(MenuBarItem(metrics: [.loadOne, .cpuUsage]).dropdown.map(\.section), [.loadAverage])
+        XCTAssertEqual(MenuBarItem(metrics: []).dropdown, [])
+    }
+
+    func testAddRemoveMoveEntriesAllowsSameKindTwice() throws {
+        var config = MenuBarConfig(items: [])
+        let item = config.addItem(metric: .cpuUsage)
+        let first = config.items[0].dropdown[0].id
+        let a = try XCTUnwrap(config.addEntry(.probeList, to: item))
+        let b = try XCTUnwrap(config.addEntry(.probeList, to: item))
+        let net = try XCTUnwrap(config.addEntry(.netRate, to: item))
+        XCTAssertNotEqual(a, b)
+        XCTAssertEqual(config.items[0].dropdown.map(\.id), [first, a, b, net])
+        XCTAssertEqual(config.items[0].dropdown[1].probeTargets.map(\.host), [ProbeTarget.defaultTargets[0].host])
+
+        config.moveEntry(in: item, from: 3, to: 0)
+        XCTAssertEqual(config.items[0].dropdown.map(\.id), [net, first, a, b])
+        config.removeEntry(id: a, from: item)
+        XCTAssertEqual(config.items[0].dropdown.map(\.id), [net, first, b])
+        XCTAssertNil(config.addEntry(.cpuCores, to: UUID()))
+    }
+
+    func testEntrySettingsKeepIdAndKind() {
+        var config = MenuBarConfig(items: [MenuBarItem(metrics: [.netBoth])])
+        let item = config.items[0].id
+        let entry = config.items[0].dropdown[0]
+        config.updateEntry(id: entry.id, in: item) {
+            $0.interface = "en0"
+            $0.curveWindow = 300
+            $0.id = UUID()
+            $0.section = .cpuCores
+        }
+        XCTAssertEqual(config.items[0].dropdown[0].id, entry.id)
+        XCTAssertEqual(config.items[0].dropdown[0].section, .netRate)
+        XCTAssertEqual(config.items[0].dropdown[0].interface, "en0")
+        XCTAssertEqual(config.items[0].dropdown[0].curveWindow, 300)
+    }
+
+    // R48 q4: probe entries carry their own targets; the scheduler gets block targets + entry targets
+    func testProbeEntryTargetsMergeIntoSchedulerTargets() throws {
+        var config = MenuBarConfig(items: [])
+        let item = config.addItem(metric: .cpuUsage)
+        config.addBlock(metric: .probeRTT, to: item, probe: ProbeTarget(host: "1.1.1.1"))
+        let entry = try XCTUnwrap(config.addEntry(.probeList, to: item))
+        config.updateEntry(id: entry, in: item) {
+            $0.probeTargets = [ProbeTarget(host: "8.8.8.8", proto: .tcp, port: 53), ProbeTarget(host: "1.1.1.1")]
+        }
+        XCTAssertEqual(config.probeTargets.map(\.host), ["1.1.1.1", "8.8.8.8", "1.1.1.1"]) // ProbeStore dedupes by endpoint
+        XCTAssertEqual(config.items[0].blocks.compactMap(\.probe).map(\.host), ["1.1.1.1"]) // blocks untouched
+    }
+
+    // R48: modules used only by dropdown entries are sampled too
+    func testSampledModulesIncludeDropdownEntryModules() {
+        var config = MenuBarConfig(items: [])
+        let item = config.addItem(metric: .cpuUsage)
+        config.addEntry(.diskSpace, to: item)
+        config.addEntry(.probeList, to: item)
+        XCTAssertEqual(config.sampledModules, [.cpu, .disk, .probe])
+    }
+
+    // R48 migration: old dropdown = array of section names; decode into default-parameter entries in order,
+    // the old probe section lists the item's probe block targets, nothing falls back to the default config
+    func testOldSectionArrayMigratesToEntries() throws {
+        let settings = makeSettings()
+        let json = #"{"items":[{"id":"00000000-0000-0000-0000-000000000001","dropdown":["net.rate","cpu.procs","probe.list","cpu.overview"],"blocks":[{"id":"00000000-0000-0000-0000-000000000101","metric":"probe.rtt","form":"text","label":"DNS","width":0,"fontSize":11,"probe":{"id":"00000000-0000-0000-0000-000000000201","host":"9.9.9.9","proto":"icmp","intervalSeconds":5,"timeoutSeconds":2}}]}]}"#
+        settings.defaults.set(Data(json.utf8), forKey: AppSettings.menuBarConfigKey)
+
+        let config = settings.menuBarConfig
+
+        XCTAssertNotEqual(config, .makeDefault())
+        let entries = config.items[0].dropdown
+        XCTAssertEqual(entries.map(\.section), [.netRate, .cpuProcesses, .probeList, .cpuOverview])
+        XCTAssertEqual(Set(entries.map(\.id)).count, 4)
+        XCTAssertEqual(entries[2].probeTargets.map(\.host), ["9.9.9.9"])
+        XCTAssertTrue(entries.allSatisfy { $0.curveWindow == nil && $0.interface == nil && $0.volume == nil && $0.coreStyle == .bars })
+        XCTAssertEqual(config.items[0].blocks[0].label, "DNS")
+
+        // saved back in the new shape, it reads identically
+        settings.menuBarConfig = config
+        XCTAssertEqual(AppSettings(defaults: settings.defaults).menuBarConfig, config)
+    }
+
+    func testEntryWithoutParameterKeysDecodesWithDefaults() throws {
+        let json = #"{"id":"00000000-0000-0000-0000-000000000301","section":"cpu.cores"}"#
+        let entry = try JSONDecoder().decode(DropdownEntry.self, from: Data(json.utf8))
+        XCTAssertEqual(entry.section, .cpuCores)
+        XCTAssertEqual(entry.coreStyle, .bars)
+        XCTAssertEqual(entry.probeTargets, [])
+    }
+
+    func testEntrySettingsRoundTrip() throws {
+        var config = MenuBarConfig(items: [MenuBarItem(metrics: [.cpuUsage])])
+        let item = config.items[0].id
+        for section in [DropdownSection.cpuCores, .diskSpace, .netRate, .loadAverage, .probeList] { config.addEntry(section, to: item) }
+        config.updateEntry(id: config.items[0].dropdown[1].id, in: item) { $0.coreStyle = .numbers }
+        config.updateEntry(id: config.items[0].dropdown[2].id, in: item) { $0.volume = "/Volumes/Data" }
+        config.updateEntry(id: config.items[0].dropdown[3].id, in: item) { $0.interface = "en0"; $0.curveWindow = 60 }
+        config.updateEntry(id: config.items[0].dropdown[4].id, in: item) { $0.curveWindow = 300 }
+        config.updateEntry(id: config.items[0].dropdown[5].id, in: item) { $0.probeTargets.append(ProbeTarget(host: "example.com", proto: .http, url: "https://example.com")) }
+
+        let decoded = try JSONDecoder().decode(MenuBarConfig.self, from: JSONEncoder().encode(config))
+
+        XCTAssertEqual(decoded, config)
+        XCTAssertEqual(decoded.items[0].dropdown[1].coreStyle, .numbers)
+        XCTAssertEqual(decoded.items[0].dropdown[2].volume, "/Volumes/Data")
+        XCTAssertEqual(decoded.items[0].dropdown[3].interface, "en0")
+        XCTAssertEqual(decoded.items[0].dropdown[5].probeTargets.count, 2)
+    }
+
+    func testAddMenuHidesKindsWithoutDataSource() {
+        XCTAssertEqual(DropdownSection.allCases.filter { !$0.isAddable }, [.cpuProcesses, .memProcesses, .netInterfaces])
+        XCTAssertEqual(DropdownSection.allCases.filter(\.hasCurve), [.cpuOverview, .gpuOverview, .netRate, .loadAverage])
     }
 
     // MARK: persistence
@@ -195,7 +298,7 @@ final class MenuBarConfigTests: XCTestCase {
 
         XCTAssertNotEqual(config, .makeDefault())
         XCTAssertEqual(config.items.count, 1)
-        XCTAssertEqual(config.items[0].dropdown, [.loadAverage])
+        XCTAssertEqual(config.items[0].dropdown.map(\.section), [.loadAverage])
         let block = config.items[0].blocks[0]
         XCTAssertEqual(block.metric, .loadOne)
         XCTAssertEqual(block.form, .sparkline)

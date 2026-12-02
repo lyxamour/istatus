@@ -48,14 +48,34 @@ public enum NetAggregator {
 
     /// 聚合计数：排除 loopback；IPv4/IPv6 双栈按接口名去重（同名条目计数相同）。
     public static func aggregate(_ interfaces: [InterfaceCounters]) -> NetCounters {
-        var byName: [String: InterfaceCounters] = [:]
+        total(byName(interfaces))
+    }
+
+    /// 各接口计数（排除 loopback，同名去重）。
+    public static func byName(_ interfaces: [InterfaceCounters]) -> [String: NetCounters] {
+        var result: [String: NetCounters] = [:]
         for entry in interfaces where isCounted(entry.name) {
-            byName[entry.name] = entry
+            result[entry.name] = NetCounters(ibytes: entry.ibytes, obytes: entry.obytes)
         }
-        var total = NetCounters(ibytes: 0, obytes: 0)
-        for entry in byName.values {
-            total = NetCounters(ibytes: total.ibytes + entry.ibytes, obytes: total.obytes + entry.obytes)
+        return result
+    }
+
+    public static func total(_ byName: [String: NetCounters]) -> NetCounters {
+        byName.values.reduce(NetCounters(ibytes: 0, obytes: 0)) {
+            NetCounters(ibytes: $0.ibytes + $1.ibytes, obytes: $0.obytes + $1.obytes)
         }
-        return total
+    }
+
+    /// 本机接口名（排除 loopback），供下拉网络条目选择接口。
+    public static func interfaceNames() -> [String] {
+        guard let list = if_nameindex() else { return [] }
+        defer { if_freenameindex(list) }
+        var names: [String] = []
+        var entry = list
+        while entry.pointee.if_index != 0, let name = entry.pointee.if_name {
+            names.append(String(cString: name))
+            entry += 1
+        }
+        return names.filter(isCounted)
     }
 }

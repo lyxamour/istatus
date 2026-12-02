@@ -237,8 +237,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         )
         if settings.trayInterval != trayInterval { setupTrayTimer() }
 
-        Shared.probeStore.reload(targets: settings.menuBarConfig.probeTargets) // 拨测目标 = 拨测展示块自带目标（#49）
-        // 只采任一展示块用到的模块（菜单栏项的面板 / 合并下拉分区也只来自这些模块）
+        Shared.probeStore.reload(targets: settings.menuBarConfig.probeTargets) // 拨测目标 = 拨测展示块与拨测下拉条目自带目标
+        // 只采任一展示块或下拉条目用到的模块
         let sampled = settings.menuBarConfig.sampledModules
         if sampled != sampledModules {
             sampledModules = sampled
@@ -331,8 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // 打开中的下拉随所属菜单栏项的 dropdown 增减 / 换序（menubar.config 变更即生效）；该项被移除时收起
         if combinedPopover?.isShown == true {
             if let name = combinedItemName, let id = itemIDs[name], let menuItem = config.items.first(where: { $0.id == id }) {
-                combinedModel.card.setSections(menuItem.dropdown)
-                combinedModel.probeTargets = menuItem.probeTargets
+                combinedModel.card.setEntries(menuItem.dropdown)
             } else {
                 combinedPopover?.performClose(nil)
             }
@@ -365,8 +364,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         combinedItemName = item
         // 每次打开子卡片收起；先按不滚动排版量自然高度，超出屏幕可见高度才改为分区滚动 + 固定高度
-        combinedModel.card = CombinedCard(sections: menuItem.dropdown)
-        combinedModel.probeTargets = menuItem.probeTargets
+        combinedModel.card = CombinedCard(entries: menuItem.dropdown)
         let natural = NSHostingController(rootView: CombinedPanel(model: combinedModel)).view.fittingSize.height
         let limit = CombinedCard.maxHeight(visibleScreenHeight: Double(sender.window?.screen?.visibleFrame.height ?? .greatestFiniteMagnitude))
         let hosting = NSHostingController(rootView: CombinedPanel(model: combinedModel, maxHeight: natural > limit ? limit : nil))
@@ -380,7 +378,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     // 子卡片：无边框子窗口挂在合并下拉窗口上，顶边与展开分区顶边对齐（CombinedCard.flyoutFrame）
     private func updateFlyout() {
         let card = combinedModel.card
-        guard let section = card.expanded, card.sections.contains(section),
+        guard let entry = card.expandedEntry,
               let popover = combinedPopover, popover.isShown,
               let view = popover.contentViewController?.view, let window = view.window else {
             closeFlyout()
@@ -396,7 +394,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             flyoutPanel = panel
             return panel
         }()
-        let module = section.module
+        let module = entry.section.module
         if flyoutModule != module || flyoutHosting == nil {
             let hosting = NSHostingController(rootView: PopoverRoot(module: module))
             // 内容随采样变高 / 变矮（「采样中…」→ 曲线、拨测目标增减）时按新尺寸重摆，顶边仍对齐分区顶
@@ -414,7 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         let size = panel.contentView?.fittingSize ?? .zero
         let cardFrame = window.convertToScreen(view.convert(view.bounds, to: nil))
-        let frame = CombinedCard.flyoutFrame(card: cardFrame, top: combinedModel.sectionTops[section] ?? 0, size: size,
+        let frame = CombinedCard.flyoutFrame(card: cardFrame, top: combinedModel.sectionTops[entry.id] ?? 0, size: size,
                                              screen: window.screen?.visibleFrame)
         if panel.frame != frame { panel.setFrame(frame, display: true) }
         if panel.parent == nil { window.addChildWindow(panel, ordered: .above) }
@@ -627,16 +625,14 @@ final class CombinedCardModel: ObservableObject {
     @Published var card = CombinedCard() {
         didSet { if card.expanded != oldValue.expanded { onChange?() } }
     }
-    // 「拨测」分区列出的目标 = 所属菜单栏项拨测展示块自带的目标（MenuBarItem.probeTargets）
-    @Published var probeTargets: [ProbeTarget] = []
-    // 各分区顶边距卡片顶（卡片坐标，随滚动更新）；子卡片顶边按此对齐，不触发重绘
-    var sectionTops: [DropdownSection: Double] = [:]
+    // 各条目顶边距卡片顶（卡片坐标，随滚动更新）；子卡片顶边按此对齐，不触发重绘
+    var sectionTops: [UUID: Double] = [:]
     var onChange: (() -> Void)?
 }
 
 private struct SectionTopsKey: PreferenceKey {
-    static var defaultValue: [DropdownSection: Double] = [:]
-    static func reduce(value: inout [DropdownSection: Double], nextValue: () -> [DropdownSection: Double]) {
+    static var defaultValue: [UUID: Double] = [:]
+    static func reduce(value: inout [UUID: Double], nextValue: () -> [UUID: Double]) {
         value.merge(nextValue()) { $1 }
     }
 }
@@ -677,35 +673,36 @@ struct CombinedPanel: View {
 
     private var sections: some View {
         VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
-            if model.card.sections.isEmpty {
+            if model.card.entries.isEmpty {
                 // 空 dropdown 仍弹出下拉：点击有反馈，底行 ⋮（设置 / 退出）照常可用
                 PanelBlock {
-                    Text("此菜单栏项的下拉没有分区，在设置（⌘,）中添加。").foregroundStyle(Theme.secondary)
+                    Text("此菜单栏项的下拉没有内容，在设置（⌘,）中添加。").foregroundStyle(Theme.secondary)
                 }
             }
-            ForEach(model.card.sections, id: \.self) { section in
+            ForEach(model.card.entries) { entry in
                 PanelBlock {
-                    header(section)
-                    summary(section)
+                    header(entry)
+                    summary(entry)
                 }
                 .background(GeometryReader { proxy in
-                    Color.clear.preference(key: SectionTopsKey.self, value: [section: proxy.frame(in: .named(Self.space)).minY])
+                    Color.clear.preference(key: SectionTopsKey.self, value: [entry.id: proxy.frame(in: .named(Self.space)).minY])
                 })
             }
         }
     }
 
     // 分区标题（可点，› 提示可展开所属模块完整卡片）… 右侧主数值（只在该模块的首个分区，如「CPU 概览」）
-    private func header(_ section: DropdownSection) -> some View {
-        HStack(spacing: 6) {
-            Button { model.card.toggle(section) } label: {
+    private func header(_ entry: DropdownEntry) -> some View {
+        let section = entry.section
+        return HStack(spacing: 6) {
+            Button { model.card.toggle(entry.id) } label: {
                 HStack(spacing: 4) {
                     Text(section.title)
                         .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
                         .tracking(PanelMetrics.headerTracking)
                     Image(systemName: "chevron.right")
                         .font(.system(size: 9, weight: .semibold))
-                        .rotationEffect(.degrees(model.card.expanded == section ? 180 : 0))
+                        .rotationEffect(.degrees(model.card.expanded == entry.id ? 180 : 0))
                 }
                 .foregroundStyle(Theme.secondary)
                 .contentShape(Rectangle())
@@ -715,14 +712,14 @@ struct CombinedPanel: View {
             .accessibilityLabel(section.title)
             .accessibilityIdentifier("combined.section.\(section.rawValue)")
             Spacer()
-            if section == .first(of: section.module) { headline(section.module) }
+            if section == .first(of: section.module) { headline(entry) }
         }
         .frame(minHeight: 20)
     }
 
     @ViewBuilder
-    private func headline(_ module: AppSettings.Module) -> some View {
-        switch module {
+    private func headline(_ entry: DropdownEntry) -> some View {
+        switch entry.section.module {
         case .cpu:
             if let total = cpu.sample?.total { bigValue("\(Int(total.rounded()))", "%", usageTint(total).color) }
         case .ram:
@@ -732,7 +729,7 @@ struct CombinedPanel: View {
         case .load:
             if let sample = load.sample { bigValue(String(format: "%.2f", sample.averages.load1), nil, usageTint(sample.usagePercent).color) }
         case .disk:
-            if let capacity = disk.capacity { bigValue(gb(capacity.usedBytes), " GB", usageTint(capacity.usagePercent).color) }
+            if let capacity = capacity(entry) { bigValue(gb(capacity.usedBytes), " GB", usageTint(capacity.usagePercent).color) }
         case .net, .probe:
             EmptyView() // 拨测分区逐目标列出延迟，不另给汇总
         }
@@ -740,15 +737,17 @@ struct CombinedPanel: View {
 
     // 分区主图 + 关键值：曲线复用模块卡片的 CurveCanvas（矮版），两列速率复用 rateColumn，每核复用 coreBars
     @ViewBuilder
-    private func summary(_ section: DropdownSection) -> some View {
-        let window = TimeInterval(curveWindow)
-        switch section {
+    private func summary(_ entry: DropdownEntry) -> some View {
+        let window = TimeInterval(entry.curveWindow ?? curveWindow)
+        switch entry.section {
         case .cpuOverview:
             if cpu.sample != nil {
                 curve([cpu.series(window: window).map { ($0.date, $0.percent) }], [Theme.accent], domain: 0...100)
             } else { sampling }
         case .cpuCores:
-            if let sample = cpu.sample { coreBars(sample) } else { sampling }
+            if let sample = cpu.sample {
+                if entry.coreStyle == .numbers { coreNumbers(sample) } else { coreBars(sample) }
+            } else { sampling }
         case .cpuProcesses, .memProcesses, .netInterfaces:
             // shortcut: 还没有进程 / 网络接口数据源，分区只占位；接上数据源时换成排行 / 接口列表
             Text("暂无数据").font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
@@ -768,17 +767,19 @@ struct CombinedPanel: View {
                 panelRow("1 · 5 · 15 分钟", String(format: "%.2f · %.2f · %.2f", sample.averages.load1, sample.averages.load5, sample.averages.load15))
             } else { sampling }
         case .netRate:
-            if let rate = net.sample {
+            if let rate = entry.interface.map({ net.interfaceSamples[$0] }) ?? net.sample {
                 let up = Theme.accent, down = Theme.down
+                if let name = entry.interface { panelRow("接口", name) }
                 HStack(alignment: .top, spacing: 0) {
                     rateColumn(networkRate(rate.upBytesPerSecond), up, "上行 ↑")
                     rateColumn(networkRate(rate.downBytesPerSecond), down, "下行 ↓")
                 }
-                let series = net.series(window: window)
+                let series = net.series(window: window, interface: entry.interface)
                 curve([series.map { ($0.date, $0.up) }, series.map { ($0.date, $0.down) }], [up, down])
             } else { sampling }
         case .diskSpace:
-            if let capacity = disk.capacity {
+            if let capacity = capacity(entry) {
+                if let volume = entry.volume { panelRow("卷", volume) }
                 usageBar(capacity.usagePercent)
                 panelRow("已用 \(String(format: "%.0f", capacity.usagePercent))%", "可用 \(gb(capacity.availableBytes)) GB")
             } else { sampling }
@@ -787,7 +788,7 @@ struct CombinedPanel: View {
                 panelRow("读 · 写", String(format: "%.1f · %.1f MB/s", rate.readBytesPerSecond / 1_000_000, rate.writeBytesPerSecond / 1_000_000))
             } else { sampling }
         case .probeList:
-            ForEach(Array(model.probeTargets.enumerated()), id: \.offset) { _, target in
+            ForEach(Array(entry.probeTargets.enumerated()), id: \.offset) { _, target in
                 let status = probeStatus(target)
                 HStack(spacing: 6) {
                     Circle().fill(probeColor(status)).frame(width: 8, height: 8)
@@ -798,10 +799,15 @@ struct CombinedPanel: View {
                 .font(.system(size: PanelMetrics.rowFontSize).monospacedDigit())
                 .foregroundStyle(Theme.text)
             }
-            if model.probeTargets.isEmpty {
-                Text("此菜单栏项没有拨测展示块。").font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
+            if entry.probeTargets.isEmpty {
+                Text("此拨测条目没有目标，在设置中添加。").font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
             }
         }
+    }
+
+    // 根卷读采样值；其它卷按需现读（随磁盘采样重绘刷新）
+    private func capacity(_ entry: DropdownEntry) -> DiskCapacity? {
+        entry.volume.map { DiskCapacity.of(volume: $0) } ?? disk.capacity
     }
 
     private func probeStatus(_ target: ProbeTarget) -> ProbeStatus? {
@@ -1098,6 +1104,19 @@ func coreBars(_ sample: CPUSample) -> some View {
     }
     panelRow("\(sample.cores.count) 个核心",
              "最高 \(Int((sample.cores.map(\.percent).max() ?? 0).rounded()))%")
+}
+
+// 下拉「CPU 每核」条目的数字样式：每核一格「核名 占用%」，按占比着色
+func coreNumbers(_ sample: CPUSample) -> some View {
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), alignment: .leading, spacing: 2) {
+        ForEach(Array(sample.cores.enumerated()), id: \.offset) { index, core in
+            HStack(spacing: 3) {
+                Text(coreLabel(index, core.kind)).foregroundStyle(Theme.secondary)
+                Text("\(Int(core.percent.rounded()))%").foregroundStyle(usageTint(core.percent).color)
+            }
+            .font(.system(size: PanelMetrics.headerFontSize).monospacedDigit())
+        }
+    }
 }
 
 private func coreLabel(_ index: Int, _ kind: CoreKind) -> String {

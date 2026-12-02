@@ -50,9 +50,10 @@ enum MetricReadings {
                             downSeries: tail(series.map(\.down)), upSeries: tail(series.map(\.up)), thresholds: thresholds)
         case .loadOne:
             guard let sample = Shared.loadStore.sample else { return nil }
+            let series = tail(Shared.loadStore.series(window: 60).map(\.load1))
             return MetricReading(parts: [TraySnapshot.TextPart(String(format: "%.2f", sample.averages.load1),
                                                                level: thresholds.usage(sample.usagePercent))],
-                                 series: tail(Shared.loadStore.series(window: 60).map(\.load1)))
+                                 series: series, ceiling: max(Double(sample.cores), series.max() ?? 0)) // load scale: 0…max(cores, peak)
         case .probeRTT:
             // 块读自己的目标（#49）；同址同参的块共享 ProbeStore 里同一份结果
             let summary = TraySnapshots.probeSummary([block.probe.flatMap(Shared.probeStore.status(for:))].compactMap { $0 })

@@ -6,8 +6,8 @@ public enum PanelMetrics {
     public static let cardWidth = 300.0
     public static let cardPadding = 8.0
     public static let cardCornerRadius = 14.0
-    // 区块：圆角 8、内描边 0.5、内边距 8 / 12、区块间距 8（稿 `.blk`）
-    public static let blockCornerRadius = 8.0
+    // 区块：圆角 10（R62 D2 稿，无描边）、内边距 8 / 12、区块间距 8（稿 `.blk`）
+    public static let blockCornerRadius = 10.0
     public static let blockStroke = 0.5
     public static let blockPaddingVertical = 8.0
     public static let blockPaddingHorizontal = 12.0

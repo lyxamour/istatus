@@ -169,19 +169,22 @@ struct MenuBarPage: View {
             let reading = block.clock.map { $0.reading(at: context.date) } ?? block.metric.sampleReading(settings.levelThresholds)
             let snapshot = MenuBarRender.model(for: block, reading: reading).snapshot
             // 同菜单栏 TrayItemView：图形在左（就用 TrayItemView 画，预览 = 实际），右侧文字一行并排或两行（较短一行按对齐方式摆放）
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 if block.form != .text {
-                    TrayGraphic(snapshot: snapshot, colorHex: block.colorHex, onChip: item.blocks.count > 1)
+                    TrayGraphic(snapshot: snapshot, colorHex: block.colorHex)
                 }
-                // 行内容取 MenuBarRender.model（同菜单栏）：文案行弱化，读数逐段按 TrayTint 着色（无色为标签色）
+                // 行内容取 MenuBarRender.model（同菜单栏）：文案行弱化，读数逐段按 TrayTint 着色（无色为标签色）；D2 字重 semibold，单位次级色小 3pt
                 let size = CGFloat(block.fontSize)
                 let line = { (parts: [TraySnapshot.TextPart]) in
                     parts.first?.role == .dim
-                        ? Text(parts.map(\.text).joined()).font(.system(size: size - 2, weight: .bold)).foregroundColor(.secondary)
+                        ? Text(parts.map(\.text).joined()).font(.system(size: size - 3, weight: .semibold)).foregroundColor(.secondary)
                         : parts.reduce(Text("")) { text, part in
-                            text + Text(part.text).foregroundColor(TrayTint.text(part, block: block.colorHex, palette: palette)
-                                .map { Color(hexValue: $0) } ?? .primary)
-                        }.font(.system(size: size).monospacedDigit())
+                            part.isUnit
+                                ? text + Text(part.text).font(.system(size: size - 3, weight: .medium)).foregroundColor(.secondary)
+                                : text + Text(part.text).font(.system(size: size, weight: .semibold).monospacedDigit())
+                                    .foregroundColor(TrayTint.text(part, block: block.colorHex, palette: palette)
+                                        .map { Color(hexValue: $0) } ?? .primary)
+                        }
                 }
                 if block.lines == .one {
                     HStack(spacing: 3) {
@@ -1129,7 +1132,6 @@ extension BlockAlignment {
 private struct TrayGraphic: NSViewRepresentable {
     let snapshot: TraySnapshot
     let colorHex: UInt32?
-    let onChip: Bool
 
     func makeNSView(context: Context) -> TrayItemView {
         let view = TrayItemView(frame: .zero)
@@ -1139,7 +1141,6 @@ private struct TrayGraphic: NSViewRepresentable {
 
     func updateNSView(_ view: TrayItemView, context: Context) {
         view.moduleAccent = colorHex.map { NSColor(hex: $0) }
-        view.onChip = onChip
         view.apply(snapshot)
     }
 

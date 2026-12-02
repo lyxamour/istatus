@@ -404,8 +404,9 @@ private struct ThemeSample: View {
                     .accessibilityLabel("图标").accessibilityIdentifier("\(id).sample.icon")
                 percent(high).accessibilityIdentifier("\(id).sample.high")
             }
-            Text(net.parts[0].text).foregroundStyle(reading(net.parts[0])).accessibilityIdentifier("\(id).sample.netDown")
-            Text(net.parts[2].text).foregroundStyle(reading(net.parts[2])).accessibilityIdentifier("\(id).sample.netUp")
+            // parts: ↓ / number / unit, spacer, ↑ / number / unit (MetricReading.netRate)
+            Text(net.parts[0...2].map(\.text).joined()).foregroundStyle(reading(net.parts[1])).accessibilityIdentifier("\(id).sample.netDown")
+            Text(net.parts[4...6].map(\.text).joined()).foregroundStyle(reading(net.parts[5])).accessibilityIdentifier("\(id).sample.netUp")
             HStack(spacing: 3) {
                 Circle().fill(graphic(probe.level, fallback: \.gray)).frame(width: 5, height: 5)
                 Text(probe.text).foregroundStyle(reading(probe))

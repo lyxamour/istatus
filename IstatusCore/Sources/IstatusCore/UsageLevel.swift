@@ -95,23 +95,39 @@ public func networkRate(_ bytesPerSecond: Double) -> String {
     return String(format: "%.1f %@/s", bytesPerSecond / (megabytes ? 1_000_000 : 1_000), megabytes ? "MB" : "KB")
 }
 
+/// Compact menu bar rate (decimal): `120K`, `2.4M`, `62M`. Values ≥ 10 are rounded to integers so the width stays stable;
+/// the dropdown keeps the full `networkRate` units.
+public func compactRate(_ bytesPerSecond: Double) -> (number: String, unit: String) {
+    let bytes = max(0, bytesPerSecond)
+    let megabytes = bytes >= 999_500 // 999.5K would round to "1000K"; show it as 1.0M instead
+    let value = bytes / (megabytes ? 1_000_000 : 1_000)
+    return (String(format: value >= 9.95 ? "%.0f" : "%.1f", value), megabytes ? "M" : "K")
+}
+
 extension MetricReading {
-    /// 百分比读数：数值（带用量档）+「%」单位，柱占比 = value / 100。
+    /// 百分比读数：数值（带用量档）+「%」单位，柱占比 = value / 100；曲线按 0–100 绝对刻度。
     public static func percent(_ value: Double, series: [Double], thresholds: LevelThresholds) -> MetricReading {
         MetricReading(parts: [TraySnapshot.TextPart(String(format: "%.0f", value), level: thresholds.usage(value)),
                               TraySnapshot.TextPart("%", unit: true)],
-                      fraction: value / 100, series: series)
+                      fraction: value / 100, series: series, ceiling: 100)
     }
 
     /// 网速读数：↓ / ↑ 各按下行 / 上行阈值判档；上下行（netBoth）下行在前，曲线 series = 上行、downSeries = 下行。
+    /// Each direction is arrow (unit style) + compact number (level colour) + compact unit.
     public static func netRate(_ metric: Metric, down: Double, up: Double, downSeries: [Double], upSeries: [Double],
                                thresholds: LevelThresholds) -> MetricReading {
-        let downPart = TraySnapshot.TextPart("↓ " + networkRate(down), role: .down, level: thresholds.download(down))
-        let upPart = TraySnapshot.TextPart("↑ " + networkRate(up), role: .up, level: thresholds.upload(up))
+        func parts(_ arrow: String, _ bytes: Double, _ role: TraySnapshot.Role, _ level: UsageLevel?) -> [TraySnapshot.TextPart] {
+            let rate = compactRate(bytes)
+            return [TraySnapshot.TextPart(arrow + " ", role: role, unit: true),
+                    TraySnapshot.TextPart(rate.number, role: role, level: level),
+                    TraySnapshot.TextPart(rate.unit, role: role, unit: true)]
+        }
+        let downParts = parts("↓", down, .down, thresholds.download(down))
+        let upParts = parts("↑", up, .up, thresholds.upload(up))
         switch metric {
-        case .netDown: return MetricReading(parts: [downPart], series: downSeries)
-        case .netUp: return MetricReading(parts: [upPart], series: upSeries)
-        default: return MetricReading(parts: [downPart, TraySnapshot.TextPart(" "), upPart], series: upSeries, downSeries: downSeries)
+        case .netDown: return MetricReading(parts: downParts, series: downSeries)
+        case .netUp: return MetricReading(parts: upParts, series: upSeries)
+        default: return MetricReading(parts: downParts + [TraySnapshot.TextPart(" ")] + upParts, series: upSeries, downSeries: downSeries)
         }
     }
 }

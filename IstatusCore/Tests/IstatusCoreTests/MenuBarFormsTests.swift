@@ -94,17 +94,19 @@ final class MenuBarFormsTests: XCTestCase {
     }
 
     func testFormSelectsSeriesStyleAndRing() {
-        let cpu = MetricReading(parts: [TraySnapshot.TextPart("42%")], fraction: 0.42, series: [10, 20, 42])
+        let cpu = MetricReading(parts: [TraySnapshot.TextPart("42%")], fraction: 0.42, series: [10, 20, 42], ceiling: 100)
         let net = MetricReading(parts: [TraySnapshot.TextPart("↓1M", role: .down)], series: [1, 2], downSeries: [3, 4])
         let probe = MetricReading(parts: [TraySnapshot.TextPart("36ms")], series: [30, 41, 36], probeStatus: 1)
+        let netTop = 4 * MenuBarRender.headroom, probeTop = 41 * MenuBarRender.headroom
 
-        XCTAssertEqual(spark(.cpuUsage, .sparkline, cpu), .line([10, 20, 42], style: .line))
-        XCTAssertEqual(spark(.cpuUsage, .column, cpu), .line([10, 20, 42], style: .columns))
-        XCTAssertEqual(spark(.cpuUsage, .area, cpu), .line([10, 20, 42], style: .area))
+        XCTAssertEqual(spark(.cpuUsage, .sparkline, cpu), .line([0.1, 0.2, 0.42], style: .line))
+        XCTAssertEqual(spark(.cpuUsage, .column, cpu), .line([0.1, 0.2, 0.42], style: .columns))
+        XCTAssertEqual(spark(.cpuUsage, .area, cpu), .line([0.1, 0.2, 0.42], style: .area))
         XCTAssertEqual(spark(.cpuUsage, .ring, cpu), .ring(fraction: 0.42))
-        XCTAssertEqual(spark(.netBoth, .column, net), .dual(up: [1, 2], down: [3, 4], style: .columns))
-        XCTAssertEqual(spark(.probeRTT, .area, probe), .probeLine([30, 41, 36], status: 1, text: "36ms", style: .area))
-        XCTAssertEqual(spark(.probeRTT, .column, probe).probeDot?.text, "36ms")
+        XCTAssertEqual(spark(.netBoth, .column, net), .dual(up: [1 / netTop, 2 / netTop], down: [3 / netTop, 4 / netTop], style: .columns))
+        XCTAssertEqual(spark(.probeRTT, .area, probe),
+                       .probeLine([30 / probeTop, 41 / probeTop, 36 / probeTop], status: 1, text: "\u{2007}36ms", style: .area))
+        XCTAssertEqual(spark(.probeRTT, .column, probe).probeDot?.text, "\u{2007}36ms")
     }
 
     // R59：上下行进度条 / 环形——两向最新值按共同刻度（两者窗内较大值）折成占比
@@ -112,8 +114,9 @@ final class MenuBarFormsTests: XCTestCase {
         let net = MetricReading(parts: [TraySnapshot.TextPart("↓1M", role: .down)], series: [2, 1], downSeries: [4, 2])
         XCTAssertEqual(spark(.netBoth, .bar, net), .dualBar(up: 0.25, down: 0.5))
         XCTAssertEqual(spark(.netBoth, .ring, net), .dualRing(up: 0.25, down: 0.5))
-        XCTAssertEqual(spark(.netBoth, .sparkline, net), .dual(up: [2, 1], down: [4, 2], style: .line))
-        XCTAssertEqual(spark(.netBoth, .area, net), .dual(up: [2, 1], down: [4, 2], style: .area))
+        let top = 4 * MenuBarRender.headroom // R62 F6：上下行共用刻度 = 较大峰值 ×1.15
+        XCTAssertEqual(spark(.netBoth, .sparkline, net), .dual(up: [2 / top, 1 / top], down: [4 / top, 2 / top], style: .line))
+        XCTAssertEqual(spark(.netBoth, .area, net), .dual(up: [2 / top, 1 / top], down: [4 / top, 2 / top], style: .area))
         let idle = MetricReading(parts: [], series: [0, 0], downSeries: [0, 0])
         XCTAssertEqual(spark(.netBoth, .bar, idle), .dualBar(up: 0, down: 0))
     }
@@ -138,6 +141,17 @@ final class MenuBarFormsTests: XCTestCase {
         XCTAssertEqual(tail.down, [1])
         XCTAssertEqual(MenuBarRender.mirrored(up: [-1, 0], down: [0, 0], count: 2).up, [0, 0])
         XCTAssertEqual(MenuBarRender.mirrored(up: [], down: [], count: 2).up, [])
+    }
+
+    // R67：网络图形上半侧 = 上行、下半侧 = 下行。镜像几何的首序列对应中线上方（TrayItemView / 下拉 MirroredCanvas 都把首序列画在上半），
+    // 进度条 / 环形把上行折成 up（上半 / 内环）；两行文字的行序由 testNetRateLevelsPerDirection 锁定。
+    func testNetworkUpperHalfIsUpload() {
+        XCTAssertEqual(MenuBarRender.mirrored(up: [2], down: [1], count: 2).up, [1], "镜像首序列 = 上行，画在中线上方")
+        let reading = MetricReading(parts: [], series: [2], downSeries: [1])
+        let top = 2 * MenuBarRender.headroom // 柱状共用刻度 = 较大峰值 ×1.15
+        XCTAssertEqual(spark(.netBoth, .column, reading), .dual(up: [2 / top], down: [1 / top], style: .columns))
+        XCTAssertEqual(spark(.netBoth, .bar, reading), .dualBar(up: 1, down: 0.5), "dualBar.up = 上半侧")
+        XCTAssertEqual(spark(.netBoth, .ring, reading), .dualRing(up: 1, down: 0.5))
     }
 
     // 柱状图：每个样本一根柱，新的在右；按窗内最大值（或给定上限）归一，多序列（上下行）同列堆叠

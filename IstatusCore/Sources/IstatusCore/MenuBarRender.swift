@@ -10,7 +10,8 @@ public enum MenuBarRender {
     }
 
     /// 同一状态项内相邻两块内容之间的固定间距（块间不留内边距，只留这一段）。
-    public static let blockGap: CGFloat = 5
+    /// D2: 12pt with no chip background or divider lines.
+    public static let blockGap: CGFloat = 12
 
     /// 块内左右边距：只在状态项两端留（左 4、右 10，同单块托盘稿），块与块相接一侧为 0。
     public static func padding(index: Int, count: Int) -> (leading: CGFloat, trailing: CGFloat) {
@@ -22,8 +23,6 @@ public enum MenuBarRender {
         public let itemID: UUID
         public let blocks: [BlockFrame]
         public var length: CGFloat { blocks.last.map { $0.x + $0.width } ?? 0 }
-        /// 块间分隔线横坐标：块间距的中线。
-        public var dividers: [CGFloat] { blocks.dropFirst().map { $0.x - MenuBarRender.blockGap / 2 } }
     }
 
     /// 块宽：配置宽度 > 0 用配置值，否则用 autoWidths（UI 层按内容量得的宽度）；相邻块间隔 blockGap。
@@ -53,12 +52,20 @@ public enum MenuBarRender {
 
     /// 无读数时显示文案 + 「—」。网络上下行两行：第一行上行、第二行下行，不显示文案。
     public static func model(for block: DisplayBlock, reading: MetricReading?) -> BlockModel {
-        let snapshot = reading.map { reading in
+        let snapshot = reading.map { raw in
+            var reading = raw
+            if let digits = templateDigits(block.metric) {
+                reading.parts = reading.parts.map { part in
+                    part.isUnit || part.role == .dim ? part
+                        : TraySnapshot.TextPart(fixedWidth(part.text, digits: digits), role: part.role, level: part.level)
+                }
+            }
             if block.metric == .netBoth, block.lines == .two {
                 return TraySnapshot(top: reading.parts.filter { $0.role == .up },
                                     bottom: reading.parts.filter { $0.role == .down }, spark: spark(block, reading))
             }
-            return TraySnapshot(top: block.label.isEmpty ? [] : [TraySnapshot.TextPart(block.label, role: .dim)],
+            // Icon form: the glyph replaces the label
+            return TraySnapshot(top: block.label.isEmpty || block.form == .icon ? [] : [TraySnapshot.TextPart(block.label, role: .dim)],
                                 bottom: reading.parts, spark: spark(block, reading))
         } ?? .placeholder(block.label)
         return BlockModel(snapshot: snapshot, colorHex: block.colorHex, fontSize: CGFloat(block.fontSize),
@@ -71,12 +78,18 @@ public enum MenuBarRender {
             guard let status = reading.probeStatus else { return .hidden }
             return .probe(status: status, text: reading.parts.map(\.text).joined())
         case .sparkline, .column, .area:
+            // Series are handed to the drawing layer as 0…1 fractions of the metric's scale (see `scaled`).
             let style: TraySnapshot.SeriesStyle = block.form == .column ? .columns : block.form == .area ? .area : .line
+            let series = scaled(reading.series, ceiling: reading.ceiling)
             if let status = reading.probeStatus {
-                return .probeLine(reading.series, status: status, text: reading.parts.map(\.text).joined(), style: style)
+                return .probeLine(series, status: status, text: reading.parts.map(\.text).joined(), style: style)
             }
-            if let down = reading.downSeries { return .dual(up: reading.series, down: down, style: style) }
-            return .line(reading.series, style: style)
+            if let down = reading.downSeries {
+                // Up and down share one scale: the larger window peak plus headroom
+                let top = ((reading.series + down).max() ?? 0) * headroom
+                return .dual(up: scaled(reading.series, ceiling: top), down: scaled(down, ceiling: top), style: style)
+            }
+            return .line(series, style: style)
         case .bar, .ring:
             // 上下行：两向各自的最新值按共同刻度折成占比
             if let down = reading.downSeries {
@@ -87,6 +100,34 @@ public enum MenuBarRender {
             return block.form == .bar ? .bar(fraction: reading.fraction) : .ring(fraction: reading.fraction)
         case .icon: return .icon(symbol: block.metric.symbol)
         }
+    }
+
+    /// Headroom over the window peak for metrics without a fixed scale (rates, latency), so a flat signal is not drawn full height.
+    public static let headroom = 1.15
+
+    /// Series as 0…1 fractions: `ceiling` is a fixed scale top (100 for percentages, core count for load);
+    /// nil scales to the window peak × `headroom`. Negative values count as 0; an all-zero window stays 0.
+    public static func scaled(_ values: [Double], ceiling: Double?) -> [Double] {
+        let top = ceiling ?? (values.max() ?? 0) * headroom
+        return values.map { top > 0 ? min(max($0, 0) / top, 1) : 0 }
+    }
+
+    /// Number of digits a metric's reading is padded to, so a block's width does not jump with the value
+    /// (`100` for percentages, `999` for latency, `99.9` / `120` for compact rates). nil = no padding.
+    public static func templateDigits(_ metric: Metric) -> Int? {
+        switch metric {
+        case .cpuUsage, .gpuUsage, .memUsage, .diskUsage, .netDown, .netUp, .netBoth, .probeRTT: return 3
+        default: return nil
+        }
+    }
+
+    /// Left-pads a reading with figure spaces (U+2007, one digit wide in monospaced-digit fonts) up to `digits` digits.
+    /// Text without digits (`失败`, `—`) is unchanged.
+    /// shortcut: pads by digit count only, so `2.4` and `120` differ by one decimal point's width; measure a template string if that shows.
+    public static func fixedWidth(_ text: String, digits: Int) -> String {
+        let count = text.filter(\.isNumber).count
+        guard count > 0, count < digits else { return text }
+        return String(repeating: "\u{2007}", count: digits - count) + text
     }
 
     /// 菜单栏折线 / 面积图的点：AppKit 非翻转坐标（y 向上），按 lo…hi 归一，上下各留 1.5 边距，数值越大点越高。
@@ -148,13 +189,16 @@ public struct MetricReading: Equatable {
     public var downSeries: [Double]?
     /// 拨测状态点：0 无读数 / 1 正常 / 2 超时 / 3 失败；nil = 非拨测指标
     public var probeStatus: Int?
+    /// Fixed scale top for the series (100 for percentages, max(cores, peak) for load); nil = window peak × headroom.
+    public var ceiling: Double?
 
     public init(parts: [TraySnapshot.TextPart], fraction: Double = 0, series: [Double] = [],
-                downSeries: [Double]? = nil, probeStatus: Int? = nil) {
+                downSeries: [Double]? = nil, probeStatus: Int? = nil, ceiling: Double? = nil) {
         self.parts = parts
         self.fraction = fraction
         self.series = series
         self.downSeries = downSeries
         self.probeStatus = probeStatus
+        self.ceiling = ceiling
     }
 }

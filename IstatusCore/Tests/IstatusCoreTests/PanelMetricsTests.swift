@@ -2,11 +2,11 @@ import XCTest
 @testable import IstatusCore
 
 final class PanelMetricsTests: XCTestCase {
-    // 锁定 v3.1 稿值：区块圆角 8 / 描边 0.5 / 内边距 8·12 / 间距 8
+    // 锁定稿值：区块圆角 10（R62 D2）/ 描边 0.5（卡片外圈）/ 内边距 8·12 / 间距 8
     func testBlockMetricsMatchDesign() {
         XCTAssertEqual(PanelMetrics.cardWidth, 300)
         XCTAssertEqual(PanelMetrics.cardPadding, 8)
-        XCTAssertEqual(PanelMetrics.blockCornerRadius, 8)
+        XCTAssertEqual(PanelMetrics.blockCornerRadius, 10)
         XCTAssertEqual(PanelMetrics.blockStroke, 0.5)
         XCTAssertEqual(PanelMetrics.blockPaddingVertical, 8)
         XCTAssertEqual(PanelMetrics.blockPaddingHorizontal, 12)

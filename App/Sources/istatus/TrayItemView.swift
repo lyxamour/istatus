@@ -1,7 +1,9 @@
 import AppKit
 import IstatusCore
 
-// 托盘菜单栏项（tray-B-final.html 定稿）：左迷你图 + 右文字，两行（上行模块名 9px、下行带单位数值 11px，均为粗体）或一行并排。
+// Menu bar block, direction D2 "dial" (.scratch/菜单栏-重设计/spec.md): a graphic in a 20×18 dial window on the left,
+// label (secondary, small caps tracking) over the reading on the right, or one line side by side.
+// Rings and icons sit without a dial window. Blocks have no chip background or dividers.
 // 轻量 NSView 自绘，不用 SwiftUI hosting（内存预算）；只在 apply(新快照) 时 needsDisplay 重绘，无常驻定时器。
 final class TrayItemView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -9,10 +11,8 @@ final class TrayItemView: NSView {
     private var snapshot: TraySnapshot?
     // 模块主色（设置页可配，nil = 跟随主题）：有值时曲线/色块/文字按主色，双色模块次序列取亮度派生变体
     var moduleAccent: NSColor?
-    // 展示块字号（数值行）；文案行 = 字号 − 2，单位 = 字号 − 1
+    // 展示块字号（数值行）；文案行与单位 = 字号 − 3
     var fontSize: CGFloat = 11
-    // 多块状态项画在 12% 灰底上（CombinedChipView），可读性按叠灰后的底色算
-    var onChip = false
     // 展示块行数与两行对齐（一行时对齐不起作用）
     var lines: BlockLines = .two
     var alignment: BlockAlignment = .leading
@@ -22,8 +22,9 @@ final class TrayItemView: NSView {
     // 只画迷你图（设置页预览条复用本视图画图形，文字由 SwiftUI 排），宽度 = 迷你图宽
     var graphicOnly = false
     private static let inlineGap: CGFloat = 3
-    private static let sparkHeight: CGFloat = 17
-    private var valueFont: NSFont { NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold) }
+    private static let sparkHeight: CGFloat = 18
+    private static let sparkGap: CGFloat = 4
+    private var valueFont: NSFont { NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold) }
 
     func apply(_ snap: TraySnapshot) {
         snapshot = snap
@@ -40,7 +41,7 @@ final class TrayItemView: NSView {
         if snap.spark.probeDot != nil { bottom += 8 } // 状态点直径 5 + 间距 3
         let textWidth = lines == .one ? top + (top > 0 ? Self.inlineGap : 0) + bottom : max(top, bottom)
         let spark = sparkWidth(snap.spark)
-        let gap: CGFloat = spark > 0 ? 5 : 0
+        let gap: CGFloat = spark > 0 ? Self.sparkGap : 0
         return (leadingPad + spark + gap + textWidth + trailingPad).rounded(.up)
     }
 
@@ -60,7 +61,7 @@ final class TrayItemView: NSView {
                 height: Self.sparkHeight
             )
             drawSpark(snap.spark, in: rect)
-            x += spark + 5
+            x += spark + Self.sparkGap
         }
         if graphicOnly { return }
         let top = attributed(snap.top)
@@ -103,11 +104,11 @@ final class TrayItemView: NSView {
             let color: NSColor
             switch (part.role, part.isUnit) {
             case (.dim, _):
-                font = NSFont.systemFont(ofSize: fontSize - 2, weight: .bold)
+                font = NSFont.systemFont(ofSize: fontSize - 3, weight: .semibold)
                 color = readableLabel(alpha: 0.62)
             case (_, true):
-                font = NSFont.systemFont(ofSize: fontSize - 1, weight: .bold)
-                color = readableLabel(alpha: 0.7)
+                font = NSFont.systemFont(ofSize: fontSize - 3, weight: .medium)
+                color = readableLabel(alpha: 0.62)
             default:
                 // 读数按负载档取色（低档让位块色），无档读数用块色，否则系统标签色
                 font = valueFont
@@ -120,7 +121,7 @@ final class TrayItemView: NSView {
             out.append(NSAttributedString(string: part.text, attributes: [
                 .font: font,
                 .foregroundColor: color,
-                .kern: part.role == .dim ? 0.7 : 0,
+                .kern: part.role == .dim ? font.pointSize * 0.04 : 0,
                 .paragraphStyle: para,
             ]))
         }
@@ -143,11 +144,20 @@ final class TrayItemView: NSView {
         NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
     }
 
-    // 托盘显示色：按本视图（菜单栏）外观 + 项内块数取稿参照底色（多块项叠 12% 灰），
+    // 托盘显示色：按本视图（菜单栏）外观取稿参照底色（D2 起多块项也不叠灰底），
     // 不足 minimum（文字 4.6、曲线/色点 3）时保持色相调亮度（面板不走此路径）
     private var menuBarBackground: UInt32 {
         ModuleColor.trayBackground(dark: effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua,
-                                   combined: onChip)
+                                   combined: false)
+    }
+
+    // Dial window and graphic tracks: the label colour at low alpha, so it follows the menu bar appearance
+    private func faint(_ alpha: CGFloat = 0.12) -> NSColor {
+        var label = NSColor.black
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            label = NSColor.labelColor.usingColorSpace(.sRGB) ?? .black
+        }
+        return label.withAlphaComponent(alpha)
     }
 
     private func readable(_ color: NSColor, minimum: Double = ModuleColor.trayTextMinimum) -> NSColor {
@@ -202,11 +212,11 @@ final class TrayItemView: NSView {
 
     private func sparkWidth(_ spark: TraySnapshot.Spark) -> CGFloat {
         switch spark {
-        case .line, .dual, .probeLine: return 36
+        case .line, .dual, .probeLine, .dualBar: return 20 // dial window
         case .blocks: return 33
-        case .bar, .dualBar: return 18
-        case .ring, .dualRing: return 16
-        case .icon: return 18
+        case .bar: return 12 // narrow dial window around a vertical battery bar
+        case .ring, .dualRing: return 18
+        case .icon: return 16
         case .pins: return 38
         case .probe: return 0 // 拨测块的点+文字并入文字宽（attributed 不含点，宽度里补点径+间距）
         case .hidden: return 0
@@ -215,38 +225,49 @@ final class TrayItemView: NSView {
 
     private func drawSpark(_ spark: TraySnapshot.Spark, in rect: NSRect) {
         let level = snapshot?.level()
+        // Series, bar and dual-bar forms sit in a dial window (rounded 5, faint fill); rings and icons do not
+        switch spark {
+        case .line, .probeLine, .dual, .bar, .dualBar:
+            faint(0.1).setFill()
+            NSBezierPath(roundedRect: rect, xRadius: 5, yRadius: 5).fill()
+        default:
+            break
+        }
+        let inner = rect.insetBy(dx: 2, dy: 3) // 16×12 graphic inside the 20×18 window
         switch spark {
         case .hidden:
             break
         case .line(let data, let style):
-            drawSeries(data, rect: rect, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), style: style)
+            drawSeries(data, rect: inner, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), style: style)
         case .probeLine(let data, _, _, let style): // 状态点随读数画在文字旁；序列同延迟档
-            drawSeries(data, rect: rect, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), style: style)
+            drawSeries(data, rect: inner, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), style: style)
         case .dual(let up, let down, let style): // 上下行各按本方向的档；方向靠读数里的 ↑ ↓ 区分
             let (upColor, downColor) = dualColors
             if style == .line {
-                // 同一坐标轴：两条线共用刻度，上行虚线、下行实线
-                let all = up + down
-                let range = ((all.min() ?? 0) * 0.75, (all.max() ?? 0) * 1.3)
-                drawSeries(up, rect: rect, color: upColor, style: style, range: range, dashed: true)
-                drawSeries(down, rect: rect, color: downColor, style: style, range: range)
+                // 同一坐标轴：两条线共用刻度（MenuBarRender 已按共同刻度折成占比），上行虚线、下行实线
+                drawSeries(up, rect: inner, color: upColor, style: style, dashed: true)
+                drawSeries(down, rect: inner, color: downColor, style: style)
             } else {
-                drawMirrored(up: up, down: down, colors: (upColor, downColor), columns: style == .columns, in: rect)
+                drawMirrored(up: up, down: down, colors: (upColor, downColor), columns: style == .columns,
+                             in: rect.insetBy(dx: 2, dy: 2))
             }
         case .dualBar(let up, let down):
+            // Two 14×4 bars, upload on top
             let (upColor, downColor) = dualColors
-            drawBar(up, in: rect.offsetBy(dx: 0, dy: 1), color: upColor, height: 1)
-            drawBar(down, in: rect.offsetBy(dx: 0, dy: -1), color: downColor, height: 1)
+            let bar = NSRect(x: rect.midX - 7, y: rect.midY + 1, width: 14, height: 4)
+            drawBar(up, in: bar, color: upColor)
+            drawBar(down, in: bar.offsetBy(dx: 0, dy: -6), color: downColor)
         case .dualRing(let up, let down):
+            // Outer ring download (stroke 2.4), inner ring upload (stroke 2, gap 1)
             let (upColor, downColor) = dualColors
-            drawRing(down, in: rect, color: downColor, radius: 6.5, width: 1.8)
-            drawRing(up, in: rect, color: upColor, radius: 3.6, width: 1.8)
+            drawRing(down, in: rect, color: downColor, radius: 7.8, width: 2.4)
+            drawRing(up, in: rect, color: upColor, radius: 4.6, width: 2)
         case .blocks(let fraction):
             drawBlocks(fraction, in: rect)
         case .bar(let fraction):
-            drawBar(fraction, in: rect, color: readable(graphicColor(level, fallback: \.foreground)))
+            drawBattery(fraction, in: rect, color: readable(graphicColor(level, fallback: \.foreground), minimum: 3))
         case .ring(let fraction):
-            drawRing(fraction, in: rect, color: readable(graphicColor(level, fallback: \.foreground), minimum: 3))
+            drawRing(fraction, in: rect, color: readable(graphicColor(level, fallback: \.foreground), minimum: 3), radius: 7.7, width: 2.6)
         case .pins(let write, let read):
             drawPins(write: write, read: read, in: rect)
         case .probe(let status, let text):
@@ -256,11 +277,10 @@ final class TrayItemView: NSView {
         }
     }
 
-    // 图标形式：SF Symbol 按负载档着色（无档用块主色，再无用主题强调色），居中画在迷你图位
+    // 图标形式：SF Symbol 代替文案，用基础色（标签色），不按档着色（R62 q6）；居中画在迷你图位
     private func drawIcon(_ symbol: String, in rect: NSRect) {
-        let color = graphicColor(snapshot?.level(), fallback: \.accent)
-        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-            .applying(.init(paletteColors: [readable(color, minimum: 3)]))
+        let config = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
+            .applying(.init(paletteColors: [readableLabel(alpha: 1)]))
         guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
         let size = image.size
         image.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))
@@ -272,41 +292,30 @@ final class TrayItemView: NSView {
          readable(graphicColor(snapshot?.level(.down), fallback: \.accent), minimum: 3))
     }
 
-    // 折线：近期数据窗归一（min ×0.75 / max ×1.3；range 给定时用共同刻度），端点亮点；面积图加 16% 面积填充；柱状图转 drawColumns
-    private func drawSeries(_ data: [Double], rect: NSRect, color: NSColor, style: TraySnapshot.SeriesStyle,
-                            range: (Double, Double)? = nil, dashed: Bool = false) {
+    // 折线：数据已是 0…1 占比（MenuBarRender.scaled：百分比 0–100 绝对刻度，速率按窗口峰值 ×1.15）；面积图加 30% 填充；柱状图转 drawColumns
+    private func drawSeries(_ data: [Double], rect: NSRect, color: NSColor, style: TraySnapshot.SeriesStyle, dashed: Bool = false) {
         if style == .columns { return drawColumns([data], colors: [color], in: rect) }
-        let filled = style == .area
-        guard data.count > 1, let lo0 = data.min(), let hi0 = data.max() else { return }
-        let lo = range?.0 ?? lo0 * (1 - 0.25)
-        let hi = range?.1 ?? hi0 * (1 + 0.3)
-        let pts = MenuBarRender.linePoints(data, in: rect, lo: lo, hi: hi)
-        if filled {
+        guard data.count > 1 else { return }
+        let pts = MenuBarRender.linePoints(data, in: rect, lo: 0, hi: 1)
+        if style == .area {
             let area = NSBezierPath()
             area.move(to: pts[0])
             pts.dropFirst().forEach { area.line(to: $0) }
             area.line(to: CGPoint(x: pts[pts.count - 1].x, y: rect.minY))
             area.line(to: CGPoint(x: pts[0].x, y: rect.minY))
             area.close()
-            color.withAlphaComponent(0.16).setFill()
+            color.withAlphaComponent(0.3).setFill()
             area.fill()
         }
         let path = NSBezierPath()
         path.move(to: pts[0])
         pts.dropFirst().forEach { path.line(to: $0) }
-        path.lineWidth = 1.2
+        path.lineWidth = dashed ? 1 : 1.2
         path.lineCapStyle = dashed ? .butt : .round
         path.lineJoinStyle = .round
         if dashed { path.setLineDash([2, 1.5], count: 2, phase: 0) }
         color.setStroke()
         path.stroke()
-        dot(at: pts[pts.count - 1], color: color)
-    }
-
-    private func dot(at point: CGPoint, color: NSColor) {
-        let r: CGFloat = 0.9
-        color.setFill()
-        NSBezierPath(ovalIn: NSRect(x: point.x - r, y: point.y - r, width: 2 * r, height: 2 * r)).fill()
     }
 
     // RAM 记忆块阵：块高随位置递增，活跃度（已用占比）向右平滑衰减（keep_soft，±2 块软边）
@@ -330,36 +339,38 @@ final class TrayItemView: NSView {
         }
     }
 
-    // 柱状图：每个样本一根柱（13 槽，新的在右），按窗内最大列和归一；多序列（上下行）同列堆叠，几何同 MenuBarRender.columns
+    // D2 dial columns: the 6 newest samples, 1pt gaps, newest on the right
+    private static let columnSlots = 6
+
+    // 柱状图：每个样本一根柱（新的在右），数据已是 0…1 占比（ceiling 1）；多序列（上下行）同列堆叠，几何同 MenuBarRender.columns
     private func drawColumns(_ series: [[Double]], colors: [NSColor], in rect: NSRect) {
-        let slots = 13
+        let slots = Self.columnSlots
         let slot = rect.width / CGFloat(slots)
-        let columns = MenuBarRender.columns(series, count: slots)
-        let height = rect.height - 1.5
+        let columns = MenuBarRender.columns(series, count: slots, ceiling: 1)
         for (i, column) in columns.enumerated() {
             let x = rect.maxX - CGFloat(columns.count - i) * slot
             var y = rect.minY
             for (j, fraction) in column.enumerated() {
-                let h = max(0.6, CGFloat(fraction) * height) // 零值也留一道底线，看得出有样本
+                let h = max(0.6, CGFloat(fraction) * rect.height) // 零值也留一道底线，看得出有样本
                 colors[min(j, colors.count - 1)].setFill()
-                NSRect(x: x, y: y, width: max(1, slot - 0.8), height: h).fill(using: .sourceOver)
+                NSRect(x: x, y: y, width: max(1, slot - 1), height: h).fill(using: .sourceOver)
                 y += h
             }
         }
     }
 
-    // 上下行镜像图：中线以上上行（向上长）、中线以下下行（向下长），共用刻度（MenuBarRender.mirrored）；
-    // 柱状图每个样本一根柱（13 槽，新的在右），面积图为折线 + 16% 填充到中线
+    // 上下行镜像图：中线以上上行（向上长）、中线以下下行（向下长）；数据已按共同刻度折成 0…1 占比（MenuBarRender.spark）；
+    // 柱状图取最新 6 个样本（新的在右），面积图为折线 + 30% 填充到中线
     private func drawMirrored(up: [Double], down: [Double], colors: (NSColor, NSColor), columns: Bool, in rect: NSRect) {
-        let half = (rect.height - 1.5) / 2
+        let half = rect.height / 2
         let mid = rect.midY
+        let n = min(up.count, down.count, columns ? Self.columnSlots : .max)
+        let u = Array(up.suffix(n)), d = Array(down.suffix(n))
         if columns {
-            let slots = 13
-            let slot = rect.width / CGFloat(slots)
-            let (u, d) = MenuBarRender.mirrored(up: up, down: down, count: slots)
+            let slot = rect.width / CGFloat(Self.columnSlots)
             for i in u.indices {
                 let x = rect.maxX - CGFloat(u.count - i) * slot
-                let w = max(1, slot - 0.8)
+                let w = max(1, slot - 1)
                 colors.0.setFill()
                 NSRect(x: x, y: mid, width: w, height: max(0.4, CGFloat(u[i]) * half)).fill(using: .sourceOver)
                 colors.1.setFill()
@@ -368,7 +379,6 @@ final class TrayItemView: NSView {
             }
             return
         }
-        let (u, d) = MenuBarRender.mirrored(up: up, down: down, count: .max)
         guard u.count > 1 else { return }
         let step = rect.width / CGFloat(u.count - 1)
         for (values, color, sign) in [(u, colors.0, CGFloat(1)), (d, colors.1, CGFloat(-1))] {
@@ -378,24 +388,24 @@ final class TrayItemView: NSView {
             pts.forEach { area.line(to: $0) }
             area.line(to: CGPoint(x: pts[pts.count - 1].x, y: mid))
             area.close()
-            color.withAlphaComponent(0.16).setFill()
+            color.withAlphaComponent(0.3).setFill()
             area.fill()
             let line = NSBezierPath()
             line.move(to: pts[0])
             pts.dropFirst().forEach { line.line(to: $0) }
-            line.lineWidth = 1.2
+            line.lineWidth = 1
             line.lineJoinStyle = .round
             color.setStroke()
             line.stroke()
         }
     }
 
-    // 环形：14px 圆环，32% 轨道 + 自顶部顺时针按占比填充；上下行同心双环用较小半径、较细线宽
-    private func drawRing(_ fraction: Double, in rect: NSRect, color: NSColor, radius: CGFloat = 6, width: CGFloat = 2.5) {
+    // 环形：18pt 圆环，faint 轨道 + 自顶部顺时针按占比填充；上下行同心双环（外环下行、内环上行）
+    private func drawRing(_ fraction: Double, in rect: NSRect, color: NSColor, radius: CGFloat, width: CGFloat) {
         let center = NSPoint(x: rect.midX, y: rect.midY)
         let track = NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius))
         track.lineWidth = width
-        color.withAlphaComponent(0.32).setStroke()
+        faint(0.18).setStroke()
         track.stroke()
         let clamped = min(max(fraction, 0), 1)
         guard clamped > 0 else { return }
@@ -407,15 +417,23 @@ final class TrayItemView: NSView {
         arc.stroke()
     }
 
-    // GPU 细条：18×2 轨道 + 按占比填充；上下行两根半高细条（高 1，中线上下各一）
-    private func drawBar(_ fraction: Double, in rect: NSRect, color: NSColor, height: CGFloat = 2) {
-        let r = height / 2
-        let track = NSRect(x: rect.minX, y: rect.midY - r, width: rect.width, height: height)
-        color.withAlphaComponent(0.32).setFill()
-        NSBezierPath(roundedRect: track, xRadius: r, yRadius: r).fill()
+    // 上下行横条：rect 宽的轨道 + 按占比自左填充，圆角 2
+    private func drawBar(_ fraction: Double, in rect: NSRect, color: NSColor) {
+        faint(0.18).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2).fill()
         let width = max(2.5, min(rect.width, fraction * rect.width))
         color.setFill()
-        NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.midY - r, width: width, height: height), xRadius: r, yRadius: r).fill()
+        NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.minY, width: width, height: rect.height), xRadius: 2, yRadius: 2).fill()
+    }
+
+    // 进度条形式：表盘窗里一根 6×14 竖向电量条，自底部按占比填充
+    private func drawBattery(_ fraction: Double, in rect: NSRect, color: NSColor) {
+        let track = NSRect(x: rect.midX - 3, y: rect.midY - 7, width: 6, height: 14)
+        faint(0.18).setFill()
+        NSBezierPath(roundedRect: track, xRadius: 2, yRadius: 2).fill()
+        let height = max(2, min(14, CGFloat(fraction) * 14))
+        color.setFill()
+        NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: 6, height: height), xRadius: 2, yRadius: 2).fill()
     }
 
     // 磁盘读写双针：写琥珀 / 读绿，16MB/s 满格
@@ -446,23 +464,6 @@ final class TrayItemView: NSView {
             .foregroundColor: readable(displayColor),
             .paragraphStyle: para,
         ]).draw(at: NSPoint(x: rect.minX + dotR * 2 + 3, y: rect.minY))
-    }
-}
-
-// 多块菜单栏项的状态项底：12% 灰底（圆角 5）+ 段间 0.5px 竖线（稿 v3 `.tchip.combo` / `.cseg+.cseg`）
-final class CombinedChipView: NSView {
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    var dividers: [CGFloat] = [] { didSet { needsDisplay = true } }
-
-    override func draw(_ dirtyRect: NSRect) {
-        let gray = NSColor(srgbRed: 127 / 255, green: 127 / 255, blue: 127 / 255, alpha: 1)
-        gray.withAlphaComponent(0.12).setFill()
-        NSBezierPath(roundedRect: bounds, xRadius: 5, yRadius: 5).fill()
-        gray.withAlphaComponent(0.4).setFill()
-        for x in dividers {
-            NSRect(x: x - 0.25, y: 4, width: 0.5, height: bounds.height - 8).fill(using: .sourceOver)
-        }
     }
 }
 

@@ -14,6 +14,34 @@ final class CombinedCardTests: XCTestCase {
         XCTAssertEqual(card.entries.map(\.section), [.cpuOverview, .netRate])
     }
 
+    // R62 D2 网格：相邻两个半宽块（百分比概览）并排一行；落单的半宽块拉成整宽，不留洞；其余条目整宽；顺序不变
+    func testGridPairsAdjacentHalfWidthEntries() {
+        let list = entries([.cpuOverview, .memOverview, .cpuCores, .gpuOverview, .diskSpace, .netRate, .diskSpace, .probeList, .gpuOverview])
+        let rows = CombinedCard(entries: list).rows
+        XCTAssertEqual(rows.map { $0.map(\.section) }, [
+            [.cpuOverview, .memOverview], [.cpuCores], [.gpuOverview, .diskSpace], [.netRate], [.diskSpace], [.probeList], [.gpuOverview],
+        ])
+        XCTAssertEqual(rows.flatMap { $0 }, list, "阅读顺序 = 存储顺序")
+        let triple = entries([.cpuOverview, .memOverview, .gpuOverview])
+        XCTAssertEqual(CombinedCard(entries: triple).rows.map(\.count), [2, 1])
+        XCTAssertEqual(CombinedCard(entries: []).rows, [])
+        XCTAssertEqual(DropdownSection.allCases.filter(\.isHalfWidth), [.cpuOverview, .gpuOverview, .memOverview, .diskSpace])
+    }
+
+    // R62-3：网络条目接口明细——按上下行合计降序，空闲接口不列，最多 3 个，同速按名称
+    func testBusiestInterfaces() {
+        let samples: [String: NetRate] = [
+            "en0": NetRate(downBytesPerSecond: 2_300_000, upBytesPerSecond: 120_000),
+            "utun3": NetRate(downBytesPerSecond: 100_000, upBytesPerSecond: 4_000),
+            "awdl0": NetRate(downBytesPerSecond: 0, upBytesPerSecond: 0),
+            "utun1": NetRate(downBytesPerSecond: 50, upBytesPerSecond: 0),
+            "utun0": NetRate(downBytesPerSecond: 50, upBytesPerSecond: 0),
+        ]
+        XCTAssertEqual(NetRate.busiest(samples).map(\.name), ["en0", "utun3", "utun0"])
+        XCTAssertEqual(NetRate.busiest(samples, limit: 5).map(\.name), ["en0", "utun3", "utun0", "utun1"])
+        XCTAssertEqual(NetRate.busiest([:]).count, 0)
+    }
+
     // 重复 id 只留首次出现的位置；空列表合法（下拉显示占位提示）
     func testDuplicateIDsKeepFirstPosition() {
         let list = entries([.diskIO, .cpuOverview])

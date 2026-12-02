@@ -51,7 +51,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     // 状态项按自动保存名索引：每个菜单栏项一项（MenuBarRender.autosaveName）
     private var statusItems: [String: NSStatusItem] = [:]
     private var itemIDs: [String: UUID] = [:] // 状态项 -> 菜单栏项 id（下拉内容按 id 从 menubar.config 取）
-    private var chipViews: [NSView] = []
     private var appliedOrder: [String]? // 上次刷新时状态项（自动保存名）顺序
     private var combinedItemName: String? // 下拉当前所属的状态项
     // 每个菜单栏项点开同一个下拉（单列分区 = 该项 dropdown），点分区标题在右侧子窗口展开所属模块完整卡片
@@ -300,8 +299,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         displayedConfig = config
         trayViews.forEach { $0.removeFromSuperview() }
         trayViews.removeAll()
-        chipViews.forEach { $0.removeFromSuperview() }
-        chipViews.removeAll()
         var blockViews: [UUID: TrayItemView] = [:]
         var widths: [UUID: CGFloat] = [:]
         for item in config.items {
@@ -313,7 +310,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 tray.fontSize = model.fontSize
                 tray.lines = model.lines
                 tray.alignment = model.alignment
-                tray.onChip = item.blocks.count > 1
                 tray.apply(model.snapshot)
                 blockViews[block.id] = tray
                 widths[block.id] = tray.desiredWidth
@@ -347,12 +343,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         for (plan, name) in zip(plans, names) {
             guard let item = statusItems[name], let button = item.button else { continue }
             let height = button.bounds.height
-            if plan.blocks.count > 1 {
-                let chip = CombinedChipView(frame: NSRect(x: 0, y: 0, width: plan.length, height: height))
-                chip.dividers = plan.dividers
-                button.addSubview(chip)
-                chipViews.append(chip)
-            }
             for frame in plan.blocks {
                 guard let tray = blockViews[frame.blockID] else { continue }
                 tray.frame = NSRect(x: frame.x, y: 0, width: frame.width, height: height)
@@ -573,19 +563,17 @@ struct PanelKebab: View {
     }
 }
 
-// 区块容器（稿 `.blk`）：圆角 8、0.5px 内描边、内边距 8 / 12。
+// 区块容器（R62 D2 稿）：圆角 10、块底色、无描边、内边距 8 / 12。
 struct PanelBlock<Content: View>: View {
     private let content: Content
     init(@ViewBuilder content: () -> Content) { self.content = content() }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius)
         VStack(alignment: .leading, spacing: 4) { content }
             .padding(.vertical, PanelMetrics.blockPaddingVertical)
             .padding(.horizontal, PanelMetrics.blockPaddingHorizontal)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(shape.fill(Theme.block))
-            .overlay(shape.strokeBorder(Theme.line, lineWidth: PanelMetrics.blockStroke))
+            .background(RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius).fill(Theme.block))
     }
 }
 
@@ -639,12 +627,41 @@ struct PopoverRoot: View {
     }
 }
 
+// 系统 popover 材质（R62：全部主题的面板都用它，不再用主题底色）
+struct PopoverMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .popover
+        view.blendingMode = .behindWindow
+        view.state = .active
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+}
+
+extension AppSettings.Module {
+    // R62 D2：下拉块头「字形 + 名称」用的 SF Symbol，同 Metric.symbol 的取法
+    var symbol: String {
+        switch self {
+        case .cpu: return "cpu"
+        case .ram: return "memorychip"
+        case .gpu: return "square.stack.3d.up"
+        case .disk: return "internaldrive"
+        case .net: return "network"
+        case .load: return "chart.bar"
+        case .probe: return "dot.radiowaves.left.and.right"
+        case .clock: return "clock"
+        }
+    }
+}
+
 extension View {
-    // 卡片外壳：300 宽、内边距 8、主题底色；浅色面板外圈 18% 黑（q3：单独、合并都用）
+    // 卡片外壳：300 宽、内边距 8、系统 popover 材质（R62）；浅色面板外圈 18% 黑（q3：单独、合并都用）
     func cardChrome(isLight: Bool) -> some View {
         padding(PanelMetrics.cardPadding)
             .frame(width: PanelMetrics.cardWidth, alignment: .topLeading)
-            .background(Theme.background)
+            .background(PopoverMaterial())
             .overlay {
                 if isLight {
                     RoundedRectangle(cornerRadius: PanelMetrics.cardCornerRadius)
@@ -713,14 +730,20 @@ struct CombinedPanel: View {
                     Text("此菜单栏项的下拉没有内容，在设置（⌘,）中添加。").foregroundStyle(Theme.secondary)
                 }
             }
-            ForEach(model.card.entries) { entry in
-                PanelBlock {
-                    header(entry)
-                    summary(entry)
+            // R62 D2 两列网格：相邻半宽条目并排一行，落单半宽 / 整宽条目占满一行（CombinedCard.rows）
+            ForEach(Array(model.card.rows.enumerated()), id: \.offset) { _, row in
+                HStack(alignment: .top, spacing: PanelMetrics.blockSpacing) {
+                    ForEach(row) { entry in
+                        PanelBlock {
+                            header(entry)
+                            summary(entry)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(GeometryReader { proxy in
+                            Color.clear.preference(key: SectionTopsKey.self, value: [entry.id: proxy.frame(in: .named(Self.space)).minY])
+                        })
+                    }
                 }
-                .background(GeometryReader { proxy in
-                    Color.clear.preference(key: SectionTopsKey.self, value: [entry.id: proxy.frame(in: .named(Self.space)).minY])
-                })
             }
         }
     }
@@ -732,6 +755,9 @@ struct CombinedPanel: View {
             // 时间没有完整卡片：标题不展开、不带 ›
             Button { if section.module != .clock { model.card.toggle(entry.id) } } label: {
                 HStack(spacing: 4) {
+                    // R62 D2：块头 = 字形 + 名称
+                    Image(systemName: section.module.symbol)
+                        .font(.system(size: 10, weight: .medium))
                     Text(section.title)
                         .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
                         .tracking(PanelMetrics.headerTracking)
@@ -786,9 +812,11 @@ struct CombinedPanel: View {
             if let sample = cpu.sample {
                 if entry.coreStyle == .numbers { coreNumbers(sample) } else { coreBars(sample) }
             } else { sampling }
-        case .cpuProcesses, .memProcesses, .netInterfaces:
-            // shortcut: 还没有进程 / 网络接口数据源，分区只占位；接上数据源时换成排行 / 接口列表
+        case .cpuProcesses, .memProcesses:
+            // shortcut: 还没有进程排行数据源，分区只占位；接上数据源时换成排行
             Text("暂无数据").font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
+        case .netInterfaces:
+            interfaceRows
         case .memOverview:
             if let sample = ram.sample {
                 let total = Double(max(sample.totalBytes, 1))
@@ -811,6 +839,7 @@ struct CombinedPanel: View {
             if let rate = entry.interface.map({ net.interfaceSamples[$0] }) ?? net.sample {
                 let up = netTint(rate, up: true), down = netTint(rate, up: false)
                 if let name = entry.interface { panelRow("接口", name) }
+                if entry.interface == nil { interfaceRows } // 汇总条目带接口明细；单接口条目不重复
                 // 曲线形式图例同线型：上行虚线、下行实线
                 let line = entry.form == .sparkline
                 HStack(alignment: .top, spacing: 0) {
@@ -861,6 +890,16 @@ struct CombinedPanel: View {
     }
 
     private var sampling: some View { Text("采样中…").foregroundStyle(Theme.secondary) }
+
+    // R62：网络接口明细——每个活动接口一行（名称 … 右对齐上下行速率，完整单位）；最多 3 行，按上下行合计降序
+    private var interfaceRows: some View {
+        let busiest = NetRate.busiest(net.interfaceSamples)
+        return ForEach(busiest.indices, id: \.self) { i in
+            panelRow(busiest[i].name,
+                     "↑ \(networkRate(busiest[i].rate.upBytesPerSecond)) · ↓ \(networkRate(busiest[i].rate.downBytesPerSecond))",
+                     valueColor: netTint(busiest[i].rate, up: true))
+        }
+    }
 
     private func gb(_ bytes: UInt64) -> String { String(format: "%.1f", MemoryUsage.gigabytes(bytes)) }
 

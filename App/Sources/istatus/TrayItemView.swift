@@ -280,14 +280,7 @@ final class TrayItemView: NSView {
         guard data.count > 1, let lo0 = data.min(), let hi0 = data.max() else { return }
         let lo = range?.0 ?? lo0 * (1 - 0.25)
         let hi = range?.1 ?? hi0 * (1 + 0.3)
-        let span = max(hi - lo, 0.001)
-        let step = rect.width / CGFloat(data.count - 1)
-        let pts = data.enumerated().map { i, v -> CGPoint in
-            CGPoint(
-                x: rect.minX + CGFloat(i) * step,
-                y: rect.minY + (rect.height - 1.5) - ((v - lo) / span) * (rect.height - 3)
-            )
-        }
+        let pts = MenuBarRender.linePoints(data, in: rect, lo: lo, hi: hi)
         if filled {
             let area = NSBezierPath()
             area.move(to: pts[0])

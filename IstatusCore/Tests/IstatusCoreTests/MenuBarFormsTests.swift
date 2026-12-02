@@ -118,6 +118,16 @@ final class MenuBarFormsTests: XCTestCase {
         XCTAssertEqual(spark(.netBoth, .bar, idle), .dualBar(up: 0, down: 0))
     }
 
+    // R59-F1：菜单栏是非翻转坐标，上升的序列画出来也要上升（曾按翻转坐标算，曲线 / 面积图上下颠倒）
+    func testLinePointsRiseWithValues() {
+        let points = MenuBarRender.linePoints([38, 92], in: CGRect(x: 0, y: 0, width: 36, height: 17), lo: 0, hi: 100)
+        XCTAssertEqual(points.map(\.x), [0, 36])
+        XCTAssertEqual(points[0].y, 1.5 + 0.38 * 14, accuracy: 1e-9)
+        XCTAssertEqual(points[1].y, 1.5 + 0.92 * 14, accuracy: 1e-9)
+        XCTAssertGreaterThan(points[1].y, points[0].y)
+        XCTAssertEqual(MenuBarRender.linePoints([5], in: .zero, lo: 0, hi: 1), [])
+    }
+
     // R59：上下行镜像图几何——取末尾 count 个样本，两半共用刻度（较大的一方满格），负值按 0
     func testMirroredSharesScaleAcrossDirections() {
         let m = MenuBarRender.mirrored(up: [1, 2, 3], down: [6, 3, 0], count: 3)

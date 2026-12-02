@@ -811,9 +811,11 @@ struct CombinedPanel: View {
             if let rate = entry.interface.map({ net.interfaceSamples[$0] }) ?? net.sample {
                 let up = netTint(rate, up: true), down = netTint(rate, up: false)
                 if let name = entry.interface { panelRow("接口", name) }
+                // 曲线形式图例同线型：上行虚线、下行实线
+                let line = entry.form == .sparkline
                 HStack(alignment: .top, spacing: 0) {
-                    rateColumn(networkRate(rate.upBytesPerSecond), up, "上行 ↑", valueColor: up)
-                    rateColumn(networkRate(rate.downBytesPerSecond), down, "下行 ↓", valueColor: down)
+                    rateColumn(networkRate(rate.upBytesPerSecond), up, "上行 ↑", valueColor: up, legend: line ? .dashed : .dot)
+                    rateColumn(networkRate(rate.downBytesPerSecond), down, "下行 ↓", valueColor: down, legend: line ? .solid : .dot)
                 }
                 let series = net.series(window: window, interface: entry.interface)
                 EntryGraphic(form: entry.form, series: [series.map { ($0.date, $0.up) }, series.map { ($0.date, $0.down) }], colors: [up, down])
@@ -1446,8 +1448,11 @@ struct NetPanel: View {
     }
 }
 
+// 两列速率图例：色点，或与曲线同线型的短线（实线 / 虚线）
+enum RateLegend { case dot, solid, dashed }
+
 // 两列速率（稿 `.two`，网络 / 磁盘共用）：22 细体数字居中 + 色点标签；valueColor 缺省为正文色。
-func rateColumn(_ value: String, _ color: Color, _ label: String, valueColor: Color? = nil) -> some View {
+func rateColumn(_ value: String, _ color: Color, _ label: String, valueColor: Color? = nil, legend: RateLegend = .dot) -> some View {
     VStack(spacing: 2) {
         Text(value)
             .font(.system(size: PanelMetrics.rateNumberFontSize, weight: .light).monospacedDigit())
@@ -1455,7 +1460,13 @@ func rateColumn(_ value: String, _ color: Color, _ label: String, valueColor: Co
             .lineLimit(1)
             .minimumScaleFactor(0.7)
         HStack(spacing: 5) {
-            Circle().fill(color).frame(width: 8, height: 8)
+            if legend == .dot {
+                Circle().fill(color).frame(width: 8, height: 8)
+            } else {
+                Path { $0.move(to: CGPoint(x: 0, y: 1)); $0.addLine(to: CGPoint(x: 12, y: 1)) }
+                    .stroke(color, style: StrokeStyle(lineWidth: 1.5, dash: legend == .dashed ? [3, 2] : []))
+                    .frame(width: 12, height: 2)
+            }
             Text(label)
                 .font(.system(size: PanelMetrics.headerFontSize))
                 .foregroundStyle(Theme.secondary)

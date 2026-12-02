@@ -89,6 +89,16 @@ public enum MenuBarRender {
         }
     }
 
+    /// 菜单栏折线 / 面积图的点：AppKit 非翻转坐标（y 向上），按 lo…hi 归一，上下各留 1.5 边距，数值越大点越高。
+    public static func linePoints(_ data: [Double], in rect: CGRect, lo: Double, hi: Double) -> [CGPoint] {
+        guard data.count > 1 else { return [] }
+        let span = max(hi - lo, 0.001)
+        let step = rect.width / CGFloat(data.count - 1)
+        return data.enumerated().map { i, v in
+            CGPoint(x: rect.minX + CGFloat(i) * step, y: rect.minY + 1.5 + CGFloat((v - lo) / span) * (rect.height - 3))
+        }
+    }
+
     /// 上下行镜像图几何（菜单栏、下拉、设置预览共用）：两序列取末尾 count 个样本（按末尾对齐），共用一个刻度
     /// （两者窗内的较大值），返回各自的高度占比（0…1，负值按 0）；上行画在中线上方、下行画在中线下方。
     public static func mirrored(up: [Double], down: [Double], count: Int) -> (up: [Double], down: [Double]) {

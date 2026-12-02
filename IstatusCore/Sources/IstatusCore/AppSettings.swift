@@ -67,6 +67,22 @@ public final class AppSettings {
     }
     public var warningThreshold: Int { min(99, positive("appearance.warning", fallback: 50)) }
     public var criticalThreshold: Int { max(warningThreshold + 1, min(100, positive("appearance.critical", fallback: 80))) }
+    /// 黄 / 红起点一对（键 <prefix>.warning / <prefix>.critical）：缺键或非正数取默认，红不小于黄 + 1。
+    private func thresholdPair(_ prefix: String, warning: Int, critical: Int) -> (Double, Double) {
+        let low = positive("\(prefix).warning", fallback: warning)
+        return (Double(low), Double(max(low + 1, positive("\(prefix).critical", fallback: critical))))
+    }
+    /// 菜单栏与面板判档阈值；网速键存 MB/s（十进制），延迟键存毫秒。
+    public var levelThresholds: LevelThresholds {
+        let down = thresholdPair("appearance.netDown", warning: 10, critical: 50)
+        let up = thresholdPair("appearance.netUp", warning: 2, critical: 10)
+        let latency = thresholdPair("appearance.latency", warning: 100, critical: 300)
+        return LevelThresholds(
+            usageWarning: Double(warningThreshold), usageCritical: Double(criticalThreshold),
+            downWarning: down.0 * 1_000_000, downCritical: down.1 * 1_000_000,
+            upWarning: up.0 * 1_000_000, upCritical: up.1 * 1_000_000,
+            latencyWarning: latency.0, latencyCritical: latency.1)
+    }
     public var normalInterval: Int { positive("sampling.normal", fallback: 5) }
     public var idleACInterval: Int { positive("sampling.idleAC", fallback: 15) }
     public var idleBatteryInterval: Int { positive("sampling.idleBattery", fallback: 30) }

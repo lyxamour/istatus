@@ -768,11 +768,11 @@ struct CombinedPanel: View {
             } else { sampling }
         case .netRate:
             if let rate = entry.interface.map({ net.interfaceSamples[$0] }) ?? net.sample {
-                let up = Theme.accent, down = Theme.down
+                let up = netTint(rate, up: true), down = netTint(rate, up: false)
                 if let name = entry.interface { panelRow("接口", name) }
                 HStack(alignment: .top, spacing: 0) {
-                    rateColumn(networkRate(rate.upBytesPerSecond), up, "上行 ↑")
-                    rateColumn(networkRate(rate.downBytesPerSecond), down, "下行 ↓")
+                    rateColumn(networkRate(rate.upBytesPerSecond), up, "上行 ↑", valueColor: up)
+                    rateColumn(networkRate(rate.downBytesPerSecond), down, "下行 ↓", valueColor: down)
                 }
                 let series = net.series(window: window, interface: entry.interface)
                 curve([series.map { ($0.date, $0.up) }, series.map { ($0.date, $0.down) }], [up, down])
@@ -826,17 +826,7 @@ struct CombinedPanel: View {
         sample.totalBytes > 0 ? Double(sample.usage.used) / Double(sample.totalBytes) * 100 : 0
     }
 
-    private func probeColor(_ status: ProbeStatus?) -> Color {
-        let palette = themeMgr.palette
-        let hex: UInt32
-        switch status {
-        case .normal: hex = palette.green
-        case .timeout: hex = palette.yellow
-        case .failure: hex = palette.red
-        case nil: hex = palette.gray
-        }
-        return Color(hexValue: hex)
-    }
+    private func probeColor(_ status: ProbeStatus?) -> Color { levelTint(probeLevel(status)) }
 
     private func probeText(_ status: ProbeStatus?) -> String {
         switch status {
@@ -908,15 +898,7 @@ struct ProbePanel: View {
         .font(.system(size: PanelMetrics.rowFontSize).monospacedDigit())
     }
 
-    private func probeColor(_ status: ProbeStatus?) -> Color {
-        let palette = themeMgr.palette
-        switch status {
-        case .normal: return Color(hexValue: palette.green)
-        case .timeout: return Color(hexValue: palette.yellow)
-        case .failure: return Color(hexValue: palette.red)
-        case nil: return Color(hexValue: palette.gray)
-        }
-    }
+    private func probeColor(_ status: ProbeStatus?) -> Color { levelTint(probeLevel(status)) }
 
     private func probeText(_ status: ProbeStatus?, rate: Double?) -> String {
         let base: String
@@ -977,10 +959,21 @@ func usageTint(_ percent: Double) -> UsagePalette {
     )
 }
 
+// 负载档着色（规则同菜单栏 TrayTint，面板不用块色）：低绿、中黄、高红取当前主题色板；无档为主题灰。
+func levelTint(_ level: UsageLevel?) -> Color {
+    let palette = ThemeManager.shared.palette
+    return Color(hexValue: level?.hex(in: palette) ?? palette.gray)
+}
+
+// 网速按方向阈值判档着色（设置页可配）；方向由「上行 ↑ / 下行 ↓」标签区分。
+func netTint(_ rate: NetRate, up: Bool) -> Color {
+    let thresholds = AppSettings.shared.levelThresholds
+    return levelTint(up ? thresholds.upload(rate.upBytesPerSecond) : thresholds.download(rate.downBytesPerSecond))
+}
+
 // 面板取色入口：读当前主题色板（面板默认 One Dark，选了固定主题随主题换）。
 private enum Theme {
     static var accent: Color { Color(hexValue: ThemeManager.shared.palette.accent) }
-    static var down: Color { Color(hexValue: ThemeManager.shared.palette.cyan) }
     static var write: Color { Color(hexValue: ThemeManager.shared.palette.green) }
     static var track: Color { Color(hexValue: ThemeManager.shared.palette.track) }
     static var background: Color { Color(hexValue: ThemeManager.shared.palette.background) }
@@ -1179,18 +1172,15 @@ struct NetPanel: View {
     @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var store: NetStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
-    // 上行主色、下行亮度派生变体（无主色时：One Dark 蓝/青）
-    private var upColor: Color { Theme.accent }
-    private var downColor: Color { Theme.down }
-
     var body: some View {
         PanelBlock {
             blockHeader("网络", kebab: true)
             if let rate = store.sample {
-                // 稿 `.two`：上行 / 下行两列大数字 + 图例
+                // 稿 `.two`：上行 / 下行两列大数字 + 图例；颜色按各自方向的网速阈值判档
+                let upColor = netTint(rate, up: true), downColor = netTint(rate, up: false)
                 HStack(alignment: .top, spacing: 0) {
-                    rateColumn(networkRate(rate.upBytesPerSecond), upColor, "上行 ↑")
-                    rateColumn(networkRate(rate.downBytesPerSecond), downColor, "下行 ↓")
+                    rateColumn(networkRate(rate.upBytesPerSecond), upColor, "上行 ↑", valueColor: upColor)
+                    rateColumn(networkRate(rate.downBytesPerSecond), downColor, "下行 ↓", valueColor: downColor)
                 }
                 CurveCanvas(
                     series: [
@@ -1206,12 +1196,12 @@ struct NetPanel: View {
     }
 }
 
-// 两列速率（稿 `.two`，网络 / 磁盘共用）：22 细体数字居中 + 色点标签。
-func rateColumn(_ value: String, _ color: Color, _ label: String) -> some View {
+// 两列速率（稿 `.two`，网络 / 磁盘共用）：22 细体数字居中 + 色点标签；valueColor 缺省为正文色。
+func rateColumn(_ value: String, _ color: Color, _ label: String, valueColor: Color? = nil) -> some View {
     VStack(spacing: 2) {
         Text(value)
             .font(.system(size: PanelMetrics.rateNumberFontSize, weight: .light).monospacedDigit())
-            .foregroundStyle(Theme.text)
+            .foregroundStyle(valueColor ?? Theme.text)
             .lineLimit(1)
             .minimumScaleFactor(0.7)
         HStack(spacing: 5) {

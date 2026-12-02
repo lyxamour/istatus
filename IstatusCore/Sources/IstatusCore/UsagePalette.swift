@@ -31,7 +31,5 @@ public struct UsagePalette: Equatable {
 public func usagePalette(
     _ percent: Double, medium: Double = 50, high: Double = 80, palette: ThemePalette = .oneDark
 ) -> UsagePalette {
-    if percent > high { return UsagePalette(hex: palette.red) }
-    if percent >= medium { return UsagePalette(hex: palette.yellow) }
-    return UsagePalette(hex: palette.green)
+    UsagePalette(hex: UsageLevel.percent(percent, warning: medium, critical: high).hex(in: palette))
 }

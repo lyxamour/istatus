@@ -158,6 +158,29 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
+    // R52：通用页每张主题卡下方都有完整样例（菜单栏各处 + 下拉面板各处）；只读断言，不点卡片（主题写在用户默认库）
+    func testEveryThemeCardShowsFullSample() {
+        let app = launchApp(items: Self.cpuOnly, openSettings: true)
+        let general = app.buttons["settings.page.general"]
+        XCTAssertTrue(general.waitForExistence(timeout: 10), "设置侧栏应有通用页")
+        general.click()
+        let parts = ["menubar", "label", "low", "medium", "high", "netDown", "netUp", "sparkline", "bar", "icon", "probe",
+                     "panel", "panel.text", "panel.secondary", "panel.curve"]
+        for theme in ["system", "dark", "light", "nord"] {
+            XCTAssertTrue(element(app, "settings.theme.\(theme)").waitForExistence(timeout: 5), "缺少主题卡 \(theme)")
+            for part in parts {
+                XCTAssertTrue(element(app, "settings.theme.\(theme).sample.\(part)").exists, "主题 \(theme) 的样例缺少 \(part)")
+            }
+        }
+        // 卡片单列竖排：自上而下依次排列
+        let frames = ["system", "dark", "light", "nord"].map { element(app, "settings.theme.\($0)").frame }
+        for (upper, lower) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThan(upper.maxY, lower.minY, "主题卡应单列竖排")
+            XCTAssertEqual(upper.minX, lower.minX, accuracy: 1, "主题卡应左对齐同一列")
+        }
+        app.terminate()
+    }
+
     // #50：预览条末尾 + 先选指标再建项；新项同时出现在预览条和菜单栏
     func testAddItemViaMetricMenu() {
         let app = launchApp(items: Self.cpuOnly, openSettings: true)

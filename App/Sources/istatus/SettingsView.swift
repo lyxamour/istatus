@@ -249,6 +249,12 @@ struct GeneralPage: View {
     @AppStorage("appearance.theme") private var theme = AppSettings.ThemeChoice.system.rawValue
     @AppStorage("appearance.warning") private var warning = 50
     @AppStorage("appearance.critical") private var critical = 80
+    @AppStorage("appearance.netDown.warning") private var downWarning = 10
+    @AppStorage("appearance.netDown.critical") private var downCritical = 50
+    @AppStorage("appearance.netUp.warning") private var upWarning = 2
+    @AppStorage("appearance.netUp.critical") private var upCritical = 10
+    @AppStorage("appearance.latency.warning") private var latencyWarning = 100
+    @AppStorage("appearance.latency.critical") private var latencyCritical = 300
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
@@ -257,7 +263,7 @@ struct GeneralPage: View {
                 pageTitle("通用").padding(.bottom, Spacing.betweenGroups)
                 groupLabel("托盘与面板主题", hint: "点卡片选择").padding(.bottom, 12)
                 themeCards
-                note("色块：强调、低、中、高、下行、底色。「跟随系统」随系统深浅：深色 One Dark；浅色时面板用系统浅色、托盘用高对比亮色线。", onMid: true)
+                note("每张卡下方是该主题的样例：菜单栏（文案、低 / 中 / 高三档读数、下行 / 上行网速、曲线、柱、图标、拨测状态点）与下拉面板（底色、正文、次要文字、曲线）。「跟随系统」随系统深浅：深色 One Dark；浅色时面板用系统浅色、托盘用高对比亮色线。", onMid: true)
                     .padding(.top, Spacing.inGroup)
                     .padding(.bottom, Spacing.betweenGroups)
                 thresholdBars
@@ -268,49 +274,40 @@ struct GeneralPage: View {
     }
 
     private var themeCards: some View {
-        HStack(spacing: 12) {
+        VStack(alignment: .leading, spacing: 12) {
             ForEach(AppSettings.ThemeChoice.allCases, id: \.self) { choice in
-                let selected = choice.rawValue == theme
-                Button { theme = choice.rawValue } label: { themeCard(choice, selected: selected) }
-                    .buttonStyle(.plain)
-                    .scaleEffect(selected ? 1 : 0.9)
-                    .brightness(selected ? 0 : -0.08)
-                    .accessibilityLabel(choice.displayName)
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                themeCard(choice, selected: choice.rawValue == theme)
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .animation(.easeOut(duration: 0.2), value: theme)
     }
 
     private func themeCard(_ choice: AppSettings.ThemeChoice, selected: Bool) -> some View {
-        let p = choice.panelPalette(darkAppearance: colorScheme == .dark)
-        return VStack(spacing: 6) {
-            Text(choice.displayName).font(.system(size: 12, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Palette.text : Palette.sub)
-            VStack(alignment: .leading, spacing: 8) {
-                // 非当前的侧卡隐藏数字行（#38 票面），只留色块
-                if selected {
-                    HStack {
-                        Text("CPU")
-                        Spacer()
-                        Text("23%").foregroundStyle(Color(hexValue: p.text))
-                    }
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color(hexValue: p.secondary))
+        let dark = colorScheme == .dark
+        let id = "settings.theme.\(choice.rawValue)"
+        return VStack(alignment: .leading, spacing: 8) {
+            Button { theme = choice.rawValue } label: {
+                HStack {
+                    Text(choice.displayName).font(.system(size: 12, weight: selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Palette.text : Palette.sub)
+                    Spacer()
+                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.blue) }
                 }
-                HStack(spacing: 3) {
-                    ForEach([p.accent, p.green, p.yellow, p.red, p.cyan, p.background], id: \.self) { hex in
-                        RoundedRectangle(cornerRadius: 3).fill(Color(hexValue: hex)).frame(height: 12)
-                            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.white.opacity(0.15), lineWidth: 0.5))
-                    }
-                }
+                .contentShape(Rectangle())
             }
-            .padding(10)
-            .frame(width: 128)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(hexValue: p.background)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Palette.blue : Color.white.opacity(0.08), lineWidth: selected ? 2 : 0.5))
+            .buttonStyle(.plain)
+            .accessibilityLabel(choice.displayName)
+            .accessibilityIdentifier(id)
+            .accessibilityAddTraits(selected ? .isSelected : [])
+            ThemeSample(tray: choice.trayPalette(darkAppearance: dark), panel: choice.panelPalette(darkAppearance: dark),
+                        dark: dark, thresholds: AppSettings.shared.levelThresholds, id: id)
         }
+        .padding(10)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.bar))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Palette.blue : Palette.barBorder, lineWidth: selected ? 2 : 0.5))
+        .contentShape(Rectangle())
+        .onTapGesture { theme = choice.rawValue }
     }
 
     private var thresholdBars: some View {
@@ -319,17 +316,158 @@ struct GeneralPage: View {
                 NumberBar(label: "托盘重绘节流", value: $trayInterval, unit: "秒", range: 1...3600)
                 note("缩短更实时、更耗电；默认 15 秒。", onMid: true)
             }
+            thresholdRow("", $warning, $critical, unit: "%", max: 100)
+            thresholdRow("下行", $downWarning, $downCritical, unit: "MB/s", max: 10_000)
+            thresholdRow("上行", $upWarning, $upCritical, unit: "MB/s", max: 10_000)
+            thresholdRow("延迟", $latencyWarning, $latencyCritical, unit: "ms", max: 10_000)
             GridRow {
-                NumberBar(label: "黄色起点", value: Binding(get: { warning }, set: {
-                    warning = $0
-                    if critical < $0 + 1 { critical = $0 + 1 }
-                }), unit: "%", range: 1...99)
-                NumberBar(label: "红色起点", value: $critical, unit: "%", range: min(warning + 1, 100)...100)
-            }
-            GridRow {
-                note("用量三档阈值默认 50% · 80%；作用于托盘数字、面板大数字与进度条。", onMid: true)
+                note("""
+                    负载三档（低绿、中黄、高红，取主题色板）作用于菜单栏读数与曲线 / 柱 / 图标、面板大数字、网速、拨测与进度条；\
+                    展示块设了颜色时低档用块色，中、高档仍为黄、红。用量默认 50% · 80%（超过红色起点才红）；\
+                    网速按方向分设，默认下行 10 · 50 MB/s、上行 2 · 10 MB/s（十进制）；延迟默认 100 · 300 ms，拨测失败恒红、超时恒黄。
+                    """, onMid: true)
                     .gridCellColumns(2)
             }
+        }
+    }
+
+    // 一对黄 / 红起点：改黄色起点时把红色起点推到黄 + 1 以上（同 AppSettings 读端夹取）
+    private func thresholdRow(_ name: String, _ low: Binding<Int>, _ high: Binding<Int>, unit: String, max: Int) -> some View {
+        GridRow {
+            NumberBar(label: "\(name)黄色起点", value: Binding(get: { low.wrappedValue }, set: {
+                low.wrappedValue = $0
+                if high.wrappedValue < $0 + 1 { high.wrappedValue = $0 + 1 }
+            }), unit: unit, range: 1...(max - 1))
+            NumberBar(label: "\(name)红色起点", value: high, unit: unit, range: min(low.wrappedValue + 1, max)...max)
+        }
+    }
+}
+
+/// 主题样例（每张主题卡下方）：菜单栏部分用托盘色板，按 TrayTint 规则判档取色并过菜单栏可读性校正（同 TrayItemView）；
+/// 下拉面板部分用面板色板（跟随系统 + 浅色时两套色板不同）。
+private struct ThemeSample: View {
+    let tray: ThemePalette
+    let panel: ThemePalette
+    let dark: Bool
+    let thresholds: LevelThresholds
+    let id: String
+
+    private var menuBar: UInt32 { ModuleColor.trayBackground(dark: dark, combined: false) }
+
+    private func shown(_ hex: UInt32, minimum: Double = ModuleColor.trayTextMinimum) -> Color {
+        Color(hexValue: ModuleColor.readable(hex, on: menuBar, minimum: minimum))
+    }
+
+    // 系统标签色近似：深色白、浅色黑，85% 不透明（NSColor.labelColor），再乘 alpha 合成到菜单栏底
+    private func label(_ alpha: Double) -> Color {
+        shown(ModuleColor.composite(dark ? 0xffffff : 0x000000, alpha: alpha * 0.85, over: menuBar))
+    }
+
+    private func reading(_ part: TraySnapshot.TextPart) -> Color {
+        TrayTint.text(part, block: nil, palette: tray).map { shown($0) } ?? label(1)
+    }
+
+    private func graphic(_ level: UsageLevel?, fallback: KeyPath<ThemePalette, UInt32> = \.accent, minimum: Double = 3) -> Color {
+        shown(TrayTint.graphic(level, block: nil, palette: tray, fallback: fallback), minimum: minimum)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            menuBarSample
+            panelSample
+        }
+    }
+
+    // 低 / 中 / 高三档读数各配一种图形（曲线 / 柱 / 图标），图形与读数同档同色
+    private var menuBarSample: some View {
+        let low = MetricReading.percent(10, series: [], thresholds: thresholds)
+        let medium = MetricReading.percent(thresholds.usageWarning, series: [], thresholds: thresholds)
+        let high = MetricReading.percent(100, series: [], thresholds: thresholds)
+        let net = MetricReading.netRate(.netBoth, down: 24_000_000, up: 120_000, downSeries: [], upSeries: [], thresholds: thresholds)
+        let probe = TraySnapshot.TextPart("18ms", level: thresholds.probe(statusCode: 1, latencyMs: 18))
+        return HStack(spacing: 10) {
+            Text("CPU").font(.system(size: 9, weight: .bold)).kerning(0.7).foregroundStyle(label(0.62))
+                .accessibilityIdentifier("\(id).sample.label")
+            HStack(spacing: 4) {
+                SampleCurve(color: graphic(low.parts[0].level)).frame(width: 30, height: 14)
+                    .accessibilityElement().accessibilityLabel("曲线").accessibilityIdentifier("\(id).sample.sparkline")
+                percent(low).accessibilityIdentifier("\(id).sample.low")
+            }
+            HStack(spacing: 4) {
+                Capsule().fill(graphic(medium.parts[0].level, fallback: \.foreground, minimum: ModuleColor.trayTextMinimum))
+                    .frame(width: 18, height: 2)
+                    .accessibilityElement().accessibilityLabel("柱").accessibilityIdentifier("\(id).sample.bar")
+                percent(medium).accessibilityIdentifier("\(id).sample.medium")
+            }
+            HStack(spacing: 4) {
+                Image(systemName: "cpu").font(.system(size: 13, weight: .semibold)).foregroundStyle(graphic(high.parts[0].level))
+                    .accessibilityLabel("图标").accessibilityIdentifier("\(id).sample.icon")
+                percent(high).accessibilityIdentifier("\(id).sample.high")
+            }
+            Text(net.parts[0].text).foregroundStyle(reading(net.parts[0])).accessibilityIdentifier("\(id).sample.netDown")
+            Text(net.parts[2].text).foregroundStyle(reading(net.parts[2])).accessibilityIdentifier("\(id).sample.netUp")
+            HStack(spacing: 3) {
+                Circle().fill(graphic(probe.level, fallback: \.gray)).frame(width: 5, height: 5)
+                Text(probe.text).foregroundStyle(reading(probe))
+            }
+            .accessibilityElement(children: .combine).accessibilityIdentifier("\(id).sample.probe")
+        }
+        .font(.system(size: 11, weight: .bold).monospacedDigit())
+        .lineLimit(1)
+        .padding(.horizontal, 8)
+        .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 5).fill(Color(hexValue: menuBar)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("\(id).sample.menubar")
+    }
+
+    // 读数数值按档着色，单位保持标签色（同 TrayItemView）
+    private func percent(_ reading: MetricReading) -> Text {
+        Text(reading.parts[0].text).foregroundColor(self.reading(reading.parts[0]))
+            + Text(reading.parts[1].text).font(.system(size: 10, weight: .bold)).foregroundColor(label(0.7))
+    }
+
+    private var panelSample: some View {
+        let line = Color(hexValue: panel.line).opacity(Double(panel.line >> 24) / 255)
+        return HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("正文 23%").foregroundStyle(Color(hexValue: panel.text)).accessibilityIdentifier("\(id).sample.panel.text")
+                Text("次要文字").font(.system(size: 10)).foregroundStyle(Color(hexValue: panel.secondary))
+                    .accessibilityIdentifier("\(id).sample.panel.secondary")
+            }
+            SampleCurve(color: Color(hexValue: panel.accent)).frame(width: 80, height: 22)
+                .accessibilityElement().accessibilityLabel("面板曲线").accessibilityIdentifier("\(id).sample.panel.curve")
+            Spacer(minLength: 0)
+        }
+        .font(.system(size: 11))
+        .padding(8)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(hexValue: panel.block)))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(line, lineWidth: 0.5))
+        .padding(6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8).fill(Color(hexValue: panel.background)))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("\(id).sample.panel")
+    }
+}
+
+/// 样例曲线：固定形状折线 + 16% 面积填充（同菜单栏迷你曲线画法）。
+private struct SampleCurve: View {
+    let color: Color
+    private static let points: [Double] = [0.3, 0.5, 0.35, 0.6, 0.45, 0.8, 0.55, 0.7]
+
+    var body: some View {
+        Canvas { context, size in
+            let step = size.width / CGFloat(Self.points.count - 1)
+            let pts = Self.points.enumerated().map { CGPoint(x: CGFloat($0) * step, y: size.height * (1 - $1)) }
+            var line = Path()
+            line.addLines(pts)
+            var area = line
+            area.addLine(to: CGPoint(x: size.width, y: size.height))
+            area.addLine(to: CGPoint(x: 0, y: size.height))
+            area.closeSubpath()
+            context.fill(area, with: .color(color.opacity(0.16)))
+            context.stroke(line, with: .color(color), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
         }
     }
 }

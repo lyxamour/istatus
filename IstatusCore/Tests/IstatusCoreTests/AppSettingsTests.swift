@@ -65,6 +65,31 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(reloaded.criticalThreshold, 90)
     }
 
+    // 网速 / 延迟阈值：缺键取默认（旧配置升级不重置其它键），写入后读回，红色起点不小于黄色起点 + 1
+    func testLevelThresholdsDefaultsAndPersistence() {
+        let settings = makeSettings()
+        settings.defaults.set(60, forKey: "appearance.warning") // 旧配置只有用量阈值
+        XCTAssertEqual(settings.levelThresholds, LevelThresholds(
+            usageWarning: 60, usageCritical: 80,
+            downWarning: 10_000_000, downCritical: 50_000_000,
+            upWarning: 2_000_000, upCritical: 10_000_000,
+            latencyWarning: 100, latencyCritical: 300))
+        settings.defaults.set(20, forKey: "appearance.netDown.warning")
+        settings.defaults.set(5, forKey: "appearance.netDown.critical")
+        settings.defaults.set(3, forKey: "appearance.netUp.warning")
+        settings.defaults.set(30, forKey: "appearance.netUp.critical")
+        settings.defaults.set(150, forKey: "appearance.latency.warning")
+        settings.defaults.set(500, forKey: "appearance.latency.critical")
+        let t = AppSettings(defaults: UserDefaults(suiteName: suiteName)!).levelThresholds
+        XCTAssertEqual(t.downWarning, 20_000_000)
+        XCTAssertEqual(t.downCritical, 21_000_000) // 红 < 黄时取黄 + 1 MB/s
+        XCTAssertEqual(t.upWarning, 3_000_000)
+        XCTAssertEqual(t.upCritical, 30_000_000)
+        XCTAssertEqual(t.latencyWarning, 150)
+        XCTAssertEqual(t.latencyCritical, 500)
+        XCTAssertEqual(t.usageWarning, 60)
+    }
+
     // 阈值边界：中阈值封顶 99，高阈值不小于中阈值 + 1
     func testThresholdClamps() {
         let settings = makeSettings()

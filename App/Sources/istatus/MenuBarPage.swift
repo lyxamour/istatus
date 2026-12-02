@@ -39,6 +39,7 @@ struct MenuBarPage: View {
     @State private var reorder: Reorder?
     @State private var dragCount = 0
     @State private var editingEntry: UUID?
+    @Environment(\.colorScheme) private var colorScheme
 
     /// 拖动中的实时排序预览：拖动期间按预览次序显示，松手才写配置。
     enum Reorder: Equatable {
@@ -155,7 +156,12 @@ struct MenuBarPage: View {
     }
 
     private func blockChip(_ block: DisplayBlock, item: MenuBarItem, itemIndex: Int, blockIndex: Int) -> some View {
-        let tint = block.colorHex.map { Color(hexValue: $0) } ?? usageColor(block.metric.sampleUsage)
+        // 取色同菜单栏 TrayItemView：示例读数带负载档，按托盘色板与 TrayTint 规则着色（预览 = 实际）
+        let settings = AppSettings.shared
+        let palette = settings.theme.trayPalette(darkAppearance: colorScheme == .dark)
+        let snapshot = MenuBarRender.model(for: block, reading: MetricReading(parts: block.metric.sampleParts(settings.levelThresholds))).snapshot
+        let tint = Color(hexValue: TrayTint.graphic(snapshot.level(), block: block.colorHex, palette: palette,
+                                                    fallback: block.form == .bar ? \.foreground : \.accent))
         let editing = editingBlock == block.id
         return Button {
             selectedItem = item.id
@@ -169,13 +175,15 @@ struct MenuBarPage: View {
                 case .bar: Capsule().fill(tint).frame(width: 14, height: 3)
                 case .text: EmptyView()
                 }
-                // 行内容取 MenuBarRender.model（同菜单栏）：文案行弱化，读数行按块色
-                let snapshot = MenuBarRender.model(for: block, reading: MetricReading(parts: block.metric.sampleParts)).snapshot
+                // 行内容取 MenuBarRender.model（同菜单栏）：文案行弱化，读数逐段按 TrayTint 着色（无色为标签色）
                 let size = CGFloat(block.fontSize)
                 let line = { (parts: [TraySnapshot.TextPart]) in
                     parts.first?.role == .dim
-                        ? Text(parts.map(\.text).joined()).font(.system(size: size - 2, weight: .bold)).foregroundStyle(.secondary)
-                        : Text(parts.map(\.text).joined()).font(.system(size: size).monospacedDigit()).foregroundStyle(tint)
+                        ? Text(parts.map(\.text).joined()).font(.system(size: size - 2, weight: .bold)).foregroundColor(.secondary)
+                        : parts.reduce(Text("")) { text, part in
+                            text + Text(part.text).foregroundColor(TrayTint.text(part, block: block.colorHex, palette: palette)
+                                .map { Color(hexValue: $0) } ?? .primary)
+                        }.font(.system(size: size).monospacedDigit())
                 }
                 if block.lines == .one {
                     HStack(spacing: 3) {
@@ -395,7 +403,7 @@ struct MenuBarPage: View {
         case .cpuCores where entry.coreStyle == .bars:
             HStack(spacing: 4) { ForEach([40, 12, 65, 8, 20, 5, 33, 11], id: \.self) { usageBar($0).frame(width: 22) } }
         case .diskIO: sampleSparkline(color: Color(hexValue: 0x61afef))
-        case .netRate: sampleSparkline(color: Color(hexValue: 0x56b6c2))
+        case .netRate: sampleSparkline(color: levelTint(AppSettings.shared.levelThresholds.download(2_400_000)))
         default: EmptyView()
         }
     }
@@ -404,7 +412,7 @@ struct MenuBarPage: View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(Color.secondary.opacity(0.25))
-                Capsule().fill(usageColor(percent)).frame(width: geo.size.width * CGFloat(percent) / 100)
+                Capsule().fill(usageTint(Double(percent)).color).frame(width: geo.size.width * CGFloat(percent) / 100)
             }
         }
         .frame(height: 6)
@@ -455,10 +463,6 @@ struct MenuBarPage: View {
     }
 }
 
-/// 用量配色（同原型 colorOf）：<50 绿、<80 黄、其余红。
-private func usageColor(_ percent: Int) -> Color {
-    Color(hexValue: percent < 50 ? 0x98c379 : percent < 80 ? 0xe5c07b : 0xe06c75)
-}
 
 /// 「+」指标菜单：按模块分组，选中指标后才建项 / 加块。
 private struct MetricMenu<Label: View>: View {
@@ -844,13 +848,24 @@ extension Metric {
         }
     }
 
-    /// 示例读数分段：上下行拆成下行 / 上行两段（同 MetricReadings），供 MenuBarRender.model 分行。
-    var sampleParts: [TraySnapshot.TextPart] {
-        guard self == .netBoth else { return [TraySnapshot.TextPart(sampleValue)] }
-        return [TraySnapshot.TextPart("↓2.4M", role: .down), TraySnapshot.TextPart(" "), TraySnapshot.TextPart("↑120K", role: .up)]
+    /// 示例读数分段：上下行拆成下行 / 上行两段（同 MetricReadings），供 MenuBarRender.model 分行；
+    /// 各段带负载档，判档规则同 MetricReadings（预览配色 = 菜单栏配色）。
+    func sampleParts(_ t: LevelThresholds) -> [TraySnapshot.TextPart] {
+        let down = TraySnapshot.TextPart("↓2.4M", role: .down, level: t.download(2_400_000))
+        let up = TraySnapshot.TextPart("↑120K", role: .up, level: t.upload(120_000))
+        switch self {
+        case .netDown: return [down]
+        case .netUp: return [up]
+        case .netBoth: return [down, TraySnapshot.TextPart(" "), up]
+        case .memPressure: return [TraySnapshot.TextPart(sampleValue, level: .memoryPressure(1))]
+        case .diskIO: return [TraySnapshot.TextPart(sampleValue)]
+        case .probeRTT: return [TraySnapshot.TextPart(sampleValue, level: t.probe(statusCode: 1, latencyMs: Double(sampleUsage)))]
+        case .cpuUsage, .gpuUsage, .memUsage, .diskUsage, .loadOne:
+            return [TraySnapshot.TextPart(sampleValue, level: t.usage(Double(sampleUsage)))]
+        }
     }
 
-    /// 示例读数的用量（0…100），只用于预览配色（同原型 METRICS.val）。
+    /// 示例读数的用量（0…100；拨测为毫秒），只用于预览判档（同原型 METRICS.val）。
     var sampleUsage: Int {
         switch self {
         case .cpuUsage: return 23

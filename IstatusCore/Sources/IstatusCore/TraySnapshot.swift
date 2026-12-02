@@ -3,7 +3,7 @@ import Foundation
 /// 托盘两行视图的视图模型快照：菜单栏刷新按「快照相等性」去重（数值不变但曲线推进 → 快照不等 → 重绘）。
 /// 纯值类型、Foundation-only，供 IstatusCoreTests 直接测相等性；UI 层（App）负责把快照画成 NSView。
 public struct TraySnapshot: Equatable {
-    /// 颜色角色：ink 正文 / dim 弱化（模块名、单位）/ up 琥珀上行 / down 绿色下行；UI 层映射到具体色值。
+    /// 文字角色：ink 读数 / dim 弱化（模块名）/ up 上行读数 / down 下行读数（两行网速按方向分行）；颜色见 TrayTint。
     public enum Role: Equatable {
         case ink, dim, up, down
     }
@@ -13,11 +13,14 @@ public struct TraySnapshot: Equatable {
         public let role: Role
         /// true = 单位小字（比数值小一号、弱化）
         public let isUnit: Bool
+        /// 负载档（nil = 不按负载着色）
+        public let level: UsageLevel?
 
-        public init(_ text: String, role: Role = .ink, unit: Bool = false) {
+        public init(_ text: String, role: Role = .ink, unit: Bool = false, level: UsageLevel? = nil) {
             self.text = text
             self.role = role
             self.isUnit = unit
+            self.level = level
         }
     }
 
@@ -47,6 +50,11 @@ public struct TraySnapshot: Equatable {
         self.top = top
         self.bottom = bottom
         self.spark = spark
+    }
+
+    /// 图形取色用的负载档：给定方向时取该方向读数的档，否则取全部读数中最高的档；无档为 nil。
+    public func level(_ role: Role? = nil) -> UsageLevel? {
+        (top + bottom).filter { role == nil || $0.role == role }.compactMap(\.level).max()
     }
 
     /// 无读数占位快照：模块名 + 「—」，不画图。

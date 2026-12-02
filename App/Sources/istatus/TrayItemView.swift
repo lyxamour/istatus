@@ -104,12 +104,10 @@ final class TrayItemView: NSView {
             case (_, true):
                 font = NSFont.systemFont(ofSize: fontSize - 1, weight: .bold)
                 color = readableLabel(alpha: 0.7)
-            case (.up, false), (.down, false):
-                font = valueFont
-                color = trayColor(part.role, minimum: ModuleColor.trayTextMinimum)
             default:
+                // 读数按负载档取色（低档让位块色），无档读数用块色，否则系统标签色
                 font = valueFont
-                color = moduleAccent.map { readable($0) } ?? readableLabel(alpha: 1)
+                color = TrayTint.text(part, block: blockHex, palette: trayPalette).map { readable(hex($0)) } ?? readableLabel(alpha: 1)
             }
             // 行高压到字号（9/11px），两行 + 1px 间距控制在菜单栏 24px 内
             let para = NSMutableParagraphStyle()
@@ -127,11 +125,15 @@ final class TrayItemView: NSView {
 
     // MARK: - 迷你图
 
-    // 浅色取定稿 HTML 亮部色；深色用项目 OneDark（IstatusCore.OneDark）；
-    // 选了固定主题（≠跟随系统）时按主题色板取色。
-    private var trayPalette: ThemePalette? {
-        let theme = AppSettings.shared.theme
-        return theme == .system ? nil : theme.trayPalette(darkAppearance: isDark)
+    // 托盘色板：跟随系统时深色 One Dark、浅色高对比亮色线（定稿 HTML 亮部色），固定主题按主题色板
+    private var trayPalette: ThemePalette {
+        AppSettings.shared.theme.trayPalette(darkAppearance: isDark)
+    }
+    private var blockHex: UInt32? { moduleAccent?.rgbHex }
+
+    // 图形色（曲线、柱、图标、拨测点）：按快照负载档取色，规则同读数文字（TrayTint）
+    private func graphicColor(_ level: UsageLevel?, fallback: KeyPath<ThemePalette, UInt32>) -> NSColor {
+        hex(TrayTint.graphic(level, block: blockHex, palette: trayPalette, fallback: fallback))
     }
     private var isDark: Bool {
         NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
@@ -173,31 +175,16 @@ final class TrayItemView: NSView {
             case .ink, .dim: return .labelColor
             }
         }
-        if let palette = trayPalette {
-            switch role {
-            case .up: return hex(palette.yellow)
-            case .down: return hex(palette.green)
-            case .ink, .dim: return .labelColor
-            }
-        }
-        let dark = isDark
         switch role {
-        case .up:
-            return dark ? hex(OneDark.yellow) : hex(0x9a6700)
-        case .down:
-            return dark ? hex(OneDark.green) : hex(0x1a7f37)
-        case .ink, .dim:
-            return .labelColor
+        case .up: return hex(trayPalette.yellow)
+        case .down: return hex(trayPalette.green)
+        case .ink, .dim: return .labelColor
         }
     }
 
-    // 中性色（RAM 块阵 / GPU 细条）同文字门槛 4.6（稿：#8c8878 → #706d60）
+    // 中性色（RAM 块阵）同文字门槛 4.6（稿：#8c8878 → #706d60）
     private var neutralColor: NSColor {
-        readable(moduleAccent ?? (trayPalette.map { hex($0.foreground) } ?? (isDark ? hex(OneDark.foreground) : hex(0x8c8878))))
-    }
-
-    private var accentColor: NSColor {
-        moduleAccent ?? (trayPalette.map { hex($0.accent) } ?? (isDark ? hex(OneDark.blue) : hex(0x4c7ed9)))
+        readable(moduleAccent ?? hex(trayPalette.foreground))
     }
 
     private func hex(_ value: UInt32) -> NSColor {
@@ -222,20 +209,21 @@ final class TrayItemView: NSView {
     }
 
     private func drawSpark(_ spark: TraySnapshot.Spark, in rect: NSRect) {
+        let level = snapshot?.level()
         switch spark {
         case .hidden:
             break
         case .line(let data, let filled):
-            drawSeries(data, rect: rect, color: readable(accentColor, minimum: 3), filled: filled)
-        case .probeLine(let data, _, _): // 状态点随读数画在文字旁
-            drawSeries(data, rect: rect, color: readable(accentColor, minimum: 3), filled: true)
-        case .dual(let up, let down):
-            drawSeries(up, rect: rect, color: trayColor(.up, minimum: 3), filled: false)
-            drawSeries(down, rect: rect, color: trayColor(.down, minimum: 3), filled: false)
+            drawSeries(data, rect: rect, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), filled: filled)
+        case .probeLine(let data, _, _): // 状态点随读数画在文字旁；曲线同延迟档
+            drawSeries(data, rect: rect, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), filled: true)
+        case .dual(let up, let down): // 上下行各按本方向的档；方向靠读数里的 ↑ ↓ 区分
+            drawSeries(up, rect: rect, color: readable(graphicColor(snapshot?.level(.up), fallback: \.accent), minimum: 3), filled: false)
+            drawSeries(down, rect: rect, color: readable(graphicColor(snapshot?.level(.down), fallback: \.accent), minimum: 3), filled: false)
         case .blocks(let fraction):
             drawBlocks(fraction, in: rect)
         case .bar(let fraction):
-            drawBar(fraction, in: rect, color: neutralColor)
+            drawBar(fraction, in: rect, color: readable(graphicColor(level, fallback: \.foreground)))
         case .pins(let write, let read):
             drawPins(write: write, read: read, in: rect)
         case .probe(let status, let text):
@@ -245,10 +233,11 @@ final class TrayItemView: NSView {
         }
     }
 
-    // 图标形式：SF Symbol 按块主色（无则主题强调色）着色，居中画在迷你图位
+    // 图标形式：SF Symbol 按负载档着色（无档用块主色，再无用主题强调色），居中画在迷你图位
     private func drawIcon(_ symbol: String, in rect: NSRect) {
+        let color = graphicColor(snapshot?.level(), fallback: \.accent)
         let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-            .applying(.init(paletteColors: [readable(accentColor, minimum: 3)]))
+            .applying(.init(paletteColors: [readable(color, minimum: 3)]))
         guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else { return }
         let size = image.size
         image.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))
@@ -338,17 +327,9 @@ final class TrayItemView: NSView {
         pin(read, x: rect.minX + 20, color: trayColor(.down, minimum: 3)) // 主色模式下读针 = 亮度派生变体
     }
 
-    // 拨测块：状态色点（灰/绿/黄/红，同 ProbePanel 三色）+ 延迟文字
+    // 拨测块：状态色点 + 延迟文字，同色按延迟档（失败红、超时黄、正常按延迟阈值；无读数灰，同 ProbePanel）
     private func drawProbe(status: Int, text: String, in rect: NSRect) {
-        let palette = trayPalette ?? .oneDark
-        let color: NSColor
-        switch status {
-        case 1: color = hex(palette.green)
-        case 2: color = hex(palette.yellow)
-        case 3: color = hex(palette.red)
-        default: color = hex(palette.gray)
-        }
-        let displayColor = moduleAccent ?? color
+        let displayColor = graphicColor(snapshot?.level(), fallback: \.gray)
         let dotR: CGFloat = 2.5
         let y = rect.midY
         readable(displayColor, minimum: 3).setFill()

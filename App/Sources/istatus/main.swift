@@ -62,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var flyoutSizeObservation: NSKeyValueObservation?
     private var outsideClickMonitor: Any?
     private var appActivationObserver: NSObjectProtocol?
+    private var activationClosedAt = Date.distantPast
     private var trayTimer: DispatchSourceTimer?
     private var trayInterval = 0
     private var clock: DispatchSourceTimer?
@@ -354,6 +355,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             combinedPopover = popover
             return popover
         }()
+        // 点状态项的同一刻有别的 App 被激活（UI 测试实测：激活监听关闭比本次 toggle 早约 65ms），弹窗已被上面的激活监听关掉；
+        // 这次点击就是「收起」，不再打开（否则先关后开）
+        if !popover.isShown, combinedItemName == item, Date().timeIntervalSince(activationClosedAt) < 0.3 { return }
         if popover.isShown {
             // 同一项再点 = 收起；点另一个菜单栏项 = 立即关掉旧的、在新项下打开
             if combinedItemName == item { popover.performClose(nil); return }
@@ -445,9 +449,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         appActivationObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
-        ) { note in
+        ) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            if app?.processIdentifier != ProcessInfo.processInfo.processIdentifier { popover.close() }
+            guard app?.processIdentifier != ProcessInfo.processInfo.processIdentifier else { return }
+            self?.activationClosedAt = Date()
+            popover.close()
         }
     }
 

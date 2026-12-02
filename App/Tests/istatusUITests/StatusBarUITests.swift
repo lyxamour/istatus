@@ -246,6 +246,39 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
+    // R47：拖动菜单栏项，经过的项让位（实时预览），松手后次序 = 预览次序；拖到预览条外松手取消，回到原序
+    func testDragReordersItemsAndCancelRestores() {
+        let app = launchApp(items: [
+            Self.item(1, blocks: [Self.cpu], dropdown: ["cpu.overview"]),
+            Self.item(2, blocks: [Self.mem], dropdown: ["mem.overview"]),
+            Self.item(3, blocks: [Self.net], dropdown: ["net.rate"]),
+        ], openSettings: true)
+        XCTAssertTrue(element(app, "menubar.item.2").waitForExistence(timeout: 10), "预览条应有三个菜单栏项")
+        let order = { (0..<3).map { self.element(app, "menubar.item.\($0).block.0").label } }
+        let original = order()
+        // 按在项左内边距（不落在展示块上）拖动整项，慢速移动让经过的项收到 dropEntered
+        func drag(item index: Int, to target: XCUICoordinate) {
+            let item = element(app, "menubar.item.\(index)")
+            item.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
+                .click(forDuration: 0.6, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.3)
+        }
+        func waitOrder(_ expected: [String], _ message: String) {
+            let deadline = Date().addingTimeInterval(5)
+            while order() != expected, Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.2)) }
+            XCTAssertEqual(order(), expected, message)
+        }
+
+        // 取消：经过第二项（预览让位）后拖到预览条上方松手，次序还原
+        let third = element(app, "menubar.item.2")
+        drag(item: 0, to: third.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: -10)))
+        waitOrder(original, "拖到预览条外松手应取消排序")
+
+        // 提交：拖到第三项上松手，第一项排到最后
+        drag(item: 0, to: third.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)))
+        waitOrder([original[1], original[2], original[0]], "松手后次序应等于拖动中预览的次序")
+        app.terminate()
+    }
+
     // #50：移除唯一的菜单栏项 → 设置页显示空态，菜单栏没有 istatus 的状态项
     func testRemoveItemShowsEmptyState() {
         let app = launchApp(items: Self.cpuOnly, openSettings: true)

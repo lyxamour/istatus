@@ -116,4 +116,48 @@ final class MenuBarEditorTests: XCTestCase {
         config.setSection(.cpuCores, enabled: true, in: UUID())
         XCTAssertEqual(config, before)
     }
+
+    // R47：拖动中悬停即预览新次序（来回悬停按当前预览累积），松手提交的移动得到与预览相同的次序
+    func testReorderPreviewMatchesCommittedOrder() {
+        let config = MenuBarConfig(items: [.cpuUsage, .memUsage, .netBoth, .loadOne].map { MenuBarItem(metrics: [$0]) })
+        let ids = config.items.map(\.id)
+        var preview = ReorderPreview(original: ids, dragged: ids[0])
+        preview.hover(over: ids[3])
+        XCTAssertEqual(preview.order, [ids[1], ids[2], ids[3], ids[0]])
+        preview.hover(over: ids[2])
+        XCTAssertEqual(preview.order, [ids[1], ids[0], ids[2], ids[3]])
+        preview.hover(over: ids[0]) // 悬停在自己上不动
+        XCTAssertEqual(preview.order, [ids[1], ids[0], ids[2], ids[3]])
+        let move = try! XCTUnwrap(preview.move)
+        var committed = config
+        committed.moveItem(from: move.from, to: move.to)
+        XCTAssertEqual(committed.items.map(\.id), preview.order)
+        XCTAssertEqual(preview.original, ids, "取消（丢弃预览）回到原序")
+    }
+
+    // R47：拖回原位或只悬停自己 = 无移动；不在列表里的目标不改预览
+    func testReorderPreviewWithoutNetMoveCommitsNothing() {
+        let sections: [DropdownSection] = [.cpuOverview, .memOverview, .netRate]
+        var preview = ReorderPreview(original: sections, dragged: .netRate)
+        preview.hover(over: .cpuOverview)
+        preview.hover(over: .probeList)
+        XCTAssertEqual(preview.order, [.netRate, .cpuOverview, .memOverview])
+        preview.hover(over: .memOverview)
+        XCTAssertEqual(preview.order, sections)
+        XCTAssertNil(preview.move)
+    }
+
+    // R47：让位后光标仍在同一元素上（拖动中持续回调）不换回；移到别的元素（含被拖元素）再回来才算新悬停
+    func testReorderPreviewRepeatedHoverOnSameTargetKeepsOrder() {
+        var preview = ReorderPreview(original: [1, 2, 3], dragged: 1)
+        preview.hover(over: 2)
+        preview.hover(over: 2)
+        XCTAssertEqual(preview.order, [2, 1, 3])
+        preview.hover(over: 3)
+        preview.hover(over: 3)
+        XCTAssertEqual(preview.order, [2, 3, 1])
+        preview.hover(over: 1)
+        preview.hover(over: 3)
+        XCTAssertEqual(preview.order, [2, 1, 3])
+    }
 }

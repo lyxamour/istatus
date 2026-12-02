@@ -36,13 +36,15 @@ struct MenuBarPage: View {
     @StateObject private var model: MenuBarConfigModel
     @State private var selectedItem: UUID?
     @State private var editingBlock: UUID?
-    @State private var dragging: Drag?
+    @State private var reorder: Reorder?
+    @State private var dragCount = 0
     @State private var dropdownHover = false
 
-    enum Drag: Equatable {
-        case item(UUID)
-        case block(UUID, item: UUID)
-        case section(DropdownSection, item: UUID)
+    /// 拖动中的实时排序预览：拖动期间按预览次序显示，松手才写配置。
+    enum Reorder: Equatable {
+        case items(ReorderPreview<UUID>)
+        case blocks(ReorderPreview<UUID>, item: UUID)
+        case sections(ReorderPreview<DropdownSection>, item: UUID)
     }
 
     init(model: @autoclosure @escaping () -> MenuBarConfigModel = MenuBarConfigModel()) {
@@ -89,7 +91,7 @@ struct MenuBarPage: View {
     private var strip: some View {
         HStack(spacing: 6) {
             Spacer(minLength: 0)
-            ForEach(Array(config.items.enumerated()), id: \.element.id) { index, item in
+            ForEach(Array(shownItems.enumerated()), id: \.element.id) { index, item in
                 itemChip(item, index: index)
             }
             MetricMenu(help: "添加菜单栏项") { metric in
@@ -112,15 +114,17 @@ struct MenuBarPage: View {
         .frame(maxWidth: .infinity, minHeight: 30)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
         .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        // 落在项之间的空隙也按预览提交
+        .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: {}, commit: commitReorder))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("菜单栏预览")
         .accessibilityIdentifier("menubar.strip")
     }
 
     private func itemChip(_ item: MenuBarItem, index: Int) -> some View {
-        let selected = index == selectedIndex
+        let selected = item.id == selectedIndex.map { config.items[$0].id }
         return HStack(spacing: MenuBarRender.blockGap) {
-            ForEach(Array(item.blocks.enumerated()), id: \.element.id) { j, block in
+            ForEach(Array(shownBlocks(item).enumerated()), id: \.element.id) { j, block in
                 blockChip(block, item: item, itemIndex: index, blockIndex: j)
             }
             MetricMenu(help: "添加展示块") { metric in
@@ -137,14 +141,14 @@ struct MenuBarPage: View {
         .frame(height: 26)
         .background(RoundedRectangle(cornerRadius: 5).fill(selected ? Color.accentColor.opacity(0.12) : Color.clear))
         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1))
-        .opacity(dragging == .item(item.id) ? 0.5 : 1)
+        .opacity(isDragged(item.id) ? 0.5 : 1)
         .contentShape(Rectangle())
         .onTapGesture { selectedItem = item.id }
         .onDrag {
-            dragging = .item(item.id)
+            startReorder(.items(ReorderPreview(original: config.items.map(\.id), dragged: item.id)))
             return NSItemProvider(object: item.id.uuidString as NSString)
         }
-        .onDrop(of: [UTType.text], isTargeted: nil) { _ in drop(onItem: item.id, block: nil) }
+        .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: { hover(item: item.id, block: nil) }, commit: commitReorder))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("菜单栏项 \(index + 1)")
         .accessibilityIdentifier("menubar.item.\(index)")
@@ -198,12 +202,12 @@ struct MenuBarPage: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .opacity(dragging == .block(block.id, item: item.id) ? 0.5 : 1)
+        .opacity(isDragged(block.id) ? 0.5 : 1)
         .onDrag {
-            dragging = .block(block.id, item: item.id)
+            startReorder(.blocks(ReorderPreview(original: item.blocks.map(\.id), dragged: block.id), item: item.id))
             return NSItemProvider(object: block.id.uuidString as NSString)
         }
-        .onDrop(of: [UTType.text], isTargeted: nil) { _ in drop(onItem: item.id, block: block.id) }
+        .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: { hover(item: item.id, block: block.id) }, commit: commitReorder))
         .popover(isPresented: Binding(get: { editing }, set: { if !$0 { editingBlock = nil } }), arrowEdge: .bottom) {
             BlockEditor(block: block, update: { change in
                 model.edit { $0.updateBlock(id: block.id, in: item.id, change) }
@@ -217,24 +221,84 @@ struct MenuBarPage: View {
         .accessibilityIdentifier("menubar.item.\(itemIndex).block.\(blockIndex)")
     }
 
-    /// 松手：拖项落到另一项（或其块）上占到该项位置；拖块只在本项内排序。
-    private func drop(onItem target: UUID, block targetBlock: UUID?) -> Bool {
-        defer { dragging = nil }
-        switch dragging {
-        case .item(let source):
-            guard let from = config.items.firstIndex(where: { $0.id == source }),
-                  let to = config.items.firstIndex(where: { $0.id == target }), from != to else { return false }
-            model.edit { $0.moveItem(from: from, to: to) }
-            return true
-        case .block(let source, let item):
-            guard item == target, let targetBlock, let blocks = config.items.first(where: { $0.id == item })?.blocks,
-                  let from = blocks.firstIndex(where: { $0.id == source }),
-                  let to = blocks.firstIndex(where: { $0.id == targetBlock }), from != to else { return false }
-            model.edit { $0.moveBlock(in: item, from: from, to: to) }
-            return true
+    // MARK: 拖动排序
+
+    private var shownItems: [MenuBarItem] {
+        guard case .items(let preview) = reorder else { return config.items }
+        return preview.order.compactMap { id in config.items.first { $0.id == id } }
+    }
+
+    private func shownBlocks(_ item: MenuBarItem) -> [DisplayBlock] {
+        guard case .blocks(let preview, let owner) = reorder, owner == item.id else { return item.blocks }
+        return preview.order.compactMap { id in item.blocks.first { $0.id == id } }
+    }
+
+    private func shownSections(_ item: MenuBarItem) -> [DropdownSection] {
+        guard case .sections(let preview, let owner) = reorder, owner == item.id else { return item.dropdown }
+        return preview.order
+    }
+
+    private func isDragged(_ id: UUID) -> Bool {
+        switch reorder {
+        case .items(let preview), .blocks(let preview, _): return preview.dragged == id
+        default: return false
+        }
+    }
+
+    private func isDraggedSection(_ section: DropdownSection, item: UUID) -> Bool {
+        guard case .sections(let preview, let owner) = reorder else { return false }
+        return owner == item && preview.dragged == section
+    }
+
+    /// SwiftUI 不回调拖动取消（拖到别处松手、Esc）：拖动期间轮询鼠标左键，松开后还没 performDrop 就丢弃预览、回到原序。
+    private func startReorder(_ start: Reorder) {
+        reorder = start
+        dragCount += 1
+        let drag = dragCount
+        Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { timer in
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            timer.invalidate()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+                // 只还原本次拖动：其间又开始的新拖动不受影响
+                if dragCount == drag, reorder != nil { withAnimation(.easeOut(duration: 0.15)) { reorder = nil } }
+            }
+        }
+    }
+
+    /// 悬停：拖项时悬停到项（或其块）上，拖块时悬停到本项的块上，拖到的位置立即在预览里让位。
+    private func hover(item itemID: UUID, block blockID: UUID?) {
+        switch reorder {
+        case .items(var preview):
+            preview.hover(over: itemID)
+            reorder = .items(preview)
+        case .blocks(var preview, let owner) where owner == itemID:
+            guard let blockID else { return }
+            preview.hover(over: blockID)
+            reorder = .blocks(preview, item: owner)
         default:
+            break
+        }
+    }
+
+    /// 松手：按预览次序提交一次移动；拖动期间配置被别处改过则放弃。
+    private func commitReorder() -> Bool {
+        defer { reorder = nil }
+        switch reorder {
+        case .items(let preview):
+            guard preview.original == config.items.map(\.id), let move = preview.move else { return false }
+            model.edit { $0.moveItem(from: move.from, to: move.to) }
+        case .blocks(let preview, let item):
+            guard preview.original == config.items.first(where: { $0.id == item })?.blocks.map(\.id),
+                  let move = preview.move else { return false }
+            model.edit { $0.moveBlock(in: item, from: move.from, to: move.to) }
+        case .sections(let preview, let item):
+            guard preview.original == config.items.first(where: { $0.id == item })?.dropdown,
+                  let move = preview.move else { return false }
+            model.edit { $0.moveSection(in: item, from: move.from, to: move.to) }
+        case nil:
             return false
         }
+        return true
     }
 
     // MARK: 下拉编辑
@@ -243,8 +307,9 @@ struct MenuBarPage: View {
         let hidden = DropdownSection.allCases.filter { !item.dropdown.contains($0) }
         return VStack(alignment: .leading, spacing: 8) {
             Text("菜单栏项 \(index + 1) · 下拉菜单").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 6) {
-                ForEach(item.dropdown, id: \.self) { section in
+            // 行距由各行上下 3pt 补齐：空隙也落在行的放置目标里，松手按预览提交
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(shownSections(item), id: \.self) { section in
                     sectionRow(section, item: item, enabled: true)
                 }
                 if dropdownHover {
@@ -287,18 +352,18 @@ struct MenuBarPage: View {
         }
         .padding(8)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.1)))
-        .opacity(enabled ? (dragging == .section(section, item: item.id) ? 0.5 : 1) : 0.5)
+        .opacity(enabled ? (isDraggedSection(section, item: item.id) ? 0.5 : 1) : 0.5)
+        .padding(.vertical, 3)
+        .contentShape(Rectangle())
         .onDrag {
-            dragging = .section(section, item: item.id)
+            if enabled { startReorder(.sections(ReorderPreview(original: item.dropdown, dragged: section), item: item.id)) }
             return NSItemProvider(object: section.rawValue as NSString)
         }
-        .onDrop(of: [UTType.text], isTargeted: nil) { _ in
-            defer { dragging = nil }
-            guard enabled, case .section(let source, let sourceItem) = dragging, sourceItem == item.id,
-                  let from = item.dropdown.firstIndex(of: source), let to = item.dropdown.firstIndex(of: section), from != to else { return false }
-            model.edit { $0.moveSection(in: item.id, from: from, to: to) }
-            return true
-        }
+        .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: {
+            guard enabled, case .sections(var preview, let owner) = reorder, owner == item.id else { return }
+            preview.hover(over: section)
+            reorder = .sections(preview, item: owner)
+        }, commit: commitReorder))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(section.title)
         .accessibilityIdentifier("menubar.dropdown.section.\(section.rawValue)")
@@ -578,6 +643,22 @@ struct BlockEditor: View {
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("menubar.block.color.\(index)")
     }
+}
+
+/// 拖动排序的放置目标：进入时更新预览（带让位动画），松手时提交。
+private struct ReorderDrop: DropDelegate {
+    let enter: () -> Void
+    let commit: () -> Bool
+
+    func dropEntered(info: DropInfo) { hover() }
+    // 预览让位重排后，进入下一个目标时 dropEntered 可能不回调（UI 测试实测只让位一格），悬停期间持续更新兜底；
+    // 同一目标重复悬停由 ReorderPreview 忽略
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        hover()
+        return DropProposal(operation: .move)
+    }
+    private func hover() { withAnimation(.easeInOut(duration: 0.15)) { enter() } }
+    func performDrop(info: DropInfo) -> Bool { commit() }
 }
 
 extension Metric {

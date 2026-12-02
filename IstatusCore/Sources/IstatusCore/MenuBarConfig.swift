@@ -279,6 +279,36 @@ public struct MenuBarConfig: Codable, Equatable {
     }
 }
 
+/// 拖动排序的实时预览（设置页菜单栏项 / 展示块 / 下拉分区共用）：拖动元素悬停到哪个元素上就占到它的位置，
+/// 其余元素保持相对次序；松手按 move 提交（moveItem / moveBlock / moveSection），取消则丢弃预览、原序不变。
+public struct ReorderPreview<Element: Equatable>: Equatable {
+    public let original: [Element]
+    public let dragged: Element
+    public private(set) var order: [Element]
+    /// 上一次悬停的元素：宽窄不一时让位后光标可能仍落在同一元素上，再次悬停它不算新目标，否则会来回换位
+    private var lastTarget: Element?
+
+    public init(original: [Element], dragged: Element) {
+        self.original = original
+        self.dragged = dragged
+        order = original
+    }
+
+    /// 光标移到另一个元素上才换位；在同一元素上反复悬停（拖动中持续回调）不动
+    public mutating func hover(over target: Element) {
+        guard target != lastTarget else { return }
+        lastTarget = target
+        guard let from = order.firstIndex(of: dragged), let to = order.firstIndex(of: target), from != to else { return }
+        order.insert(order.remove(at: from), at: to)
+    }
+
+    /// 松手提交用的一次移动（原序下标 → 预览序下标）；没挪动为 nil。
+    public var move: (from: Int, to: Int)? {
+        guard let from = original.firstIndex(of: dragged), let to = order.firstIndex(of: dragged), from != to else { return nil }
+        return (from, to)
+    }
+}
+
 extension DisplayBlock {
     /// 字号范围：两行（文案 fontSize−2 + 读数 fontSize + 1px 间距）须放进 24px 菜单栏，上限 12；一行上限 14。
     public static func fontSizeRange(_ lines: BlockLines) -> ClosedRange<Int> {

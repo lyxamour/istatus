@@ -307,9 +307,12 @@ public struct MenuBarConfig: Codable, Equatable {
         self.items = items
     }
 
+    /// 解码失败每读一次都回退 makeDefault：默认项 id 必须稳定，随机 id 会让状态项按 autosave 名每轮增删打转（r209 主线程 100% 卡死）。
+    private static let defaultItemID = UUID()
+
     /// 全新安装与升级（不迁移旧设置）：一个含 CPU、内存、网络的菜单栏项。
     public static func makeDefault() -> MenuBarConfig {
-        var item = MenuBarItem(metrics: [.cpuUsage, .memUsage, .netBoth])
+        var item = MenuBarItem(id: defaultItemID, metrics: [.cpuUsage, .memUsage, .netBoth])
         item.dropdown = [.cpuOverview, .memOverview, .netRate].map { DropdownEntry(section: $0) }
         return MenuBarConfig(items: [item])
     }

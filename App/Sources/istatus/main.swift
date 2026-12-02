@@ -96,7 +96,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         settingsObserver = NotificationCenter.default.addObserver(
             forName: UserDefaults.didChangeNotification, object: nil, queue: .main
         ) { [weak self] _ in
-            self?.applySettings()
+            // 增删状态项时 AppKit 清 / 写自动保存位置会同步发回本通知；进行中重入 applySettings
+            // 会再次增删状态项，形成自持循环（r209：双块项 + 设置窗口主线程 100% 卡死，见 sample）
+            guard let self, !self.isRefreshing else { return }
+            self.applySettings()
         }
 
         // ⌘, 打开设置窗口

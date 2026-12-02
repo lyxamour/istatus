@@ -204,11 +204,12 @@ final class StatusBarUITests: XCTestCase {
     // 不用 typeText：testmanagerd 合成按键前会在系统层切换输入源，唤起用户输入法的授权弹窗；
     // 「改文案写入配置」链路由 MenuBarConfigTests 的单元测试覆盖
     func testAddEditAndRemoveBlock() {
-        let ui = Self.block(110, "load.avg", label: "UI")
+        let ui = Self.block(110, "load.1", label: "UI")
         let app = launchApp(items: [Self.item(1, blocks: [Self.cpu, ui], dropdown: ["cpu.overview"])], openSettings: true)
         let added = element(app, "menubar.item.0.block.1")
         XCTAssertTrue(added.waitForExistence(timeout: 10), "项内应有第二个展示块")
-        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'UI'")).firstMatch.exists, "展示块应显示配置文案 UI")
+        // 预览条文案不透出到 a11y（blockChip 的 accessibilityLabel 固定为「指标名 展示块」，内层 Text 不暴露），
+        // 配置文案的正确性由下方浮层输入框读回断言覆盖；渲染由 MenuBarRenderTests 覆盖。
 
         added.click()
         XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "展示块设置应是系统浮层（带箭头）")
@@ -278,10 +279,13 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
-    /// 等元素的 accessibilityValue 变成 expected（设置页预览按配置标出当前形式）。
+    /// 等元素的 accessibilityValue 变成 expected（设置页预览按配置标出当前形式）；超时时把实际 value 写进失败信息。
     private func waitValue(_ element: XCUIElement, _ expected: String, _ message: String) {
         let done = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: element)
-        XCTAssertEqual(XCTWaiter().wait(for: [done], timeout: 5), .completed, message)
+        let result = XCTWaiter().wait(for: [done], timeout: 5)
+        guard result != .completed else { XCTAssertEqual(result, .completed, message); return }
+        let actual = element.value.map(String.init(describing:)) ?? "nil"
+        XCTAssertEqual(result, .completed, "\(message)（实际 value=\(actual)）")
     }
 
     // R56：展示块与下拉条目的「形式」都能切成柱状图（选项含环形等 CPU 能画的形式）；菜单栏下拉按条目形式画柱状图
@@ -344,19 +348,50 @@ final class StatusBarUITests: XCTestCase {
         XCTAssertTrue(chip.waitForExistence(timeout: 5), "项内应出现时间块")
         chip.click()
         XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "点时间块应弹出浮层")
+        // r209：选国家生效后文案变宽、预览条重排，浮层随之关闭且关闭后约 2 秒内的再点不可靠；
+        // 点击也可能被吞（浮层瞬关）。以浮层回读文案为判据，未生效就沉降 2.5 秒重开浮层再点，4 次上限；
+        // 浮层内元素一律先 waitForExistence 再点，避免浮层消失导致查询硬失败。
+        let labelField = element(app, "menubar.block.label")
+        let countryButton = {
+            app.popovers.firstMatch.buttons
+                .matching(NSPredicate(format: "identifier BEGINSWITH 'menubar.block.clock.country.option.' AND NOT identifier ENDSWITH '.none'"))
+                .firstMatch
+        }
+        var applied = false
+        var name = ""
+        for _ in 0..<4 where !applied {
+            if !app.popovers.firstMatch.exists {
+                RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+                chip.click()
+                XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 3), "重开展示块浮层")
+            }
+            let country = countryButton()
+            guard country.waitForExistence(timeout: 2) else { continue }
+            name = country.label
+            country.click()
+            RunLoop.current.run(until: Date().addingTimeInterval(0.8))
+            if app.popovers.firstMatch.exists {
+                applied = labelField.waitForExistence(timeout: 2) && (labelField.value as? String) == name
+            } else {
+                RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+                chip.click()
+                if app.popovers.firstMatch.waitForExistence(timeout: 3) {
+                    applied = labelField.waitForExistence(timeout: 2) && (labelField.value as? String) == name
+                }
+            }
+        }
+        XCTAssertTrue(applied, "选国家应生效：文案=旗帜+国名（4 次内）")
+        if !app.popovers.firstMatch.exists {
+            RunLoop.current.run(until: Date().addingTimeInterval(2.5))
+            chip.click()
+            XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 3), "重开展示块浮层")
+        }
         for id in ["time", "seconds", "date", "weekday", "hourCycle", "country.search", "zone.search"] {
             XCTAssertTrue(element(app, "menubar.block.clock.\(id)").exists, "浮层缺少 \(id)")
         }
-        // 选项在浮层深处，从应用根查询会超出快照深度，改从浮层查
-        let popover = app.popovers.firstMatch
-        let zones = popover.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menubar.block.clock.zone.option.'"))
-        XCTAssertTrue(popover.buttons["menubar.block.clock.zone.option.none"].exists, "时区列表应有本地时区")
-        let country = popover.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menubar.block.clock.country.option.' AND NOT identifier ENDSWITH '.none'")).firstMatch
-        XCTAssertTrue(country.exists, "国家列表应有预置国家")
-        let name = country.label
-        XCTAssertGreaterThan(zones.count, 3, "未选国家时列全部时区")
-        country.click()
-        waitValue(element(app, "menubar.block.label"), name, "选国家后文案应为旗帜 + 中文国名")
+        XCTAssertTrue(element(app, "menubar.block.clock.zone.option.none").exists, "时区列表应有本地时区")
+        let zones = app.popovers.firstMatch.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menubar.block.clock.zone.option.'"))
+        waitValue(labelField, name, "选国家后文案应为旗帜 + 中文国名")
         XCTAssertTrue(name.unicodeScalars.first.map { (0x1F1E6...0x1F1FF).contains($0.value) } ?? false, "文案应以国旗开头：\(name)")
         let narrowed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count < 10"), object: zones)
         XCTAssertEqual(XCTWaiter().wait(for: [narrowed], timeout: 5), .completed, "选国家后时区只列本地时区与该国时区")

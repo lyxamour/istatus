@@ -1,7 +1,7 @@
 import AppKit
 import IstatusCore
 
-// 托盘两行菜单栏项（tray-B-final.html 定稿）：左迷你图 + 右两行文字（上行模块名 9px、下行带单位数值 11px，均为粗体）。
+// 托盘菜单栏项（tray-B-final.html 定稿）：左迷你图 + 右文字，两行（上行模块名 9px、下行带单位数值 11px，均为粗体）或一行并排。
 // 轻量 NSView 自绘，不用 SwiftUI hosting（内存预算）；只在 apply(新快照) 时 needsDisplay 重绘，无常驻定时器。
 final class TrayItemView: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -13,6 +13,10 @@ final class TrayItemView: NSView {
     var fontSize: CGFloat = 11
     // 多块状态项画在 12% 灰底上（CombinedChipView），可读性按叠灰后的底色算
     var onChip = false
+    // 展示块行数与两行对齐（一行时对齐不起作用）
+    var lines: BlockLines = .two
+    var alignment: BlockAlignment = .leading
+    private static let inlineGap: CGFloat = 3
     private static let sparkHeight: CGFloat = 17
     private var valueFont: NSFont { NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .bold) }
 
@@ -25,8 +29,10 @@ final class TrayItemView: NSView {
     // 菜单栏项宽度 = 左 4 + 迷你图 + 间距 5 + 文字宽 + 右 10；AppDelegate 据此设 item.length
     var desiredWidth: CGFloat {
         guard let snap = snapshot else { return 40 }
-        var textWidth = max(attributed(snap.top).size().width, attributed(snap.bottom).size().width)
-        if case .probe = snap.spark { textWidth += 8 } // 状态点直径 5 + 间距 3
+        let top = attributed(snap.top).size().width
+        var bottom = attributed(snap.bottom).size().width
+        if case .probe = snap.spark { bottom += 8 } // 状态点直径 5 + 间距 3
+        let textWidth = lines == .one ? top + (top > 0 ? Self.inlineGap : 0) + bottom : max(top, bottom)
         let spark = sparkWidth(snap.spark)
         let gap: CGFloat = spark > 0 ? 5 : 0
         return (4 + spark + gap + textWidth + 10).rounded(.up)
@@ -52,19 +58,33 @@ final class TrayItemView: NSView {
         }
         let top = attributed(snap.top)
         let bottom = attributed(snap.bottom)
+        let w1 = top.size().width
+        var w2 = bottom.size().width
+        if case .probe = snap.spark { w2 += 8 }
         let h1 = top.size().height
         let h2 = bottom.size().height
-        let y0 = (bounds.height - (h1 + 1 + h2)) / 2
-        if case .probe(let status, let text) = snap.spark {
-            drawProbe(status: status, text: text, in: NSRect(x: x, y: y0, width: bounds.width - x, height: h2))
+        let x1, x2, y1, y2: CGFloat
+        if lines == .one {
+            // 一行：文案在左、读数紧随其后，各自垂直居中
+            x1 = x
+            x2 = x + w1 + (w1 > 0 ? Self.inlineGap : 0)
+            y1 = (bounds.height - h1) / 2
+            y2 = (bounds.height - h2) / 2
         } else {
-            let rightAligned = snap.top.first?.role == .up && snap.bottom.first?.role == .down
-            let textWidth = max(top.size().width, bottom.size().width)
-            bottom.draw(at: NSPoint(x: x + (rightAligned ? textWidth - bottom.size().width : 0), y: y0))
+            // 两行：较短的一行按对齐方式在文字列（两行中较宽者）内摆放
+            let factor: CGFloat = alignment == .leading ? 0 : alignment == .center ? 0.5 : 1
+            let textWidth = max(w1, w2)
+            y2 = (bounds.height - (h1 + 1 + h2)) / 2
+            y1 = y2 + h2 + 1
+            x1 = x + (textWidth - w1) * factor
+            x2 = x + (textWidth - w2) * factor
         }
-        let rightAligned = snap.top.first?.role == .up && snap.bottom.first?.role == .down
-        let textWidth = max(top.size().width, bottom.size().width)
-        top.draw(at: NSPoint(x: x + (rightAligned ? textWidth - top.size().width : 0), y: y0 + h2 + 1))
+        if case .probe(let status, let text) = snap.spark {
+            drawProbe(status: status, text: text, in: NSRect(x: x2, y: y2, width: bounds.width - x2, height: h2))
+        } else {
+            bottom.draw(at: NSPoint(x: x2, y: y2))
+        }
+        top.draw(at: NSPoint(x: x1, y: y1))
     }
 
     // MARK: - 文字

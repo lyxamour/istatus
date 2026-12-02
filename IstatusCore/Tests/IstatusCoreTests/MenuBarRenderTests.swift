@@ -74,4 +74,17 @@ final class MenuBarRenderTests: XCTestCase {
         block.form = .bar
         XCTAssertEqual(MenuBarRender.model(for: block, reading: nil).snapshot, .placeholder("GPU"))
     }
+
+    // R44/R45：绘制模型带出块的行数与对齐，默认两行左对齐
+    func testModelCarriesLinesAndAlignment() {
+        var block = DisplayBlock(metric: .cpuUsage)
+        XCTAssertEqual(MenuBarRender.model(for: block, reading: cpuReading).lines, .two)
+        XCTAssertEqual(MenuBarRender.model(for: block, reading: cpuReading).alignment, .leading)
+        block.lines = .one
+        block.alignment = .trailing
+        let model = MenuBarRender.model(for: block, reading: cpuReading)
+        XCTAssertEqual(model.lines, .one)
+        XCTAssertEqual(model.alignment, .trailing)
+        XCTAssertEqual(MenuBarRender.model(for: block, reading: nil).lines, .one)
+    }
 }

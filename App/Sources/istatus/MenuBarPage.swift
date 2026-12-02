@@ -134,7 +134,7 @@ struct MenuBarPage: View {
             .accessibilityIdentifier("menubar.item.\(index).addBlock")
         }
         .padding(.horizontal, 4)
-        .frame(height: 22)
+        .frame(height: 26)
         .background(RoundedRectangle(cornerRadius: 5).fill(selected ? Color.accentColor.opacity(0.12) : Color.clear))
         .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 1))
         .opacity(dragging == .item(item.id) ? 0.5 : 1)
@@ -157,22 +157,33 @@ struct MenuBarPage: View {
             selectedItem = item.id
             editingBlock = block.id
         } label: {
+            // 同菜单栏 TrayItemView：图形在左，右侧文字一行并排或两行（较短一行按对齐方式摆放）
             HStack(spacing: 3) {
-                if !block.label.isEmpty {
-                    Text(block.label).font(.system(size: CGFloat(block.fontSize) - 2, weight: .bold)).foregroundStyle(.secondary)
-                }
                 switch block.form {
                 case .icon: Image(systemName: block.metric.symbol).font(.system(size: CGFloat(block.fontSize))).foregroundStyle(tint)
                 case .sparkline: Image(systemName: "chart.xyaxis.line").font(.system(size: CGFloat(block.fontSize))).foregroundStyle(tint)
                 case .bar: Capsule().fill(tint).frame(width: 14, height: 3)
                 case .text: EmptyView()
                 }
-                Text(block.metric.sampleValue).font(.system(size: CGFloat(block.fontSize)).monospacedDigit()).foregroundStyle(tint)
+                let label = Text(block.label).font(.system(size: CGFloat(block.fontSize) - 2, weight: .bold)).foregroundStyle(.secondary)
+                let value = Text(block.metric.sampleValue).font(.system(size: CGFloat(block.fontSize)).monospacedDigit()).foregroundStyle(tint)
+                if block.lines == .one {
+                    HStack(spacing: 3) {
+                        if !block.label.isEmpty { label }
+                        value
+                    }
+                } else {
+                    VStack(alignment: block.alignment.horizontal, spacing: 0) {
+                        if !block.label.isEmpty { label.frame(height: CGFloat(block.fontSize) - 1) }
+                        value.frame(height: CGFloat(block.fontSize) + 1)
+                    }
+                    .fixedSize()
+                }
             }
             .lineLimit(1)
             .padding(.horizontal, 4)
             // 固定宽度照实截断，预览即可看到过窄的效果（#47 交接风险）
-            .frame(width: block.width > 0 ? CGFloat(block.width) : nil, height: 18, alignment: .leading)
+            .frame(width: block.width > 0 ? CGFloat(block.width) : nil, height: 24, alignment: .leading)
             .clipped()
             .background(RoundedRectangle(cornerRadius: 4).strokeBorder(editing ? Color.primary.opacity(0.7) : Color.clear, lineWidth: 1))
             .contentShape(Rectangle())
@@ -384,7 +395,7 @@ private struct MetricMenu<Label: View>: View {
     }
 }
 
-/// 展示块设置浮层：指标、形式（限指标支持的形式）、颜色、文案、宽度、字号、移除；拨测块另有目标字段。
+/// 展示块设置浮层：指标、形式（限指标支持的形式）、颜色、文案、宽度、行数、对齐、字号、移除；拨测块另有目标字段。
 struct BlockEditor: View {
     let block: DisplayBlock
     let update: ((inout DisplayBlock) -> Void) -> Void
@@ -430,12 +441,28 @@ struct BlockEditor: View {
                            text: block.width == 0 ? "自动" : "\(block.width) pt")
                 }
                 GridRow {
+                    rowLabel("行数")
+                    Picker("行数", selection: binding(\.lines)) {
+                        ForEach(BlockLines.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .accessibilityIdentifier("menubar.block.lines")
+                }
+                GridRow {
+                    rowLabel("对齐")
+                    Picker("对齐", selection: binding(\.alignment)) {
+                        ForEach(BlockAlignment.allCases, id: \.self) { Text($0.title).tag($0) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .accessibilityIdentifier("menubar.block.alignment")
+                }
+                GridRow {
                     rowLabel("字号")
-                    slider(\.fontSize, range: DisplayBlock.fontSizeRange, id: "menubar.block.fontSize", text: "\(block.fontSize) pt")
+                    slider(\.fontSize, range: DisplayBlock.fontSizeRange(block.lines), id: "menubar.block.fontSize", text: "\(block.fontSize) pt")
                 }
                 if block.probe != nil { probeRows }
             }
-            Text("字号上限 \(DisplayBlock.fontSizeRange.upperBound) pt，两行须放进 24 px 菜单栏；固定宽度过窄会截断文字。")
+            Text("字号上限：一行 \(DisplayBlock.fontSizeRange(.one).upperBound) pt、两行 \(DisplayBlock.fontSizeRange(.two).upperBound) pt，须放进 24 px 菜单栏；对齐只作用于两行文字；固定宽度过窄会截断文字。")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -625,6 +652,28 @@ extension BlockForm {
         case .sparkline: return "曲线"
         case .bar: return "柱"
         case .icon: return "图标"
+        }
+    }
+}
+
+extension BlockLines {
+    var title: String { self == .one ? "一行" : "两行" }
+}
+
+extension BlockAlignment {
+    var title: String {
+        switch self {
+        case .leading: return "左对齐"
+        case .center: return "居中"
+        case .trailing: return "右对齐"
+        }
+    }
+
+    var horizontal: HorizontalAlignment {
+        switch self {
+        case .leading: return .leading
+        case .center: return .center
+        case .trailing: return .trailing
         }
     }
 }

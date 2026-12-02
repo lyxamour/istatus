@@ -38,6 +38,28 @@ final class MenuBarEditorTests: XCTestCase {
         XCTAssertEqual(config.items[0].blocks[0].width, 0) // 自动
     }
 
+    // R44：字号上限随行数：一行 14、两行 12；切回两行时夹回 12
+    func testFontSizeRangeDependsOnLineCount() {
+        XCTAssertEqual(DisplayBlock.fontSizeRange(.one), 8...14)
+        XCTAssertEqual(DisplayBlock.fontSizeRange(.two), 8...12)
+        var (config, item) = oneItem([.cpuUsage])
+        let block = config.items[0].blocks[0].id
+        config.updateBlock(id: block, in: item) { $0.lines = .one; $0.fontSize = 20 }
+        XCTAssertEqual(config.items[0].blocks[0].fontSize, 14)
+        config.updateBlock(id: block, in: item) { $0.lines = .two }
+        XCTAssertEqual(config.items[0].blocks[0].fontSize, 12)
+        XCTAssertEqual(config.items[0].blocks[0].lines, .two)
+    }
+
+    // R45：对齐原样保存，一行时也保留
+    func testAlignmentIsKeptInBothLineModes() {
+        var (config, item) = oneItem([.cpuUsage])
+        let block = config.items[0].blocks[0].id
+        config.updateBlock(id: block, in: item) { $0.alignment = .center; $0.lines = .one }
+        XCTAssertEqual(config.items[0].blocks[0].alignment, .center)
+        XCTAssertEqual(config.items[0].blocks[0].lines, .one)
+    }
+
     func testChangingMetricUpdatesDefaultLabelOnly() {
         var (config, item) = oneItem([.cpuUsage, .memUsage])
         let cpu = config.items[0].blocks[0].id

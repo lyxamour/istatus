@@ -5,6 +5,16 @@ public enum BlockForm: String, Codable, CaseIterable {
     case text, sparkline, bar, icon
 }
 
+/// 展示块文字的行数：一行 = 文案与读数并排；两行 = 文案在上、读数在下。
+public enum BlockLines: String, Codable, CaseIterable {
+    case one, two
+}
+
+/// 两行文字之间的横向对齐（较短的一行在文字列内对齐）；一行时不起作用。
+public enum BlockAlignment: String, Codable, CaseIterable {
+    case leading, center, trailing
+}
+
 /// 指标目录：每个指标属于一个模块，并声明支持的形式与默认文案。同一指标可出现在多个展示块里。
 public enum Metric: String, Codable, CaseIterable {
     case cpuUsage = "cpu.usage"
@@ -120,6 +130,8 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
     public var fontSize: Int
     /// 仅拨测块：自带目标（地址、协议、间隔、超时）
     public var probe: ProbeTarget?
+    public var lines: BlockLines
+    public var alignment: BlockAlignment
 
     public init(id: UUID = UUID(), metric: Metric) {
         self.id = id
@@ -130,6 +142,23 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
         width = 0
         fontSize = 11
         probe = metric.module == .probe ? ProbeTarget(host: ProbeTarget.defaultTargets[0].host) : nil
+        lines = .two
+        alignment = .leading
+    }
+
+    /// 行数、对齐是后加字段：旧配置缺这两个键时取两行、左对齐，不让整份配置解码失败回落默认配置。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        metric = try c.decode(Metric.self, forKey: .metric)
+        form = try c.decode(BlockForm.self, forKey: .form)
+        colorHex = try c.decodeIfPresent(UInt32.self, forKey: .colorHex)
+        label = try c.decode(String.self, forKey: .label)
+        width = try c.decode(Int.self, forKey: .width)
+        fontSize = try c.decode(Int.self, forKey: .fontSize)
+        probe = try c.decodeIfPresent(ProbeTarget.self, forKey: .probe)
+        lines = try c.decodeIfPresent(BlockLines.self, forKey: .lines) ?? .two
+        alignment = try c.decodeIfPresent(BlockAlignment.self, forKey: .alignment) ?? .leading
     }
 }
 
@@ -251,18 +280,21 @@ public struct MenuBarConfig: Codable, Equatable {
 }
 
 extension DisplayBlock {
-    /// 字号范围：两行（文案 fontSize−2 + 读数 fontSize + 1px 间距）须放进 24px 菜单栏，上限 12。
-    public static let fontSizeRange = 8...12
+    /// 字号范围：两行（文案 fontSize−2 + 读数 fontSize + 1px 间距）须放进 24px 菜单栏，上限 12；一行上限 14。
+    public static func fontSizeRange(_ lines: BlockLines) -> ClosedRange<Int> {
+        lines == .one ? 8...14 : 8...12
+    }
     /// 固定宽度范围（0 = 自动）；非 0 时不小于 24，避免过窄只剩省略号。
     public static let widthRange = 0...160
     public static let minFixedWidth = 24
 
-    /// 规整编辑结果：形式限于指标支持的形式（否则用文字），字号、宽度夹到范围；
+    /// 规整编辑结果：形式限于指标支持的形式（否则用文字），字号（按行数）、宽度夹到范围；
     /// 换指标时，文案仍是旧默认文案则换成新默认文案，拨测目标随指标补上或清掉。
     public func normalized(from old: DisplayBlock) -> DisplayBlock {
         var block = self
         if !metric.forms.contains(form) { block.form = .text }
-        block.fontSize = min(max(fontSize, Self.fontSizeRange.lowerBound), Self.fontSizeRange.upperBound)
+        let range = Self.fontSizeRange(lines)
+        block.fontSize = min(max(fontSize, range.lowerBound), range.upperBound)
         block.width = width <= 0 ? 0 : min(max(width, Self.minFixedWidth), Self.widthRange.upperBound)
         if metric != old.metric {
             if label == old.metric.defaultLabel { block.label = metric.defaultLabel }

@@ -200,6 +200,28 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
+    // R44：浮层把展示块改成一行，菜单栏状态项跟随变宽（文案与读数并排，宽度 = 两者之和）
+    func testSwitchBlockToOneLineWidensStatusItem() {
+        let app = launchApp(items: Self.cpuOnly, openSettings: true)
+        let chip = element(app, "menubar.item.0.block.0")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "预览条应有 CPU 展示块")
+        let twoLineWidth = app.statusItems.firstMatch.frame.width
+        chip.click()
+        XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "点展示块应弹出浮层")
+        let lines = element(app, "menubar.block.lines")
+        XCTAssertTrue(lines.exists, "浮层缺少行数选择")
+        XCTAssertTrue(element(app, "menubar.block.alignment").exists, "浮层缺少对齐选择")
+        lines.descendants(matching: .any)["一行"].firstMatch.click()
+        var width = twoLineWidth
+        let deadline = Date().addingTimeInterval(5)
+        while width <= twoLineWidth, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+            width = app.statusItems.firstMatch.frame.width
+        }
+        XCTAssertGreaterThan(width, twoLineWidth, "改成一行后状态项应变宽")
+        app.terminate()
+    }
+
     // #50：悬停下拉预览出现分区开关；开一个未启用的分区、关一个已启用的分区，菜单栏下拉跟随
     func testDropdownTogglesAppearOnHover() {
         let app = launchApp(items: Self.cpuOnly, openSettings: true)

@@ -34,11 +34,13 @@ public enum MenuBarRender {
     /// 状态项固定自动保存名（⌘ 拖动后系统按此名记住位置）。
     public static func autosaveName(for itemID: UUID) -> String { "istatus.item.\(itemID.uuidString)" }
 
-    /// 一个展示块的绘制模型：快照 + 块自己的颜色（nil = 跟随主题）与字号。
+    /// 一个展示块的绘制模型：快照 + 块自己的颜色（nil = 跟随主题）、字号、行数与对齐。
     public struct BlockModel: Equatable {
         public let snapshot: TraySnapshot
         public let colorHex: UInt32?
         public let fontSize: CGFloat
+        public let lines: BlockLines
+        public let alignment: BlockAlignment
     }
 
     /// 无读数时显示文案 + 「—」。
@@ -47,7 +49,8 @@ public enum MenuBarRender {
             TraySnapshot(top: block.label.isEmpty ? [] : [TraySnapshot.TextPart(block.label, role: .dim)],
                          bottom: reading.parts, spark: spark(block, reading))
         } ?? .placeholder(block.label)
-        return BlockModel(snapshot: snapshot, colorHex: block.colorHex, fontSize: CGFloat(block.fontSize))
+        return BlockModel(snapshot: snapshot, colorHex: block.colorHex, fontSize: CGFloat(block.fontSize),
+                          lines: block.lines, alignment: block.alignment)
     }
 
     private static func spark(_ block: DisplayBlock, _ reading: MetricReading) -> TraySnapshot.Spark {

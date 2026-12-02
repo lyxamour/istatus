@@ -185,6 +185,48 @@ final class MenuBarConfigTests: XCTestCase {
         XCTAssertEqual(reloaded.menuBarConfig, config)
     }
 
+    // R44/R45：旧配置没有 lines / alignment 键，解码取两行、左对齐，其余字段原样保留，不回落默认配置
+    func testSavedConfigWithoutLinesAndAlignmentDecodesAsTwoLinesLeading() {
+        let settings = makeSettings()
+        let json = #"{"items":[{"id":"00000000-0000-0000-0000-000000000001","dropdown":["load.avg"],"blocks":[{"id":"00000000-0000-0000-0000-000000000101","metric":"load.1","form":"sparkline","label":"L1","width":44,"fontSize":9,"colorHex":6402031}]}]}"#
+        settings.defaults.set(Data(json.utf8), forKey: AppSettings.menuBarConfigKey)
+
+        let config = settings.menuBarConfig
+
+        XCTAssertNotEqual(config, .makeDefault())
+        XCTAssertEqual(config.items.count, 1)
+        XCTAssertEqual(config.items[0].dropdown, [.loadAverage])
+        let block = config.items[0].blocks[0]
+        XCTAssertEqual(block.metric, .loadOne)
+        XCTAssertEqual(block.form, .sparkline)
+        XCTAssertEqual(block.label, "L1")
+        XCTAssertEqual(block.width, 44)
+        XCTAssertEqual(block.fontSize, 9)
+        XCTAssertEqual(block.colorHex, 0x61afef)
+        XCTAssertEqual(block.lines, .two)
+        XCTAssertEqual(block.alignment, .leading)
+    }
+
+    func testLinesAndAlignmentRoundTrip() throws {
+        var config = MenuBarConfig(items: [MenuBarItem(metrics: [.cpuUsage, .netBoth])])
+        config.items[0].blocks[0].lines = .one
+        config.items[0].blocks[0].alignment = .trailing
+        config.items[0].blocks[1].alignment = .center
+
+        let data = try JSONEncoder().encode(config)
+        let decoded = try JSONDecoder().decode(MenuBarConfig.self, from: data)
+
+        XCTAssertEqual(decoded, config)
+        XCTAssertEqual(decoded.items[0].blocks.map(\.lines), [.one, .two])
+        XCTAssertEqual(decoded.items[0].blocks.map(\.alignment), [.trailing, .center])
+    }
+
+    func testNewBlockDefaultsToTwoLinesLeading() {
+        let block = DisplayBlock(metric: .gpuUsage)
+        XCTAssertEqual(block.lines, .two)
+        XCTAssertEqual(block.alignment, .leading)
+    }
+
     func testZeroItemsPersistsAsEmptyNotDefault() {
         let settings = makeSettings()
         settings.menuBarConfig = MenuBarConfig(items: [])

@@ -72,7 +72,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var mountObserver: NSObjectProtocol?
     private var powerSourceRef: CFRunLoopSource?
     private let netPathMonitor = NWPathMonitor()
-    // 各展示块的两行托盘视图（TrayItemView）
+    // 各展示块的托盘视图（TrayItemView）
     private var trayViews: [TrayItemView] = []
     // R3：按展示块绘制模型去重——数值不变但曲线推进时快照不等，仍更新
     private var lastModels: [UUID: MenuBarRender.BlockModel] = [:]
@@ -275,6 +275,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
                 let tray = TrayItemView(frame: .zero)
                 tray.moduleAccent = model.colorHex.map { NSColor(hex: $0) }
                 tray.fontSize = model.fontSize
+                tray.lines = model.lines
+                tray.alignment = model.alignment
                 tray.onChip = item.blocks.count > 1
                 tray.apply(model.snapshot)
                 blockViews[block.id] = tray

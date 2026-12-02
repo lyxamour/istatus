@@ -34,7 +34,7 @@ final class TrayItemView: NSView {
         guard let snap = snapshot else { return 40 }
         let top = attributed(snap.top).size().width
         var bottom = attributed(snap.bottom).size().width
-        if case .probe = snap.spark { bottom += 8 } // 状态点直径 5 + 间距 3
+        if snap.spark.probeDot != nil { bottom += 8 } // 状态点直径 5 + 间距 3
         let textWidth = lines == .one ? top + (top > 0 ? Self.inlineGap : 0) + bottom : max(top, bottom)
         let spark = sparkWidth(snap.spark)
         let gap: CGFloat = spark > 0 ? 5 : 0
@@ -63,7 +63,7 @@ final class TrayItemView: NSView {
         let bottom = attributed(snap.bottom)
         let w1 = top.size().width
         var w2 = bottom.size().width
-        if case .probe = snap.spark { w2 += 8 }
+        if snap.spark.probeDot != nil { w2 += 8 }
         let h1 = top.size().height
         let h2 = bottom.size().height
         let x1, x2, y1, y2: CGFloat
@@ -82,7 +82,7 @@ final class TrayItemView: NSView {
             x1 = x + (textWidth - w1) * factor
             x2 = x + (textWidth - w2) * factor
         }
-        if case .probe(let status, let text) = snap.spark {
+        if let (status, text) = snap.spark.probeDot {
             drawProbe(status: status, text: text, in: NSRect(x: x2, y: y2, width: bounds.width - x2, height: h2))
         } else {
             bottom.draw(at: NSPoint(x: x2, y: y2))
@@ -211,7 +211,7 @@ final class TrayItemView: NSView {
 
     private func sparkWidth(_ spark: TraySnapshot.Spark) -> CGFloat {
         switch spark {
-        case .line, .dual: return 36
+        case .line, .dual, .probeLine: return 36
         case .blocks: return 33
         case .bar: return 18
         case .icon: return 18
@@ -227,6 +227,8 @@ final class TrayItemView: NSView {
             break
         case .line(let data, let filled):
             drawSeries(data, rect: rect, color: readable(accentColor, minimum: 3), filled: filled)
+        case .probeLine(let data, _, _): // 状态点随读数画在文字旁
+            drawSeries(data, rect: rect, color: readable(accentColor, minimum: 3), filled: true)
         case .dual(let up, let down):
             drawSeries(up, rect: rect, color: trayColor(.up, minimum: 3), filled: false)
             drawSeries(down, rect: rect, color: trayColor(.down, minimum: 3), filled: false)

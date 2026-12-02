@@ -30,6 +30,8 @@ public struct TraySnapshot: Equatable {
         case bar(fraction: Double)
         case pins(write: Double, read: Double)
         case probe(status: Int, text: String)
+        /// 拨测块「曲线」形式：左侧延迟曲线，读数旁仍带状态点
+        case probeLine([Double], status: Int, text: String)
         /// 展示块「图标」形式：SF Symbol 名
         case icon(symbol: String)
         case hidden
@@ -50,5 +52,15 @@ public struct TraySnapshot: Equatable {
     /// 无读数占位快照：模块名 + 「—」，不画图。
     public static func placeholder(_ label: String) -> TraySnapshot {
         TraySnapshot(top: [TextPart(label, role: .dim)], bottom: [TextPart("—")], spark: .hidden)
+    }
+}
+
+extension TraySnapshot.Spark {
+    /// 读数旁的拨测状态点与读数文字（.probe / .probeLine）；其它形式为 nil。
+    public var probeDot: (status: Int, text: String)? {
+        switch self {
+        case .probe(let status, let text), .probeLine(_, let status, let text): return (status, text)
+        default: return nil
+        }
     }
 }

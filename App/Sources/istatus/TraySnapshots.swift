@@ -69,7 +69,8 @@ enum MetricReadings {
         case .probeRTT:
             // 块读自己的目标（#49）；同址同参的块共享 ProbeStore 里同一份结果
             let (text, status) = TraySnapshots.probeSummary([block.probe.flatMap(Shared.probeStore.status(for:))].compactMap { $0 })
-            return MetricReading(parts: [TraySnapshot.TextPart(text)], probeStatus: status)
+            return MetricReading(parts: [TraySnapshot.TextPart(text)],
+                                 series: block.probe.map(Shared.probeStore.latencies(for:)) ?? [], probeStatus: status)
         }
     }
 }

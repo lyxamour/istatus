@@ -75,6 +75,16 @@ final class MenuBarRenderTests: XCTestCase {
         XCTAssertEqual(spark(.probeRTT, .text, probe), .probe(status: 1, text: "12ms"))
     }
 
+    // R50：拨测曲线形式 = 延迟曲线在左 + 读数旁仍带状态点
+    func testProbeSparklineCarriesSeriesAndStatus() {
+        let probe = MetricReading(parts: [TraySnapshot.TextPart("36ms")], series: [30, 41, 36], probeStatus: 2)
+        let result = spark(.probeRTT, .sparkline, probe)
+        XCTAssertEqual(result, .probeLine([30, 41, 36], status: 2, text: "36ms"))
+        XCTAssertEqual(result.probeDot?.status, 2)
+        XCTAssertEqual(result.probeDot?.text, "36ms")
+        XCTAssertNil(TraySnapshot.Spark.line([1, 2], filled: true).probeDot)
+    }
+
     // 状态项自动保存名按项 id 固定
     func testItemAutosaveName() {
         let item = item([.netDown, .cpuUsage])

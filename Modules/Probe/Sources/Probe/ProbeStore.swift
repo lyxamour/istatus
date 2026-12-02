@@ -8,6 +8,9 @@ import IstatusCore
 /// 各块按自己的目标经 status(for:) 取同一份结果。
 public final class ProbeStore: ObservableObject {
     @Published private var results: [ProbeTarget: ProbeStatus] = [:]
+    /// 每目标最近成功延迟（ms，旧 → 新，最多 latencyHistoryLimit 点；超时 / 失败不记），菜单栏曲线用。
+    @Published private var latencyHistory: [ProbeTarget: [Double]] = [:]
+    public static let latencyHistoryLimit = 13
     /// 结果变化后主线程回调（菜单栏刷新用）。
     public var onChange: (() -> Void)?
 
@@ -30,6 +33,11 @@ public final class ProbeStore: ObservableObject {
         results[target.endpoint]
     }
 
+    /// 某目标（展示块或下拉条目的目标，按地址等同参数匹配）的最近成功延迟，旧 → 新。
+    public func latencies(for target: ProbeTarget) -> [Double] {
+        latencyHistory[target.endpoint] ?? []
+    }
+
     /// 目标集变更（展示块增删改）：集合未变不动；否则旧链作废、重建计时器，仍在的目标保留结果，移除的停止探测。
     public func reload(targets: [ProbeTarget]) {
         var seen = Set<ProbeTarget>()
@@ -39,6 +47,7 @@ public final class ProbeStore: ObservableObject {
         timers.values.forEach { $0.cancel() }
         timers.removeAll()
         results = results.filter { seen.contains($0.key) }
+        latencyHistory = latencyHistory.filter { seen.contains($0.key) }
         self.targets = next
         for target in next where target.proto == .http ? !(target.url ?? "").isEmpty : !target.host.isEmpty {
             probeNow(target)
@@ -59,7 +68,8 @@ public final class ProbeStore: ObservableObject {
     private func finish(target: ProbeTarget, outcome: ProbeOutcome, generation: Int) {
         guard generation == self.generation else { return }
         results[target.endpoint] = probeStatus(outcome)
-        if case .reply = outcome {
+        if case .reply(let ms) = outcome {
+            latencyHistory[target.endpoint] = Array(((latencyHistory[target.endpoint] ?? []) + [ms]).suffix(Self.latencyHistoryLimit))
             samples?.record(targetID: target.id, success: true)
         } else {
             samples?.record(targetID: target.id, success: false)

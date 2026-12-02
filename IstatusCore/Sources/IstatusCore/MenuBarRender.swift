@@ -71,6 +71,9 @@ public enum MenuBarRender {
             guard let status = reading.probeStatus else { return .hidden }
             return .probe(status: status, text: reading.parts.map(\.text).joined())
         case .sparkline:
+            if let status = reading.probeStatus {
+                return .probeLine(reading.series, status: status, text: reading.parts.map(\.text).joined())
+            }
             if let down = reading.downSeries { return .dual(up: reading.series, down: down) }
             return .line(reading.series, filled: true)
         case .bar: return .bar(fraction: reading.fraction)

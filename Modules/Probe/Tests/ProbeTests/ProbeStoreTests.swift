@@ -106,4 +106,41 @@ final class ProbeStoreTests: XCTestCase {
         XCTAssertEqual(runner.calls(port: 2), 1)
         XCTAssertEqual(runner.calls(port: 3), 2)
     }
+
+    // R50：每目标按成功延迟记曲线历史（旧 → 新，最多 13 点；超时 / 失败不记）；按地址等同参数取，块目标与下拉条目目标共用；
+    // 目标被移出后历史清空
+    func testLatencyHistoryKeepsLastSuccessesAndClearsOnRemoval() {
+        let lock = NSLock()
+        var call = 0
+        // 间隔 0：探完立即重排；端口 1 依次回 1, 2, 3 … ms，第 3 次超时、第 4 次失败（不记）；端口 2 一直超时
+        let store = ProbeStore(run: { target in
+            guard target.port == 1 else { return .timedOut }
+            lock.lock(); defer { lock.unlock() }
+            call += 1
+            if call == 3 { return .timedOut }
+            if call == 4 { return .error(reason: "x") }
+            return .reply(latencyMs: Double(call))
+        })
+        let blockTarget = target(port: 1, interval: 0)
+        var entryTarget = blockTarget
+        entryTarget.id = UUID() // 下拉条目里同址同参的目标
+        let silent = target(port: 2, interval: 0)
+        store.reload(targets: [blockTarget, entryTarget, silent])
+        // 等到端口 1 记满并超出上限：成功 1,2,5…20（共 18 次成功）
+        let full = expectation(description: "history")
+        store.onChange = {
+            if store.latencies(for: blockTarget).last == 20 { full.fulfill(); store.onChange = nil }
+        }
+        wait(for: [full], timeout: 10)
+
+        let expected = (8...20).map(Double.init)
+        XCTAssertEqual(ProbeStore.latencyHistoryLimit, 13)
+        XCTAssertEqual(store.latencies(for: blockTarget), expected)
+        XCTAssertEqual(store.latencies(for: entryTarget), expected)
+        XCTAssertEqual(store.latencies(for: silent), [])
+
+        store.reload(targets: [silent])
+        XCTAssertEqual(store.latencies(for: blockTarget), [])
+        store.reload(targets: [])
+    }
 }

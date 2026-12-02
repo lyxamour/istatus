@@ -59,6 +59,8 @@ enum MetricReadings {
             let level = thresholds.probe(statusCode: summary.statusCode, latencyMs: summary.latency)
             return MetricReading(parts: [TraySnapshot.TextPart(summary.text, level: level)],
                                  series: block.probe.map(Shared.probeStore.latencies(for:)) ?? [], probeStatus: summary.statusCode)
+        case .clockTime:
+            return (block.clock ?? ClockSettings()).reading(at: Date())
         }
     }
 }

@@ -16,7 +16,8 @@ final class MenuBarFormsTests: XCTestCase {
         for metric in Metric.allCases {
             XCTAssertEqual(metric.forms.contains(where: \.needsHistory), metric.hasHistory, "\(metric)")
             XCTAssertEqual(metric.forms.contains(where: \.needsPercent), metric.hasPercent, "\(metric)")
-            XCTAssertTrue(metric.forms.contains(.text) && metric.forms.contains(.icon), "\(metric)")
+            XCTAssertTrue(metric.forms.contains(.text), "\(metric)")
+            XCTAssertEqual(metric.forms.contains(.icon), metric != .clockTime, "\(metric)") // 当前时间只有文字
         }
     }
 

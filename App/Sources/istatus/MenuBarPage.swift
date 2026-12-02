@@ -159,12 +159,15 @@ struct MenuBarPage: View {
         // 取色同菜单栏 TrayItemView：示例读数带负载档，按托盘色板与 TrayTint 规则着色（预览 = 实际）
         let settings = AppSettings.shared
         let palette = settings.theme.trayPalette(darkAppearance: colorScheme == .dark)
-        let snapshot = MenuBarRender.model(for: block, reading: block.metric.sampleReading(settings.levelThresholds)).snapshot
         let editing = editingBlock == block.id
         return Button {
             selectedItem = item.id
             editingBlock = block.id
         } label: {
+          // 当前时间块显示实时时间（同菜单栏，每秒刷新），其余指标用示例读数
+          TimelineView(.periodic(from: .clockEpoch, by: block.metric == .clockTime ? 1 : 86_400)) { context in
+            let reading = block.clock.map { $0.reading(at: context.date) } ?? block.metric.sampleReading(settings.levelThresholds)
+            let snapshot = MenuBarRender.model(for: block, reading: reading).snapshot
             // 同菜单栏 TrayItemView：图形在左（就用 TrayItemView 画，预览 = 实际），右侧文字一行并排或两行（较短一行按对齐方式摆放）
             HStack(spacing: 5) {
                 if block.form != .text {
@@ -203,6 +206,7 @@ struct MenuBarPage: View {
             .clipped()
             .background(RoundedRectangle(cornerRadius: 4).strokeBorder(editing ? Color.primary.opacity(0.7) : Color.clear, lineWidth: 1))
             .contentShape(Rectangle())
+          }
         }
         .buttonStyle(.plain)
         .opacity(isDragged(block.id) ? 0.5 : 1)
@@ -391,7 +395,11 @@ struct MenuBarPage: View {
 
     /// 条目示例内容（同原型 secBody）：一行示例读数（带条目参数）+ 按条目形式画的主图（EntryGraphic，同菜单栏下拉）/ 每核小柱。
     @ViewBuilder private func entrySample(_ entry: DropdownEntry) -> some View {
-        Text(entry.sampleRow).font(.system(size: 12)).lineLimit(1)
+        if entry.section == .clockTime {
+            ClockEntryRow(entry: entry) // 同菜单栏下拉，实时时间
+        } else {
+            Text(entry.sampleRow).font(.system(size: 12)).lineLimit(1)
+        }
         if !entry.section.forms.isEmpty {
             let t = AppSettings.shared.levelThresholds
             // 网络同下拉：上行、下行各按本方向阈值着色
@@ -538,6 +546,15 @@ struct BlockEditor: View {
                     slider(\.fontSize, range: DisplayBlock.fontSizeRange(block.lines), id: "menubar.block.fontSize", text: "\(block.fontSize) pt")
                 }
                 if block.probe != nil { probeRows }
+                if let clock = block.clock {
+                    ClockRows(clock: clock, idPrefix: "menubar.block.clock") { change in
+                        update { block in
+                            guard var clock = block.clock else { return }
+                            change(&clock)
+                            block.clock = clock
+                        }
+                    }
+                }
             }
             Text("字号上限：一行 \(DisplayBlock.fontSizeRange(.one).upperBound) pt、两行 \(DisplayBlock.fontSizeRange(.two).upperBound) pt，须放进 24 px 菜单栏；对齐只作用于两行文字；固定宽度过窄会截断文字。")
                 .font(.system(size: 11)).foregroundStyle(.secondary)
@@ -668,6 +685,107 @@ struct ProbeTargetRows: View {
     }
 }
 
+/// 当前时间字段（Grid 行）：显示部分、小时制、国家（可搜索）、时区（可搜索，选了国家只列该国时区）；展示块与下拉条目浮层共用。
+struct ClockRows: View {
+    let clock: ClockSettings
+    let idPrefix: String
+    let update: ((inout ClockSettings) -> Void) -> Void
+    @State private var countryQuery = ""
+    @State private var zoneQuery = ""
+
+    var body: some View {
+        GridRow {
+            rowLabel("显示")
+            HStack(spacing: 8) {
+                toggle("时:分", \.showTime, "time")
+                toggle("秒", \.showSeconds, "seconds")
+                toggle("日期", \.showDate, "date")
+                toggle("星期", \.showWeekday, "weekday")
+            }
+        }
+        GridRow {
+            rowLabel("小时制")
+            Picker("小时制", selection: Binding(get: { clock.hourCycle }, set: { v in update { $0.hourCycle = v } })) {
+                Text("跟随系统").tag(HourCycle.system)
+                Text("24 小时").tag(HourCycle.h24)
+                Text("12 小时").tag(HourCycle.h12)
+            }
+            .pickerStyle(.segmented).labelsHidden()
+            .accessibilityIdentifier("\(idPrefix).hourCycle")
+        }
+        GridRow {
+            rowLabel("国家")
+            SearchList(query: $countryQuery, prompt: "搜索国家", id: "\(idPrefix).country",
+                       options: [nil] + ClockSettings.countries.filter { ClockSettings.matches(country: $0, query: countryQuery) },
+                       selected: clock.country,
+                       title: { $0.map(ClockSettings.countryLabel) ?? "不选国家" }) { code in update { $0.select(country: code) } }
+        }
+        GridRow {
+            rowLabel("时区")
+            SearchList(query: $zoneQuery, prompt: "搜索城市", id: "\(idPrefix).zone",
+                       options: [nil] + ClockSettings.zones(country: clock.country).filter { ClockSettings.matches(zone: $0, query: zoneQuery) },
+                       selected: clock.timeZone,
+                       title: { $0.map { "\(ClockSettings.cityName($0)) · \($0)" } ?? "本地时区（\(TimeZone.current.identifier)）" }) { zone in
+                update { $0.timeZone = zone }
+            }
+        }
+    }
+
+    private func toggle(_ title: String, _ key: WritableKeyPath<ClockSettings, Bool>, _ id: String) -> some View {
+        Toggle(title, isOn: Binding(get: { clock[keyPath: key] }, set: { v in update { $0[keyPath: key] = v } }))
+            .toggleStyle(.checkbox)
+            .accessibilityIdentifier("\(idPrefix).\(id)")
+    }
+
+    private func rowLabel(_ text: String) -> some View {
+        Text(text).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+    }
+}
+
+/// 可搜索的单选列表：上方搜索框，下方固定高度的选项列表，选中项打勾。
+private struct SearchList: View {
+    @Binding var query: String
+    let prompt: String
+    let id: String
+    let options: [String?]
+    let selected: String?
+    let title: (String?) -> String
+    let pick: (String?) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField(prompt, text: $query).textFieldStyle(.roundedBorder).labelsHidden()
+                .accessibilityIdentifier("\(id).search")
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        ForEach(options, id: \.self) { option in
+                            Button { pick(option) } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "checkmark").opacity(option == selected ? 1 : 0)
+                                    Text(title(option)).lineLimit(1)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.vertical, 2)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .id(option ?? "")
+                            .accessibilityIdentifier("\(id).option.\(option ?? "none")")
+                        }
+                    }
+                }
+                .frame(height: 96)
+                .onAppear { proxy.scrollTo(selected ?? "") }
+            }
+            .padding(4)
+            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(id)
+    }
+}
+
 /// 下拉条目设置浮层：按种类给参数（形式、曲线时间窗、卷、接口、每核样式、拨测目标），底部移除。
 struct EntryEditor: View {
     let entry: DropdownEntry
@@ -729,6 +847,21 @@ struct EntryEditor: View {
                         .accessibilityIdentifier("menubar.entry.interface")
                     }
                 }
+                if let clock = entry.clock {
+                    GridRow {
+                        rowLabel("文案")
+                        TextField("文案", text: Binding(get: { entry.label }, set: { v in update { $0.label = v } }))
+                            .textFieldStyle(.roundedBorder).labelsHidden()
+                            .accessibilityIdentifier("menubar.entry.clock.label")
+                    }
+                    ClockRows(clock: clock, idPrefix: "menubar.entry.clock") { change in
+                        update { entry in
+                            guard var clock = entry.clock else { return }
+                            change(&clock)
+                            entry.clock = clock
+                        }
+                    }
+                }
                 if entry.section == .cpuCores {
                     GridRow {
                         rowLabel("样式")
@@ -742,7 +875,7 @@ struct EntryEditor: View {
                 }
             }
             if entry.section == .probeList { probeTargets }
-            if entry.section.forms.isEmpty, ![.cpuCores, .probeList].contains(entry.section) {
+            if entry.section.forms.isEmpty, ![.cpuCores, .probeList, .clockTime].contains(entry.section) {
                 Text("此内容没有可调设置。").font(.system(size: 11)).foregroundStyle(.secondary)
             }
             HStack {
@@ -820,6 +953,7 @@ extension Metric {
         case .netBoth: return "上下行"
         case .loadOne: return "1 分钟负载"
         case .probeRTT: return "延迟"
+        case .clockTime: return "当前时间"
         }
     }
 
@@ -840,6 +974,7 @@ extension Metric {
         case .netBoth: return "↓2.4M ↑120K"
         case .loadOne: return "2.15"
         case .probeRTT: return "18ms"
+        case .clockTime: return "12:00"
         }
     }
 
@@ -853,7 +988,7 @@ extension Metric {
         case .netUp: return [up]
         case .netBoth: return [down, TraySnapshot.TextPart(" "), up]
         case .memPressure: return [TraySnapshot.TextPart(sampleValue, level: .memoryPressure(1))]
-        case .diskIO: return [TraySnapshot.TextPart(sampleValue)]
+        case .diskIO, .clockTime: return [TraySnapshot.TextPart(sampleValue)]
         case .probeRTT: return [TraySnapshot.TextPart(sampleValue, level: t.probe(statusCode: 1, latencyMs: Double(sampleUsage)))]
         case .cpuUsage, .gpuUsage, .memUsage, .diskUsage, .loadOne:
             return [TraySnapshot.TextPart(sampleValue, level: t.usage(Double(sampleUsage)))]
@@ -873,6 +1008,7 @@ extension Metric {
         case .netUp: return 10
         case .loadOne: return 45
         case .probeRTT: return 18
+        case .clockTime: return 0
         }
     }
 }
@@ -893,6 +1029,7 @@ extension DropdownSection {
         case .netInterfaces: return "Wi-Fi 192.168.1.23 · utun3 10.8.0.2"
         case .loadAverage: return "1.82 · 1.64 · 1.40"
         case .probeList: return "1.1.1.1 icmp 18 ms · git.corp tcp:22 42 ms"
+        case .clockTime: return "12/02 周三 14:03:27"
         }
     }
 }

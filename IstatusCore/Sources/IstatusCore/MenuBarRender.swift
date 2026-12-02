@@ -109,6 +109,7 @@ extension Metric {
         case .netBoth: return "network"
         case .loadOne: return "chart.bar"
         case .probeRTT: return "dot.radiowaves.left.and.right"
+        case .clockTime: return "clock"
         }
     }
 }

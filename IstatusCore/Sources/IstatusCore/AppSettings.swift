@@ -4,7 +4,7 @@ import Foundation
 /// UserDefaults 持久；读端（菜单栏、调度器）直接读 UserDefaults，写端（SwiftUI @AppStorage）写同 key。
 public final class AppSettings {
     public enum Module: String, CaseIterable {
-        case cpu, ram, net, load, disk, gpu, probe
+        case cpu, ram, net, load, disk, gpu, probe, clock
     }
 
     public let defaults: UserDefaults

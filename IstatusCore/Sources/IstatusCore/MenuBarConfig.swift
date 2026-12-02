@@ -39,6 +39,7 @@ public enum Metric: String, Codable, CaseIterable {
     case netBoth = "net.both"
     case loadOne = "load.1"
     case probeRTT = "probe.rtt"
+    case clockTime = "clock.time"
 
     public var module: AppSettings.Module {
         switch self {
@@ -49,15 +50,17 @@ public enum Metric: String, Codable, CaseIterable {
         case .netDown, .netUp, .netBoth: return .net
         case .loadOne: return .load
         case .probeRTT: return .probe
+        case .clockTime: return .clock
         }
     }
 
-    /// 有历史序列（MetricReadings 给 series）：压力是三档状态、磁盘容量不留历史，其余都有。
-    public var hasHistory: Bool { ![.memPressure, .diskUsage].contains(self) }
+    /// 有历史序列（MetricReadings 给 series）：压力是三档状态、磁盘容量、当前时间不留历史，其余都有。
+    public var hasHistory: Bool { ![.memPressure, .diskUsage, .clockTime].contains(self) }
     /// 有百分比（有上限）：用量类与压力档；速率、负载、延迟无上限。
     public var hasPercent: Bool { [.cpuUsage, .gpuUsage, .memUsage, .memPressure, .diskUsage].contains(self) }
 
-    public var forms: [BlockForm] { BlockForm.available(history: hasHistory, percent: hasPercent, icon: true) }
+    /// 当前时间只有文字形式。
+    public var forms: [BlockForm] { BlockForm.available(history: hasHistory, percent: hasPercent, icon: self != .clockTime) }
 
     public var defaultLabel: String {
         switch self {
@@ -72,6 +75,7 @@ public enum Metric: String, Codable, CaseIterable {
         case .netBoth: return "NET"
         case .loadOne: return "LOAD"
         case .probeRTT: return "PING"
+        case .clockTime: return "" // 本地时区不加文案；选时区 / 国家后见 ClockSettings.autoLabel
         }
     }
 }
@@ -90,6 +94,7 @@ public enum DropdownSection: String, Codable, CaseIterable {
     case netInterfaces = "net.ifaces"
     case loadAverage = "load.avg"
     case probeList = "probe.list"
+    case clockTime = "clock.time"
 
     public var module: AppSettings.Module {
         switch self {
@@ -100,6 +105,7 @@ public enum DropdownSection: String, Codable, CaseIterable {
         case .netRate, .netInterfaces: return .net
         case .loadAverage: return .load
         case .probeList: return .probe
+        case .clockTime: return .clock
         }
     }
 
@@ -122,6 +128,7 @@ public enum DropdownSection: String, Codable, CaseIterable {
         case .netInterfaces: return "网络 接口"
         case .loadAverage: return "负载"
         case .probeList: return "拨测"
+        case .clockTime: return "时间"
         }
     }
 
@@ -173,6 +180,9 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
     public var probeTargets: [ProbeTarget]
     /// 呈现形式，限 section.forms；种类没有可选形式时为 section.defaultForm（不起作用）。
     public var form: BlockForm
+    /// 仅当前时间条目：时间设置与文案（空 = 不显示文案）。
+    public var clock: ClockSettings?
+    public var label: String
 
     /// 新条目：参数取默认；拨测条目缺省带一个默认目标。
     public init(id: UUID = UUID(), section: DropdownSection, probeTargets: [ProbeTarget]? = nil) {
@@ -184,6 +194,8 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
         interface = nil
         coreStyle = .bars
         self.probeTargets = probeTargets ?? (section == .probeList ? [ProbeTarget(host: ProbeTarget.defaultTargets[0].host)] : [])
+        clock = section == .clockTime ? ClockSettings() : nil
+        label = ""
     }
 
     /// 参数字段缺省时取默认值，不让整份配置解码失败回落默认配置。
@@ -198,6 +210,8 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
         probeTargets = try c.decodeIfPresent([ProbeTarget].self, forKey: .probeTargets) ?? []
         // 缺键（旧配置）、未知形式名、种类不支持的形式都回落默认形式
         form = section.validForm(try? c.decodeIfPresent(BlockForm.self, forKey: .form))
+        clock = try c.decodeIfPresent(ClockSettings.self, forKey: .clock) ?? (section == .clockTime ? ClockSettings() : nil)
+        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
     }
 }
 
@@ -216,6 +230,8 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
     public var probe: ProbeTarget?
     public var lines: BlockLines
     public var alignment: BlockAlignment
+    /// 仅当前时间块：显示部分、小时制、时区、国家
+    public var clock: ClockSettings?
 
     public init(id: UUID = UUID(), metric: Metric) {
         self.id = id
@@ -228,6 +244,7 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
         probe = metric.module == .probe ? ProbeTarget(host: ProbeTarget.defaultTargets[0].host) : nil
         lines = .two
         alignment = .leading
+        clock = metric == .clockTime ? ClockSettings() : nil
     }
 
     /// 行数、对齐是后加字段：旧配置缺这两个键时取两行、左对齐，不让整份配置解码失败回落默认配置。
@@ -245,6 +262,7 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
         probe = try c.decodeIfPresent(ProbeTarget.self, forKey: .probe)
         lines = try c.decodeIfPresent(BlockLines.self, forKey: .lines) ?? .two
         alignment = try c.decodeIfPresent(BlockAlignment.self, forKey: .alignment) ?? .leading
+        clock = try c.decodeIfPresent(ClockSettings.self, forKey: .clock) ?? (metric == .clockTime ? ClockSettings() : nil)
     }
 }
 
@@ -383,6 +401,7 @@ public struct MenuBarConfig: Codable, Equatable {
         entry.id = id
         entry.section = items[i].dropdown[j].section
         entry.form = entry.section.validForm(entry.form)
+        entry.label = ClockSettings.syncedLabel(entry.label, old: items[i].dropdown[j].clock, new: entry.clock)
         items[i].dropdown[j] = entry
     }
 }
@@ -427,7 +446,8 @@ extension DisplayBlock {
     public static let minFixedWidth = 24
 
     /// 规整编辑结果：形式限于指标支持的形式（否则用文字），字号（按行数）、宽度夹到范围；
-    /// 换指标时，文案仍是旧默认文案则换成新默认文案，拨测目标随指标补上或清掉。
+    /// 换指标时，文案仍是旧默认文案则换成新默认文案，拨测目标、时间设置随指标补上或清掉；
+    /// 改时区 / 国家时，文案仍是旧自动文案则换成新自动文案。
     public func normalized(from old: DisplayBlock) -> DisplayBlock {
         var block = self
         if !metric.forms.contains(form) { block.form = .text }
@@ -441,6 +461,9 @@ extension DisplayBlock {
             } else {
                 block.probe = nil
             }
+            block.clock = metric == .clockTime ? block.clock ?? ClockSettings() : nil
+        } else {
+            block.label = ClockSettings.syncedLabel(label, old: old.clock, new: clock)
         }
         return block
     }

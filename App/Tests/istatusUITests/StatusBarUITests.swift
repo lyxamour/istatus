@@ -332,6 +332,58 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
+    // R58：加当前时间块，浮层有显示部分 / 小时制 / 国家（带搜索）/ 时区（带搜索）；选国家后文案为旗帜 + 中文国名、
+    // 时区只列该国；下拉加时间条目，菜单栏下拉显示时间。
+    // 不在搜索框里输入：浮层内输入约 1 秒后浮层自行关闭（改动前的 master 上文案输入框同样如此，见 R58 交付记录），
+    // 搜索过滤由 ClockTests.testSearchByChineseOrEnglishName 覆盖
+    func testAddClockBlockWithCountryAndDropdownEntry() {
+        let app = launchApp(items: Self.cpuOnly, openSettings: true)
+        let add = element(app, "menubar.item.0.addBlock")
+        XCTAssertTrue(add.waitForExistence(timeout: 10), "菜单栏项应有添加展示块的 +")
+        add.click()
+        let metric = app.menuItems["当前时间"]
+        XCTAssertTrue(metric.waitForExistence(timeout: 5), "指标菜单应有当前时间")
+        metric.click()
+        let chip = element(app, "menubar.item.0.block.1")
+        XCTAssertTrue(chip.waitForExistence(timeout: 5), "项内应出现时间块")
+        chip.click()
+        XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "点时间块应弹出浮层")
+        for id in ["time", "seconds", "date", "weekday", "hourCycle", "country.search", "zone.search"] {
+            XCTAssertTrue(element(app, "menubar.block.clock.\(id)").exists, "浮层缺少 \(id)")
+        }
+        // 选项在浮层深处，从应用根查询会超出快照深度，改从浮层查
+        let popover = app.popovers.firstMatch
+        let zones = popover.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menubar.block.clock.zone.option.'"))
+        XCTAssertTrue(popover.buttons["menubar.block.clock.zone.option.none"].exists, "时区列表应有本地时区")
+        let country = popover.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'menubar.block.clock.country.option.' AND NOT identifier ENDSWITH '.none'")).firstMatch
+        XCTAssertTrue(country.exists, "国家列表应有预置国家")
+        let name = country.label
+        XCTAssertGreaterThan(zones.count, 3, "未选国家时列全部时区")
+        country.click()
+        waitValue(element(app, "menubar.block.label"), name, "选国家后文案应为旗帜 + 中文国名")
+        XCTAssertTrue(name.unicodeScalars.first.map { (0x1F1E6...0x1F1FF).contains($0.value) } ?? false, "文案应以国旗开头：\(name)")
+        let narrowed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count < 10"), object: zones)
+        XCTAssertEqual(XCTWaiter().wait(for: [narrowed], timeout: 5), .completed, "选国家后时区只列本地时区与该国时区")
+        app.typeKey(.escape, modifierFlags: [])
+        waitGone(app.popovers.firstMatch, "Esc 应关闭浮层")
+
+        element(app, "menubar.dropdown.add").click()
+        let kind = app.menuItems["时间"]
+        XCTAssertTrue(kind.waitForExistence(timeout: 5), "+ 菜单应有时间")
+        kind.click()
+        XCTAssertTrue(element(app, "menubar.entry.clock.zone.search").waitForExistence(timeout: 5), "时间条目浮层应有时区搜索")
+        app.typeKey(.escape, modifierFlags: [])
+        waitGone(app.popovers.firstMatch, "Esc 应关闭条目浮层")
+        let texts = app.descendants(matching: .any).matching(identifier: "entry.clock.text")
+        let before = texts.count
+        app.statusItems.firstMatch.click()
+        XCTAssertTrue(element(app, "combined.section.clock.time").waitForExistence(timeout: 5), "下拉应有时间分区")
+        waitCount(texts, before + 1, "菜单栏下拉的时间分区应显示时间")
+        app.statusItems.firstMatch.click()
+        waitGone(element(app, "panel.more"), "再点状态项应收起下拉")
+        app.terminate()
+    }
+
     // R48：拖动下拉条目，松手后次序 = 预览次序
     func testDragReordersDropdownEntries() {
         let app = launchApp(items: [Self.item(1, blocks: [Self.cpu], dropdown: ["cpu.overview", "mem.overview", "net.rate"])], openSettings: true)

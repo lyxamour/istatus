@@ -24,6 +24,7 @@ extension AppSettings.Module {
         case .disk: return "磁盘"
         case .gpu: return "GPU"
         case .probe: return "拨测"
+        case .clock: return "时间"
         }
     }
 }

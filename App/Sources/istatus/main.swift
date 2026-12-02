@@ -26,6 +26,7 @@ struct ModulePanelRegistry {
         AnyView(DiskPanel(store: Shared.diskStore)),
         AnyView(GPUPanel(store: Shared.gpuStore)),
         AnyView(ProbePanel(store: Shared.probeStore)),
+        AnyView(EmptyView()), // 时间没有完整卡片，下拉分区标题不展开
     ]
 
     static func panel(for module: AppSettings.Module) -> AnyView {
@@ -66,6 +67,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var trayTimer: DispatchSourceTimer?
     private var trayInterval = 0
     private var clock: DispatchSourceTimer?
+    // 有当前时间块时每秒（对齐整秒）只重算时间块
+    private var clockTimer: DispatchSourceTimer?
     private var sampledModules: [AppSettings.Module]?
     private var settingsObserver: NSObjectProtocol?
     private var tierObserver: NSObjectProtocol?
@@ -222,6 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             scheduler.register(.throughput, key: "disk") { Shared.diskStore.updateIO() }
             scheduler.register(.capacity, key: "disk") { Shared.diskStore.updateCapacity() }
         case .gpu: scheduler.register(.throughput, key: "gpu") { Shared.gpuStore.update() }
+        case .clock: break // 时间不采样，由 clockTimer 每秒刷新时间块
         case .probe: break // 拨测自驱动（每目标单发计时器，ProbeStore.onChange 触发 refreshMenuBar）
         }
     }
@@ -246,11 +250,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             for module in sampled { registerModuleHandler(module) }
         }
         refreshMenuBar(force: true)
+        updateClockTimer(settings.menuBarConfig)
+    }
+
+    private func updateClockTimer(_ config: MenuBarConfig) {
+        let needed = config.items.contains { $0.blocks.contains { $0.metric == .clockTime } }
+        guard needed != (clockTimer != nil) else { return }
+        clockTimer?.cancel()
+        clockTimer = nil
+        guard needed else { return }
+        let timer = DispatchSource.makeTimerSource(queue: .main)
+        let fraction = Date().timeIntervalSince1970.truncatingRemainder(dividingBy: 1)
+        timer.schedule(wallDeadline: .now() + (1 - fraction) + 0.02, repeating: 1, leeway: .milliseconds(20))
+        timer.setEventHandler { [weak self] in self?.refreshMenuBar(clockOnly: true) }
+        clockTimer = timer
+        timer.resume()
     }
 
     private var isRefreshing = false
 
-    private func refreshMenuBar(force: Bool = false) {
+    // clockOnly：只重算时间块读数，其它块沿用上次模型（保持各自刷新节拍）
+    private func refreshMenuBar(force: Bool = false, clockOnly: Bool = false) {
         // 增删状态项会写 UserDefaults（位置记忆），通知回调可能重入
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -258,8 +278,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // 菜单栏只按 menubar.config 渲染（#47）：每个菜单栏项一个状态项，展示块按配置顺序排开
         let config = AppSettings.shared.menuBarConfig
         // 读数按块取：拨测块各读自己的目标（#49）
-        let models = Dictionary(uniqueKeysWithValues: config.items.flatMap(\.blocks).map {
-            ($0.id, MenuBarRender.model(for: $0, reading: MetricReadings.reading(for: $0)))
+        let models = Dictionary(uniqueKeysWithValues: config.items.flatMap(\.blocks).map { block in
+            (block.id, clockOnly && block.metric != .clockTime ? lastModels[block.id]
+                ?? MenuBarRender.model(for: block, reading: MetricReadings.reading(for: block))
+                : MenuBarRender.model(for: block, reading: MetricReadings.reading(for: block)))
         })
         if !force, models == lastModels, config == displayedConfig { return }
         lastModels = models
@@ -695,14 +717,17 @@ struct CombinedPanel: View {
     private func header(_ entry: DropdownEntry) -> some View {
         let section = entry.section
         return HStack(spacing: 6) {
-            Button { model.card.toggle(entry.id) } label: {
+            // 时间没有完整卡片：标题不展开、不带 ›
+            Button { if section.module != .clock { model.card.toggle(entry.id) } } label: {
                 HStack(spacing: 4) {
                     Text(section.title)
                         .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
                         .tracking(PanelMetrics.headerTracking)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 9, weight: .semibold))
-                        .rotationEffect(.degrees(model.card.expanded == entry.id ? 180 : 0))
+                    if section.module != .clock {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 9, weight: .semibold))
+                            .rotationEffect(.degrees(model.card.expanded == entry.id ? 180 : 0))
+                    }
                 }
                 .foregroundStyle(Theme.secondary)
                 .contentShape(Rectangle())
@@ -730,7 +755,7 @@ struct CombinedPanel: View {
             if let sample = load.sample { bigValue(String(format: "%.2f", sample.averages.load1), nil, usageTint(sample.usagePercent).color) }
         case .disk:
             if let capacity = capacity(entry) { bigValue(gb(capacity.usedBytes), " GB", usageTint(capacity.usagePercent).color) }
-        case .net, .probe:
+        case .net, .probe, .clock:
             EmptyView() // 拨测分区逐目标列出延迟，不另给汇总
         }
     }
@@ -807,6 +832,8 @@ struct CombinedPanel: View {
             if entry.probeTargets.isEmpty {
                 Text("此拨测条目没有目标，在设置中添加。").font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
             }
+        case .clockTime:
+            ClockEntryRow(entry: entry)
         }
     }
 
@@ -846,6 +873,32 @@ struct CombinedPanel: View {
             .tracking(-0.17)
             .lineLimit(1)
     }
+}
+
+// 下拉「时间」条目：文案（国家旗帜 + 国名 / 城市名，空则不显示）… 右侧时间，每秒刷新。菜单栏下拉与设置页预览共用。
+struct ClockEntryRow: View {
+    let entry: DropdownEntry
+
+    var body: some View {
+        TimelineView(.periodic(from: .clockEpoch, by: 1)) { context in
+            HStack {
+                if !entry.label.isEmpty {
+                    Text(entry.label).font(.system(size: PanelMetrics.rowFontSize)).foregroundStyle(Theme.secondary).lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Text((entry.clock ?? ClockSettings()).text(at: context.date))
+                    .font(.system(size: 17, weight: .light).monospacedDigit())
+                    .foregroundStyle(Theme.text)
+                    .lineLimit(1)
+                    .accessibilityIdentifier("entry.clock.text")
+            }
+        }
+    }
+}
+
+extension Date {
+    // 时间刷新节拍起点：固定整秒，视图重绘时节拍不变（.now 每次重绘都换起点）
+    static let clockEpoch = Date(timeIntervalSinceReferenceDate: 0)
 }
 
 // 下拉条目主图（R56）：按条目形式画曲线 / 面积图 / 柱状图 / 进度条 / 环形，文字形式不画图。

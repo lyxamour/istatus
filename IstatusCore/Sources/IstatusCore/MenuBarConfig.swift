@@ -56,8 +56,9 @@ public enum Metric: String, Codable, CaseIterable {
 
     /// 有历史序列（MetricReadings 给 series）：压力是三档状态、磁盘容量、当前时间不留历史，其余都有。
     public var hasHistory: Bool { ![.memPressure, .diskUsage, .clockTime].contains(self) }
-    /// 有百分比（有上限）：用量类与压力档；速率、负载、延迟无上限。
-    public var hasPercent: Bool { [.cpuUsage, .gpuUsage, .memUsage, .memPressure, .diskUsage].contains(self) }
+    /// 有百分比（有上限）：用量类与压力档；上下行按两者共同刻度（窗内较大值，MenuBarRender.mirrored）折成占比；
+    /// 单向速率、负载、延迟无上限。
+    public var hasPercent: Bool { [.cpuUsage, .gpuUsage, .memUsage, .memPressure, .diskUsage, .netBoth].contains(self) }
 
     /// 当前时间只有文字形式。
     public var forms: [BlockForm] { BlockForm.available(history: hasHistory, percent: hasPercent, icon: self != .clockTime) }
@@ -142,10 +143,10 @@ public enum DropdownSection: String, Codable, CaseIterable {
         [.cpuOverview, .gpuOverview, .netRate, .loadAverage].contains(self)
     }
 
-    /// 可选形式：有历史序列给曲线类，有百分比给进度条 / 环形；每核、进程、接口、拨测自有布局，不给形式。
+    /// 可选形式：有历史序列给曲线类，有百分比给进度条 / 环形（网络上下行按共同刻度折成占比）；每核、进程、接口、拨测自有布局，不给形式。
     public var forms: [BlockForm] {
         let history = [.cpuOverview, .gpuOverview, .memOverview, .diskIO, .netRate, .loadAverage].contains(self)
-        let percent = [.cpuOverview, .gpuOverview, .memOverview, .diskSpace].contains(self)
+        let percent = [.cpuOverview, .gpuOverview, .memOverview, .diskSpace, .netRate].contains(self)
         return history || percent ? BlockForm.available(history: history, percent: percent, icon: false) : []
     }
 

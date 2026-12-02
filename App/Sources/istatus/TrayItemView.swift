@@ -204,8 +204,8 @@ final class TrayItemView: NSView {
         switch spark {
         case .line, .dual, .probeLine: return 36
         case .blocks: return 33
-        case .bar: return 18
-        case .ring: return 16
+        case .bar, .dualBar: return 18
+        case .ring, .dualRing: return 16
         case .icon: return 18
         case .pins: return 38
         case .probe: return 0 // 拨测块的点+文字并入文字宽（attributed 不含点，宽度里补点径+间距）
@@ -223,14 +223,24 @@ final class TrayItemView: NSView {
         case .probeLine(let data, _, _, let style): // 状态点随读数画在文字旁；序列同延迟档
             drawSeries(data, rect: rect, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), style: style)
         case .dual(let up, let down, let style): // 上下行各按本方向的档；方向靠读数里的 ↑ ↓ 区分
-            let upColor = readable(graphicColor(snapshot?.level(.up), fallback: \.accent), minimum: 3)
-            let downColor = readable(graphicColor(snapshot?.level(.down), fallback: \.accent), minimum: 3)
-            if style == .columns {
-                drawColumns([up, down], colors: [upColor, downColor], in: rect)
+            let (upColor, downColor) = dualColors
+            if style == .line {
+                // 同一坐标轴：两条线共用刻度，上行虚线、下行实线
+                let all = up + down
+                let range = ((all.min() ?? 0) * 0.75, (all.max() ?? 0) * 1.3)
+                drawSeries(up, rect: rect, color: upColor, style: style, range: range, dashed: true)
+                drawSeries(down, rect: rect, color: downColor, style: style, range: range)
             } else {
-                drawSeries(up, rect: rect, color: upColor, style: style)
-                drawSeries(down, rect: rect, color: downColor, style: style)
+                drawMirrored(up: up, down: down, colors: (upColor, downColor), columns: style == .columns, in: rect)
             }
+        case .dualBar(let up, let down):
+            let (upColor, downColor) = dualColors
+            drawBar(up, in: rect.offsetBy(dx: 0, dy: 1), color: upColor, height: 1)
+            drawBar(down, in: rect.offsetBy(dx: 0, dy: -1), color: downColor, height: 1)
+        case .dualRing(let up, let down):
+            let (upColor, downColor) = dualColors
+            drawRing(down, in: rect, color: downColor, radius: 6.5, width: 1.8)
+            drawRing(up, in: rect, color: upColor, radius: 3.6, width: 1.8)
         case .blocks(let fraction):
             drawBlocks(fraction, in: rect)
         case .bar(let fraction):
@@ -256,13 +266,20 @@ final class TrayItemView: NSView {
         image.draw(in: NSRect(x: rect.midX - size.width / 2, y: rect.midY - size.height / 2, width: size.width, height: size.height))
     }
 
-    // 折线：近期数据窗归一（min ×0.75 / max ×1.3），端点亮点；面积图加 16% 面积填充；柱状图转 drawColumns
-    private func drawSeries(_ data: [Double], rect: NSRect, color: NSColor, style: TraySnapshot.SeriesStyle) {
+    // 上下行图形色：各按本方向读数的档
+    private var dualColors: (NSColor, NSColor) {
+        (readable(graphicColor(snapshot?.level(.up), fallback: \.accent), minimum: 3),
+         readable(graphicColor(snapshot?.level(.down), fallback: \.accent), minimum: 3))
+    }
+
+    // 折线：近期数据窗归一（min ×0.75 / max ×1.3；range 给定时用共同刻度），端点亮点；面积图加 16% 面积填充；柱状图转 drawColumns
+    private func drawSeries(_ data: [Double], rect: NSRect, color: NSColor, style: TraySnapshot.SeriesStyle,
+                            range: (Double, Double)? = nil, dashed: Bool = false) {
         if style == .columns { return drawColumns([data], colors: [color], in: rect) }
         let filled = style == .area
         guard data.count > 1, let lo0 = data.min(), let hi0 = data.max() else { return }
-        let lo = lo0 * (1 - 0.25)
-        let hi = hi0 * (1 + 0.3)
+        let lo = range?.0 ?? lo0 * (1 - 0.25)
+        let hi = range?.1 ?? hi0 * (1 + 0.3)
         let span = max(hi - lo, 0.001)
         let step = rect.width / CGFloat(data.count - 1)
         let pts = data.enumerated().map { i, v -> CGPoint in
@@ -285,8 +302,9 @@ final class TrayItemView: NSView {
         path.move(to: pts[0])
         pts.dropFirst().forEach { path.line(to: $0) }
         path.lineWidth = 1.2
-        path.lineCapStyle = .round
+        path.lineCapStyle = dashed ? .butt : .round
         path.lineJoinStyle = .round
+        if dashed { path.setLineDash([2, 1.5], count: 2, phase: 0) }
         color.setStroke()
         path.stroke()
         dot(at: pts[pts.count - 1], color: color)
@@ -337,32 +355,74 @@ final class TrayItemView: NSView {
         }
     }
 
-    // 环形：14px 圆环，32% 轨道 + 自顶部顺时针按占比填充
-    private func drawRing(_ fraction: Double, in rect: NSRect, color: NSColor) {
-        let radius: CGFloat = 6
+    // 上下行镜像图：中线以上上行（向上长）、中线以下下行（向下长），共用刻度（MenuBarRender.mirrored）；
+    // 柱状图每个样本一根柱（13 槽，新的在右），面积图为折线 + 16% 填充到中线
+    private func drawMirrored(up: [Double], down: [Double], colors: (NSColor, NSColor), columns: Bool, in rect: NSRect) {
+        let half = (rect.height - 1.5) / 2
+        let mid = rect.midY
+        if columns {
+            let slots = 13
+            let slot = rect.width / CGFloat(slots)
+            let (u, d) = MenuBarRender.mirrored(up: up, down: down, count: slots)
+            for i in u.indices {
+                let x = rect.maxX - CGFloat(u.count - i) * slot
+                let w = max(1, slot - 0.8)
+                colors.0.setFill()
+                NSRect(x: x, y: mid, width: w, height: max(0.4, CGFloat(u[i]) * half)).fill(using: .sourceOver)
+                colors.1.setFill()
+                let h = max(0.4, CGFloat(d[i]) * half)
+                NSRect(x: x, y: mid - h, width: w, height: h).fill(using: .sourceOver)
+            }
+            return
+        }
+        let (u, d) = MenuBarRender.mirrored(up: up, down: down, count: .max)
+        guard u.count > 1 else { return }
+        let step = rect.width / CGFloat(u.count - 1)
+        for (values, color, sign) in [(u, colors.0, CGFloat(1)), (d, colors.1, CGFloat(-1))] {
+            let pts = values.enumerated().map { CGPoint(x: rect.minX + CGFloat($0.offset) * step, y: mid + sign * CGFloat($0.element) * half) }
+            let area = NSBezierPath()
+            area.move(to: CGPoint(x: pts[0].x, y: mid))
+            pts.forEach { area.line(to: $0) }
+            area.line(to: CGPoint(x: pts[pts.count - 1].x, y: mid))
+            area.close()
+            color.withAlphaComponent(0.16).setFill()
+            area.fill()
+            let line = NSBezierPath()
+            line.move(to: pts[0])
+            pts.dropFirst().forEach { line.line(to: $0) }
+            line.lineWidth = 1.2
+            line.lineJoinStyle = .round
+            color.setStroke()
+            line.stroke()
+        }
+    }
+
+    // 环形：14px 圆环，32% 轨道 + 自顶部顺时针按占比填充；上下行同心双环用较小半径、较细线宽
+    private func drawRing(_ fraction: Double, in rect: NSRect, color: NSColor, radius: CGFloat = 6, width: CGFloat = 2.5) {
         let center = NSPoint(x: rect.midX, y: rect.midY)
         let track = NSBezierPath(ovalIn: NSRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius))
-        track.lineWidth = 2.5
+        track.lineWidth = width
         color.withAlphaComponent(0.32).setStroke()
         track.stroke()
         let clamped = min(max(fraction, 0), 1)
         guard clamped > 0 else { return }
         let arc = NSBezierPath()
         arc.appendArc(withCenter: center, radius: radius, startAngle: 90, endAngle: 90 - 360 * clamped, clockwise: true)
-        arc.lineWidth = 2.5
+        arc.lineWidth = width
         arc.lineCapStyle = .round
         color.setStroke()
         arc.stroke()
     }
 
-    // GPU 细条：18×2 轨道 + 按占比填充
-    private func drawBar(_ fraction: Double, in rect: NSRect, color: NSColor) {
-        let track = NSRect(x: rect.minX, y: rect.midY - 1, width: rect.width, height: 2)
+    // GPU 细条：18×2 轨道 + 按占比填充；上下行两根半高细条（高 1，中线上下各一）
+    private func drawBar(_ fraction: Double, in rect: NSRect, color: NSColor, height: CGFloat = 2) {
+        let r = height / 2
+        let track = NSRect(x: rect.minX, y: rect.midY - r, width: rect.width, height: height)
         color.withAlphaComponent(0.32).setFill()
-        NSBezierPath(roundedRect: track, xRadius: 1, yRadius: 1).fill()
+        NSBezierPath(roundedRect: track, xRadius: r, yRadius: r).fill()
         let width = max(2.5, min(rect.width, fraction * rect.width))
         color.setFill()
-        NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.midY - 1, width: width, height: 2), xRadius: 1, yRadius: 1).fill()
+        NSBezierPath(roundedRect: NSRect(x: rect.minX, y: rect.midY - r, width: width, height: height), xRadius: r, yRadius: r).fill()
     }
 
     // 磁盘读写双针：写琥珀 / 读绿，16MB/s 满格

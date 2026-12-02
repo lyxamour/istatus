@@ -903,6 +903,8 @@ extension Date {
 
 // 下拉条目主图（R56）：按条目形式画曲线 / 面积图 / 柱状图 / 进度条 / 环形，文字形式不画图。
 // 菜单栏下拉与设置页下拉预览共用（预览 = 实际）；colors 为空用主题强调色，柱状图与曲线同 domain 上限归一。
+// 两条序列 = 上下行（上行在前）：柱状图 / 面积图以中线上下镜像，曲线同一坐标轴（上行虚线），
+// 进度条两根半高细条、环形同心双环（外环下行），刻度共用两者窗内较大值（MenuBarRender.mirrored）。
 struct EntryGraphic: View {
     let form: BlockForm
     var series: [[(Date, Double)]] = []
@@ -921,17 +923,112 @@ struct EntryGraphic: View {
 
     @ViewBuilder private var content: some View {
         let colors = self.colors.isEmpty ? [Theme.accent] : self.colors
+        let dual = series.count == 2
+        let mirrored = dual ? MenuBarRender.mirrored(up: series[0].map(\.1), down: series[1].map(\.1), count: .max) : (up: [], down: [])
         switch form {
+        case .area where dual:
+            MirroredCanvas(up: mirrored.0, down: mirrored.1, colors: colors, columns: false)
         case .sparkline, .area:
-            CurveCanvas(series: series, colors: colors, fillFirst: form == .area, domain: domain, height: 44)
+            CurveCanvas(series: series, colors: colors, fillFirst: form == .area, dashedFirst: dual, domain: domain, height: 44)
+        case .column where dual:
+            MirroredCanvas(up: mirrored.0, down: mirrored.1, colors: colors, columns: true)
         case .column:
             ColumnCanvas(series: series.map { $0.map(\.1) }, colors: colors, ceiling: domain?.upperBound, height: 44)
+        case .bar where dual:
+            VStack(spacing: 2) {
+                fractionBar(mirrored.0.last ?? 0, colors[0])
+                fractionBar(mirrored.1.last ?? 0, colors[min(1, colors.count - 1)])
+            }
         case .bar:
             usageBar(percent ?? 0)
+        case .ring where dual:
+            DualRing(up: mirrored.0.last ?? 0, down: mirrored.1.last ?? 0, colors: (colors[0], colors[min(1, colors.count - 1)]))
         case .ring:
             UsageRing(percent: percent ?? 0)
         case .text, .icon:
             EmptyView()
+        }
+    }
+}
+
+// 半高细条（上下行进度条）：高 4（单根进度条 8 的一半），按占比填充
+private func fractionBar(_ fraction: Double, _ color: Color) -> some View {
+    GeometryReader { geo in
+        ZStack(alignment: .leading) {
+            Capsule().fill(Theme.track)
+            Capsule().fill(color).frame(width: geo.size.width * min(max(fraction, 0), 1))
+        }
+    }
+    .frame(height: 4)
+}
+
+// 上下行镜像图：中线以上上行（向上长）、以下下行（向下长），占比已按共同刻度归一（MenuBarRender.mirrored）；
+// 柱状图每个样本一根柱（最多 60 根，新的在右），面积图折线 + 15% 填充到中线。
+struct MirroredCanvas: View {
+    let up: [Double]
+    let down: [Double]
+    let colors: [Color]
+    let columns: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let mid = size.height / 2
+            let upColor = colors[0], downColor = colors[min(1, colors.count - 1)]
+            if columns {
+                let slots = 60
+                let slot = size.width / CGFloat(slots)
+                let n = min(slots, up.count)
+                for i in 0..<n {
+                    let x = size.width - CGFloat(n - i) * slot
+                    let (u, d) = (up[up.count - n + i], down[down.count - n + i])
+                    let w = max(1, slot - 1.5)
+                    let hu = max(0.5, CGFloat(u) * mid), hd = max(0.5, CGFloat(d) * mid)
+                    context.fill(Path(CGRect(x: x, y: mid - hu, width: w, height: hu)), with: .color(upColor))
+                    context.fill(Path(CGRect(x: x, y: mid, width: w, height: hd)), with: .color(downColor))
+                }
+                return
+            }
+            guard up.count > 1 else { return }
+            let step = size.width / CGFloat(up.count - 1)
+            for (values, color, sign) in [(up, upColor, CGFloat(-1)), (down, downColor, CGFloat(1))] {
+                let points = values.enumerated().map { CGPoint(x: CGFloat($0.offset) * step, y: mid + sign * CGFloat($0.element) * mid) }
+                var line = Path()
+                line.addLines(points)
+                var area = line
+                area.addLine(to: CGPoint(x: points[points.count - 1].x, y: mid))
+                area.addLine(to: CGPoint(x: points[0].x, y: mid))
+                area.closeSubpath()
+                context.fill(area, with: .color(color.opacity(0.15)))
+                context.stroke(line, with: .color(color), lineWidth: 1.5)
+            }
+        }
+        .frame(height: 44)
+    }
+}
+
+// 上下行环形：同心双环，外环下行、内环上行，自顶部顺时针按占比（共同刻度）填充
+struct DualRing: View {
+    let up: Double
+    let down: Double
+    let colors: (Color, Color)
+
+    var body: some View {
+        HStack {
+            ZStack {
+                ring(down, colors.1).frame(width: 44, height: 44)
+                ring(up, colors.0).frame(width: 30, height: 30)
+            }
+            .frame(width: 44, height: 44)
+            Spacer(minLength: 0)
+        }
+    }
+
+    private func ring(_ fraction: Double, _ color: Color) -> some View {
+        ZStack {
+            Circle().stroke(Theme.track, lineWidth: 5)
+            Circle().trim(from: 0, to: min(max(fraction, 0), 1))
+                .stroke(color, style: StrokeStyle(lineWidth: 5, lineCap: .round))
+                .rotationEffect(.degrees(-90))
         }
     }
 }
@@ -1137,6 +1234,8 @@ struct CurveCanvas: View {
     let series: [[(Date, Double)]]
     let colors: [Color]
     var fillFirst = false
+    // 首序列画虚线（上下行曲线的上行）
+    var dashedFirst = false
     var domain: ClosedRange<Double>? = nil
     var height: CGFloat = 90
 
@@ -1176,7 +1275,7 @@ struct CurveCanvas: View {
                     area.closeSubpath()
                     context.fill(area, with: .color(color.opacity(0.15)))
                 }
-                context.stroke(path, with: .color(color), lineWidth: 1.5)
+                context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.5, dash: dashedFirst && i == 0 ? [3, 2] : []))
             }
         }
         .frame(height: height)

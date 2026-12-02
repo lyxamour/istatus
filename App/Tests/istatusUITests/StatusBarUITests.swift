@@ -384,6 +384,41 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
+    // R59：上下行展示块与网络条目可选进度条 / 环形；条目切成环形后菜单栏下拉画环形
+    func testNetBothOffersBarAndRingForms() {
+        let app = launchApp(items: [Self.item(3, blocks: [Self.net], dropdown: [Self.entry(301, "net.rate")])], openSettings: true)
+        let chip = element(app, "menubar.item.0.block.0")
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "预览条应有网络展示块")
+        chip.click()
+        XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "点展示块应弹出浮层")
+        element(app, "menubar.block.form").click()
+        XCTAssertTrue(app.menuItems["进度条"].waitForExistence(timeout: 5), "上下行的形式应含进度条")
+        app.menuItems["环形"].click()
+        waitValue(chip, "环形", "展示块应切成环形")
+        app.typeKey(.escape, modifierFlags: [])
+        waitGone(app.popovers.firstMatch, "Esc 应关闭展示块浮层")
+
+        let entry = element(app, "menubar.dropdown.entry.0")
+        entry.click()
+        let form = element(app, "menubar.entry.form")
+        XCTAssertTrue(form.waitForExistence(timeout: 5), "网络条目浮层应有形式选择")
+        form.click()
+        XCTAssertTrue(app.menuItems["进度条"].waitForExistence(timeout: 5), "网络条目的形式应含进度条")
+        app.menuItems["环形"].click()
+        waitValue(entry, "环形", "条目应切成环形")
+        app.typeKey(.escape, modifierFlags: [])
+        waitGone(app.popovers.firstMatch, "Esc 应关闭条目浮层")
+
+        let rings = app.descendants(matching: .any).matching(identifier: "entry.graphic.ring")
+        let before = rings.count
+        app.statusItems.firstMatch.click()
+        XCTAssertTrue(element(app, "combined.section.net.rate").waitForExistence(timeout: 5), "下拉应有网络分区")
+        waitCount(rings, before + 1, "菜单栏下拉的网络分区应画环形")
+        app.statusItems.firstMatch.click()
+        waitGone(element(app, "panel.more"), "再点状态项应收起下拉")
+        app.terminate()
+    }
+
     // R48：拖动下拉条目，松手后次序 = 预览次序
     func testDragReordersDropdownEntries() {
         let app = launchApp(items: [Self.item(1, blocks: [Self.cpu], dropdown: ["cpu.overview", "mem.overview", "net.rate"])], openSettings: true)

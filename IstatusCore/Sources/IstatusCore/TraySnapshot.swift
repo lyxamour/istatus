@@ -29,7 +29,7 @@ public struct TraySnapshot: Equatable {
         case line, area, columns
     }
 
-    /// 迷你图变体（tray-B-final.html）：line 单序列、dual 上下行双序列（柱状图时同列堆叠）、
+    /// 迷你图变体（tray-B-final.html）：line 单序列、dual 上下行双序列（柱状图 / 面积图以中线上下镜像，曲线同一坐标轴）、
     /// blocks RAM 记忆块阵、bar 进度细条、ring 环形、pins 磁盘读写双针、hidden 不画图。
     public enum Spark: Equatable {
         case line([Double], style: SeriesStyle)
@@ -37,6 +37,10 @@ public struct TraySnapshot: Equatable {
         case blocks(usedFraction: Double)
         case bar(fraction: Double)
         case ring(fraction: Double)
+        /// 上下行进度条：两根半高细条，上行在上、下行在下（占比按共同刻度）
+        case dualBar(up: Double, down: Double)
+        /// 上下行环形：同心双环，外环下行、内环上行（占比按共同刻度）
+        case dualRing(up: Double, down: Double)
         case pins(write: Double, read: Double)
         case probe(status: Int, text: String)
         /// 拨测块序列形式（曲线 / 面积图 / 柱状图）：左侧延迟序列，读数旁仍带状态点

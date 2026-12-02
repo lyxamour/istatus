@@ -77,10 +77,26 @@ public enum MenuBarRender {
             }
             if let down = reading.downSeries { return .dual(up: reading.series, down: down, style: style) }
             return .line(reading.series, style: style)
-        case .bar: return .bar(fraction: reading.fraction)
-        case .ring: return .ring(fraction: reading.fraction)
+        case .bar, .ring:
+            // 上下行：两向各自的最新值按共同刻度折成占比
+            if let down = reading.downSeries {
+                let (up, dn) = mirrored(up: reading.series, down: down, count: .max)
+                let fractions = (up: up.last ?? 0, down: dn.last ?? 0)
+                return block.form == .bar ? .dualBar(up: fractions.up, down: fractions.down) : .dualRing(up: fractions.up, down: fractions.down)
+            }
+            return block.form == .bar ? .bar(fraction: reading.fraction) : .ring(fraction: reading.fraction)
         case .icon: return .icon(symbol: block.metric.symbol)
         }
+    }
+
+    /// 上下行镜像图几何（菜单栏、下拉、设置预览共用）：两序列取末尾 count 个样本（按末尾对齐），共用一个刻度
+    /// （两者窗内的较大值），返回各自的高度占比（0…1，负值按 0）；上行画在中线上方、下行画在中线下方。
+    public static func mirrored(up: [Double], down: [Double], count: Int) -> (up: [Double], down: [Double]) {
+        let n = min(count, up.count, down.count)
+        let u = up.suffix(n).map { max(0, $0) }, d = down.suffix(n).map { max(0, $0) }
+        let scale = (u + d).max() ?? 0
+        let norm = { (values: [Double]) in values.map { scale > 0 ? $0 / scale : 0 } }
+        return (norm(u), norm(d))
     }
 
     /// 柱状图几何（菜单栏、下拉、设置预览共用）：各序列取末尾 count 个样本（按末尾对齐，新的在右），

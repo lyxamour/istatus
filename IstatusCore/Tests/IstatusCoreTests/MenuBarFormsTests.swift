@@ -10,7 +10,8 @@ final class MenuBarFormsTests: XCTestCase {
 
     func testBlockFormsFollowMetricCapability() {
         XCTAssertEqual(Metric.cpuUsage.forms, allEntryForms + [.icon])
-        XCTAssertEqual(Metric.netBoth.forms, [.text, .sparkline, .column, .area, .icon])
+        XCTAssertEqual(Metric.netBoth.forms, allEntryForms + [.icon]) // 上下行按共同刻度折成占比
+        XCTAssertEqual(Metric.netDown.forms, [.text, .sparkline, .column, .area, .icon])
         XCTAssertEqual(Metric.memPressure.forms, [.text, .bar, .ring, .icon])
         XCTAssertEqual(Metric.diskUsage.forms, [.text, .bar, .ring, .icon]) // 容量没有历史序列
         for metric in Metric.allCases {
@@ -24,7 +25,7 @@ final class MenuBarFormsTests: XCTestCase {
     func testEntryFormsFollowSectionCapability() {
         XCTAssertEqual(DropdownSection.cpuOverview.forms, allEntryForms)
         XCTAssertEqual(DropdownSection.memOverview.forms, allEntryForms)
-        XCTAssertEqual(DropdownSection.netRate.forms, [.text, .sparkline, .column, .area])
+        XCTAssertEqual(DropdownSection.netRate.forms, allEntryForms)
         XCTAssertEqual(DropdownSection.loadAverage.forms, [.text, .sparkline, .column, .area])
         XCTAssertEqual(DropdownSection.diskIO.forms, [.text, .sparkline, .column, .area])
         XCTAssertEqual(DropdownSection.diskSpace.forms, [.text, .bar, .ring])
@@ -53,7 +54,7 @@ final class MenuBarFormsTests: XCTestCase {
         let net = config.items[0].dropdown[0].id, cpu = config.items[0].dropdown[1].id
         config.updateEntry(id: cpu, in: item.id) { $0.form = .column }
         XCTAssertEqual(config.items[0].dropdown[1].form, .column)
-        config.updateEntry(id: net, in: item.id) { $0.form = .ring } // 速率没有百分比
+        config.updateEntry(id: net, in: item.id) { $0.form = .icon } // 下拉条目没有图标形式
         XCTAssertEqual(config.items[0].dropdown[0].form, .area)
     }
 
@@ -67,7 +68,7 @@ final class MenuBarFormsTests: XCTestCase {
             {"id":"00000000-0000-0000-0000-000000000103","metric":"cpu.usage","form":"pie","label":"C2","width":0,"fontSize":11}],
           "dropdown":[
             {"id":"00000000-0000-0000-0000-000000000301","section":"cpu.overview"},
-            {"id":"00000000-0000-0000-0000-000000000302","section":"net.rate","form":"ring"},
+            {"id":"00000000-0000-0000-0000-000000000302","section":"net.rate","form":"icon"},
             {"id":"00000000-0000-0000-0000-000000000303","section":"mem.overview","form":"pie"},
             {"id":"00000000-0000-0000-0000-000000000304","section":"disk.space","form":"ring"}]}]}
         """#
@@ -104,6 +105,29 @@ final class MenuBarFormsTests: XCTestCase {
         XCTAssertEqual(spark(.netBoth, .column, net), .dual(up: [1, 2], down: [3, 4], style: .columns))
         XCTAssertEqual(spark(.probeRTT, .area, probe), .probeLine([30, 41, 36], status: 1, text: "36ms", style: .area))
         XCTAssertEqual(spark(.probeRTT, .column, probe).probeDot?.text, "36ms")
+    }
+
+    // R59：上下行进度条 / 环形——两向最新值按共同刻度（两者窗内较大值）折成占比
+    func testNetBothBarAndRingUseSharedScale() {
+        let net = MetricReading(parts: [TraySnapshot.TextPart("↓1M", role: .down)], series: [2, 1], downSeries: [4, 2])
+        XCTAssertEqual(spark(.netBoth, .bar, net), .dualBar(up: 0.25, down: 0.5))
+        XCTAssertEqual(spark(.netBoth, .ring, net), .dualRing(up: 0.25, down: 0.5))
+        XCTAssertEqual(spark(.netBoth, .sparkline, net), .dual(up: [2, 1], down: [4, 2], style: .line))
+        XCTAssertEqual(spark(.netBoth, .area, net), .dual(up: [2, 1], down: [4, 2], style: .area))
+        let idle = MetricReading(parts: [], series: [0, 0], downSeries: [0, 0])
+        XCTAssertEqual(spark(.netBoth, .bar, idle), .dualBar(up: 0, down: 0))
+    }
+
+    // R59：上下行镜像图几何——取末尾 count 个样本，两半共用刻度（较大的一方满格），负值按 0
+    func testMirroredSharesScaleAcrossDirections() {
+        let m = MenuBarRender.mirrored(up: [1, 2, 3], down: [6, 3, 0], count: 3)
+        XCTAssertEqual(m.up, [1.0 / 6, 2.0 / 6, 0.5])
+        XCTAssertEqual(m.down, [1, 0.5, 0])
+        let tail = MenuBarRender.mirrored(up: [9, 1, 2], down: [4], count: 5) // 按末尾对齐，窗外的 9 不参与刻度
+        XCTAssertEqual(tail.up, [0.5])
+        XCTAssertEqual(tail.down, [1])
+        XCTAssertEqual(MenuBarRender.mirrored(up: [-1, 0], down: [0, 0], count: 2).up, [0, 0])
+        XCTAssertEqual(MenuBarRender.mirrored(up: [], down: [], count: 2).up, [])
     }
 
     // 柱状图：每个样本一根柱，新的在右；按窗内最大值（或给定上限）归一，多序列（上下行）同列堆叠

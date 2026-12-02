@@ -330,7 +330,9 @@ final class StatusBarUITests: XCTestCase {
 
     // R58：加当前时间块，浮层有显示部分 / 小时制 / 国家（带搜索）/ 时区（带搜索）；选国家后文案为旗帜 + 中文国名、
     // 时区只列该国；下拉加时间条目，菜单栏下拉显示时间。
-    // 不在搜索框里输入：浮层内输入约 1 秒后浮层自行关闭（改动前的 master 上文案输入框同样如此，见 R58 交付记录），
+    // 不在搜索框里输入：testmanagerd 合成按键前在系统层切换输入源，触发「启用微信输入法」授权弹窗宿主
+    // （System Settings 残留进程）激活、设置窗口失 key，transient 浮层按标准 AppKit 行为随之关闭（实测约 1 秒），
+    // 非产品缺陷——真实键入（osascript keystroke 走本机输入法，r206 实证）浮层不关闭。见 .scratch r206 诊断记录。
     // 搜索过滤由 ClockTests.testSearchByChineseOrEnglishName 覆盖
     func testAddClockBlockWithCountryAndDropdownEntry() {
         let app = launchApp(items: Self.cpuOnly, openSettings: true)

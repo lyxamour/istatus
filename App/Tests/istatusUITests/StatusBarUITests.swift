@@ -62,6 +62,11 @@ final class StatusBarUITests: XCTestCase {
         app.descendants(matching: .any)[id].firstMatch
     }
 
+    /// 点预览条左端空白处关闭浮层（transient 点外即关）。不用 Esc：合成按键会唤起用户当前的中文输入法授权弹窗。
+    private func closePopover(_ app: XCUIApplication) {
+        element(app, "menubar.strip").coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).click()
+    }
+
     /// 点第一个状态项打开它的下拉，断言出现 / 不出现的分区，再点一次收起。
     private func checkMenuBarDropdown(_ app: XCUIApplication, shows: [String], hides: [String] = [], _ message: String) {
         app.statusItems.firstMatch.click()
@@ -219,8 +224,8 @@ final class StatusBarUITests: XCTestCase {
         label.doubleClick()
         label.typeText("UI")
         // 关掉再打开：输入框读回的是配置里保存的文案
-        app.typeKey(.escape, modifierFlags: [])
-        waitGone(app.popovers.firstMatch, "Esc 应关闭浮层")
+        closePopover(app)
+        waitGone(app.popovers.firstMatch, "点外面应关闭浮层")
         added.click()
         XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "再点展示块应重新弹出浮层")
         XCTAssertEqual(element(app, "menubar.block.label").value as? String, "UI", "文案改动应写入配置")
@@ -272,8 +277,8 @@ final class StatusBarUITests: XCTestCase {
         let style = element(app, "menubar.entry.coreStyle")
         XCTAssertTrue(style.exists, "CPU 每核条目应有样式设置")
         style.descendants(matching: .any)["数字"].firstMatch.click()
-        app.typeKey(.escape, modifierFlags: [])
-        waitGone(app.popovers.firstMatch, "Esc 应关闭浮层")
+        closePopover(app)
+        waitGone(app.popovers.firstMatch, "点外面应关闭浮层")
         checkMenuBarDropdown(app, shows: ["cpu.overview", "cpu.cores"], "添加 CPU 每核后")
 
         element(app, "menubar.dropdown.entry.0").click()
@@ -304,8 +309,8 @@ final class StatusBarUITests: XCTestCase {
         XCTAssertTrue(app.menuItems["图标"].exists, "展示块的形式应含图标")
         app.menuItems["柱状图"].click()
         waitValue(chip, "柱状图", "展示块应切成柱状图")
-        app.typeKey(.escape, modifierFlags: [])
-        waitGone(app.popovers.firstMatch, "Esc 应关闭展示块浮层")
+        closePopover(app)
+        waitGone(app.popovers.firstMatch, "点外面应关闭展示块浮层")
 
         let entry = element(app, "menubar.dropdown.entry.0")
         waitValue(entry, "面积图", "CPU 概览条目默认是面积图（同改动前的曲线填充）")
@@ -317,8 +322,8 @@ final class StatusBarUITests: XCTestCase {
         XCTAssertFalse(app.menuItems["图标"].exists, "下拉条目没有图标形式")
         app.menuItems["柱状图"].click()
         waitValue(entry, "柱状图", "条目应切成柱状图")
-        app.typeKey(.escape, modifierFlags: [])
-        waitGone(app.popovers.firstMatch, "Esc 应关闭条目浮层")
+        closePopover(app)
+        waitGone(app.popovers.firstMatch, "点外面应关闭条目浮层")
 
         // 设置页预览也可能透出同 id 的图形：按打开下拉前后的数量差断言菜单栏下拉里多了一个柱状图
         let columns = app.descendants(matching: .any).matching(identifier: "entry.graphic.column")
@@ -364,16 +369,16 @@ final class StatusBarUITests: XCTestCase {
         XCTAssertTrue(name.unicodeScalars.first.map { (0x1F1E6...0x1F1FF).contains($0.value) } ?? false, "文案应以国旗开头：\(name)")
         let narrowed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "count < 10"), object: zones)
         XCTAssertEqual(XCTWaiter().wait(for: [narrowed], timeout: 5), .completed, "选国家后时区只列本地时区与该国时区")
-        app.typeKey(.escape, modifierFlags: [])
-        waitGone(app.popovers.firstMatch, "Esc 应关闭浮层")
+        closePopover(app)
+        waitGone(app.popovers.firstMatch, "点外面应关闭浮层")
 
         element(app, "menubar.dropdown.add").click()
         let kind = app.menuItems["时间"]
         XCTAssertTrue(kind.waitForExistence(timeout: 5), "+ 菜单应有时间")
         kind.click()
         XCTAssertTrue(element(app, "menubar.entry.clock.zone.search").waitForExistence(timeout: 5), "时间条目浮层应有时区搜索")
-        app.typeKey(.escape, modifierFlags: [])
-        waitGone(app.popovers.firstMatch, "Esc 应关闭条目浮层")
+        closePopover(app)
+        waitGone(app.popovers.firstMatch, "点外面应关闭条目浮层")
         let texts = app.descendants(matching: .any).matching(identifier: "entry.clock.text")
         let before = texts.count
         app.statusItems.firstMatch.click()
@@ -395,8 +400,8 @@ final class StatusBarUITests: XCTestCase {
         XCTAssertTrue(app.menuItems["进度条"].waitForExistence(timeout: 5), "上下行的形式应含进度条")
         app.menuItems["环形"].click()
         waitValue(chip, "环形", "展示块应切成环形")
-        app.typeKey(.escape, modifierFlags: [])
-        waitGone(app.popovers.firstMatch, "Esc 应关闭展示块浮层")
+        closePopover(app)
+        waitGone(app.popovers.firstMatch, "点外面应关闭展示块浮层")
 
         let entry = element(app, "menubar.dropdown.entry.0")
         entry.click()
@@ -406,8 +411,8 @@ final class StatusBarUITests: XCTestCase {
         XCTAssertTrue(app.menuItems["进度条"].waitForExistence(timeout: 5), "网络条目的形式应含进度条")
         app.menuItems["环形"].click()
         waitValue(entry, "环形", "条目应切成环形")
-        app.typeKey(.escape, modifierFlags: [])
-        waitGone(app.popovers.firstMatch, "Esc 应关闭条目浮层")
+        closePopover(app)
+        waitGone(app.popovers.firstMatch, "点外面应关闭条目浮层")
 
         let rings = app.descendants(matching: .any).matching(identifier: "entry.graphic.ring")
         let before = rings.count

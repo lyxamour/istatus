@@ -62,7 +62,7 @@ struct MenuBarPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Text("菜单栏").font(.system(size: 24, weight: .bold)).padding(.bottom, 6)
-                Text("点菜单栏中的项选中它，点项内的展示块弹出设置；拖动菜单栏项、展示块排序；点 + 添加。下方下拉预览同样点 + 添加内容、点条目编辑、拖动排序。")
+                Text("点菜单栏中的项选中它，点项内的展示块弹出设置；拖动菜单栏项、展示块排序；点 + 添加。下方下拉预览点底部 + 添加内容、点条目编辑、拖动排序。")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 12)
@@ -300,9 +300,15 @@ struct MenuBarPage: View {
 
     private func dropdownEditor(_ item: MenuBarItem, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Text("菜单栏项 \(index + 1) · 下拉菜单").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-                Spacer(minLength: 0)
+            Text("菜单栏项 \(index + 1) · 下拉菜单").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            // 行距由各行上下 3pt 补齐：空隙也落在行的放置目标里，松手按预览提交
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(shownEntries(item).enumerated()), id: \.element.id) { i, entry in
+                    entryRow(entry, item: item, index: i)
+                }
+                if item.dropdown.isEmpty {
+                    Text("下拉没有内容。点下方 + 添加。").foregroundStyle(.secondary).padding(8)
+                }
                 Menu {
                     ForEach(DropdownSection.allCases.filter(\.isAddable), id: \.self) { section in
                         Button(section.title) {
@@ -312,26 +318,20 @@ struct MenuBarPage: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "plus").font(.system(size: 9, weight: .semibold))
+                    // 按钮式菜单才按 SwiftUI 布局渲染 label，虚线框和点击区域才能占满整行
+                    Image(systemName: "plus").font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 24, maxHeight: 24)
+                        .contentShape(Rectangle())
+                        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
                 }
-                .menuStyle(.borderlessButton)
+                .menuStyle(.button)
+                .buttonStyle(.plain)
                 .menuIndicator(.hidden)
-                .fixedSize()
-                .frame(width: 16, height: 16)
-                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(Color.secondary.opacity(0.7), style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
                 .help("添加下拉内容")
                 .accessibilityLabel("添加下拉内容")
                 .accessibilityIdentifier("menubar.dropdown.add")
-            }
-            .frame(width: 300)
-            // 行距由各行上下 3pt 补齐：空隙也落在行的放置目标里，松手按预览提交
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(shownEntries(item).enumerated()), id: \.element.id) { i, entry in
-                    entryRow(entry, item: item, index: i)
-                }
-                if item.dropdown.isEmpty {
-                    Text("下拉没有内容。点右上角 + 添加。").foregroundStyle(.secondary).padding(8)
-                }
+                .padding(.vertical, 3)
             }
             .padding(6)
             .frame(width: 300, alignment: .leading)
@@ -342,7 +342,6 @@ struct MenuBarPage: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("下拉菜单")
             .accessibilityIdentifier("menubar.dropdown")
-            Text("点条目编辑设置，拖动排序；下拉内容与菜单栏展示块互不联动。").font(.system(size: 11)).foregroundStyle(.secondary)
         }
     }
 
@@ -352,16 +351,11 @@ struct MenuBarPage: View {
             selectedItem = item.id
             editingEntry = entry.id
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(.secondary)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(entry.section.title).font(.system(size: 11)).foregroundStyle(.secondary)
-                    entrySample(entry)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 4) {
+                entrySample(entry)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(8)
-            .background(RoundedRectangle(cornerRadius: 6).fill(Color.secondary.opacity(0.1)))
             .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(editing ? Color.primary.opacity(0.7) : Color.clear, lineWidth: 1))
             .contentShape(Rectangle())
         }

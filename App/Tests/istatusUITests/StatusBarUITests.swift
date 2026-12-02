@@ -345,8 +345,12 @@ final class StatusBarUITests: XCTestCase {
         let app = launchApp(items: Self.cpuOnly, openSettings: true)
         let add = element(app, "menubar.item.0.addBlock")
         XCTAssertTrue(add.waitForExistence(timeout: 10), "菜单栏项应有添加展示块的 +")
-        add.click()
         let metric = app.menuItems["当前时间"]
+        add.click()
+        // 首个测试启动后设置窗口刚出现，偶发第一下点击没弹出菜单（2026-12-02 两次）：菜单没开才补点一次
+        if !metric.waitForExistence(timeout: 3), app.menus.count == 0 {
+            add.click()
+        }
         XCTAssertTrue(metric.waitForExistence(timeout: 5), "指标菜单应有当前时间")
         metric.click()
         let chip = element(app, "menubar.item.0.block.1")

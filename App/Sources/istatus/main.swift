@@ -70,7 +70,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var clockTimer: DispatchSourceTimer?
     private var sampledModules: [AppSettings.Module]?
     private var settingsObserver: NSObjectProtocol?
-    private var uiTestKeyObserver: NSObjectProtocol?
     private var tierObserver: NSObjectProtocol?
     private var powerStateObserver: NSObjectProtocol?
     private var mountObserver: NSObjectProtocol?
@@ -88,17 +87,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
-        #if DEBUG
-        // UI 测试（-istatus.defaultsSuite 启动）只收罗马字输入源：XCUITest 合成按键时不唤起用户的中文输入法
-        if UserDefaults.standard.string(forKey: "istatus.defaultsSuite") != nil {
-            uiTestKeyObserver = NotificationCenter.default.addObserver(
-                forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
-            ) { note in
-                guard let window = note.object as? NSWindow else { return }
-                window.fieldEditor(true, for: nil)?.inputContext?.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
-            }
-        }
-        #endif
         applySettings()
 
         setupTrayTimer()

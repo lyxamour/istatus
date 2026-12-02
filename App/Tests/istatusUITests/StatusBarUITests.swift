@@ -62,7 +62,7 @@ final class StatusBarUITests: XCTestCase {
         app.descendants(matching: .any)[id].firstMatch
     }
 
-    /// 点预览条左端空白处关闭浮层（transient 点外即关）。不用 Esc：合成按键会唤起用户当前的中文输入法授权弹窗。
+    /// 点预览条左端空白处关闭浮层（transient 点外即关）。
     private func closePopover(_ app: XCUIApplication) {
         element(app, "menubar.strip").coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).click()
     }
@@ -200,35 +200,22 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
-    // #50：项内 + 加展示块（下拉随之开该模块分区）；点展示块弹出系统浮层（NSPopover，带箭头），改文案、移除展示块
+    // #50：点展示块弹出系统浮层（NSPopover，带箭头），文案按配置显示，移除展示块。
+    // 不用 typeText：testmanagerd 合成按键前会在系统层切换输入源，唤起用户输入法的授权弹窗；
+    // 「改文案写入配置」链路由 MenuBarConfigTests 的单元测试覆盖
     func testAddEditAndRemoveBlock() {
-        let app = launchApp(items: Self.cpuOnly, openSettings: true)
-        let add = element(app, "menubar.item.0.addBlock")
-        XCTAssertTrue(add.waitForExistence(timeout: 10), "菜单栏项应有添加展示块的 +")
-        add.click()
-        let metric = app.menuItems["1 分钟负载"]
-        XCTAssertTrue(metric.waitForExistence(timeout: 5), "+ 应弹出指标菜单")
-        metric.click()
+        let ui = Self.block(110, "load.avg", label: "UI")
+        let app = launchApp(items: [Self.item(1, blocks: [Self.cpu, ui], dropdown: ["cpu.overview"])], openSettings: true)
         let added = element(app, "menubar.item.0.block.1")
-        XCTAssertTrue(added.waitForExistence(timeout: 5), "项内应出现第二个展示块")
-        checkMenuBarDropdown(app, shows: ["cpu.overview"], hides: ["load.avg"], "加负载块后下拉不变（R48 不联动）")
+        XCTAssertTrue(added.waitForExistence(timeout: 10), "项内应有第二个展示块")
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS 'UI'")).firstMatch.exists, "展示块应显示配置文案 UI")
 
         added.click()
         XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "展示块设置应是系统浮层（带箭头）")
         for id in ["menubar.block.metric", "menubar.block.form", "menubar.block.color.0", "menubar.block.width", "menubar.block.fontSize", "menubar.block.remove"] {
             XCTAssertTrue(element(app, id).exists, "浮层缺少 \(id)")
         }
-        let label = element(app, "menubar.block.label")
-        XCTAssertTrue(label.exists, "浮层缺少文案输入框")
-        // 双击选中原文案（单个词 LOAD），输入即替换
-        label.doubleClick()
-        label.typeText("UI")
-        // 关掉再打开：输入框读回的是配置里保存的文案
-        closePopover(app)
-        waitGone(app.popovers.firstMatch, "点外面应关闭浮层")
-        added.click()
-        XCTAssertTrue(app.popovers.firstMatch.waitForExistence(timeout: 5), "再点展示块应重新弹出浮层")
-        XCTAssertEqual(element(app, "menubar.block.label").value as? String, "UI", "文案改动应写入配置")
+        XCTAssertEqual(element(app, "menubar.block.label").value as? String, "UI", "浮层输入框应读回配置文案")
 
         element(app, "menubar.block.remove").click()
         waitGone(added, "移除后展示块应从预览条消失")

@@ -53,6 +53,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private var itemIDs: [String: UUID] = [:] // 状态项 -> 菜单栏项 id（下拉内容按 id 从 menubar.config 取）
     private var appliedOrder: [String]? // 上次刷新时状态项（自动保存名）顺序
     private var combinedItemName: String? // 下拉当前所属的状态项
+    // 悬浮 3 秒自动弹下拉：tracking area 标记 + hover 计时状态
+    private static let hoverItemKey = "istatus.hoverItem"
+    private var hoverTimer: Timer?
+    private var hoverItemName: String?
     // 每个菜单栏项点开同一个下拉（单列分区 = 该项 dropdown），点分区标题在右侧子窗口展开所属模块完整卡片
     private var combinedPopover: NSPopover?
     private let combinedModel = CombinedCardModel()
@@ -313,7 +317,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         let sync = MenuBarLayout.sync(current: Array(statusItems.keys), target: names, orderChanged: orderChanged)
         appliedOrder = names
         for name in sync.remove {
-            if let item = statusItems.removeValue(forKey: name) { NSStatusBar.system.removeStatusItem(item) }
+            if hoverItemName == name { cancelHover() }
+            if let item = statusItems.removeValue(forKey: name) {
+                if let button = item.button {
+                    for area in button.trackingAreas where area.userInfo?[Self.hoverItemKey] != nil {
+                        button.removeTrackingArea(area)
+                    }
+                }
+                NSStatusBar.system.removeStatusItem(item)
+            }
             itemIDs[name] = nil
         }
         if sync.resetPositions {
@@ -328,6 +340,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             item.isVisible = true
             item.button?.target = self
             item.button?.action = #selector(togglePopover(_:))
+            item.button?.addTrackingArea(NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: [Self.hoverItemKey: name]
+            ))
             statusItems[name] = item
         }
 
@@ -355,6 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     // 任一菜单栏项（单 / 多模块不再区分）：弹出该项自己的下拉，分区 = 该项 dropdown，按存储顺序（#48）
     @objc private func togglePopover(_ sender: NSButton) {
+        cancelHover()
         guard let name = statusItems.first(where: { $0.value.button === sender })?.key, let id = itemIDs[name],
               let menuItem = AppSettings.shared.menuBarConfig.items.first(where: { $0.id == id }) else { return }
         toggleCombined(sender, item: name, menuItem: menuItem)
@@ -387,7 +406,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         popover.contentViewController = hosting
         popover.contentSize = hosting.view.fittingSize
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+        cancelHover() // 该项已弹出：悬浮计时作废，不重复弹
         scheduler.setPopoverOpen(true)
+    }
+
+    // 悬浮 3 秒自动弹下拉：moveIn 启计时、moveOut 作废；触发走既有 toggleCombined（不激活 app）
+    @objc func mouseEntered(with event: NSEvent) {
+        guard let name = event.trackingArea?.userInfo?[Self.hoverItemKey] as? String else { return }
+        guard combinedPopover?.isShown != true || combinedItemName != name else { return } // 该项已弹不重复弹
+        hoverItemName = name
+        hoverTimer?.invalidate()
+        hoverTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+            self?.showPopoverAfterHover()
+        }
+    }
+
+    @objc func mouseExited(with event: NSEvent) {
+        guard let name = event.trackingArea?.userInfo?[Self.hoverItemKey] as? String,
+              hoverItemName == name else { return }
+        cancelHover()
+    }
+
+    private func showPopoverAfterHover() {
+        hoverTimer = nil
+        guard let name = hoverItemName,
+              combinedPopover?.isShown != true || combinedItemName != name,
+              let button = statusItems[name]?.button, let window = button.window else { return }
+        let location = button.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
+        guard button.visibleRect.contains(location) else { cancelHover(); return }
+        togglePopover(button)
+    }
+
+    private func cancelHover() {
+        hoverTimer?.invalidate()
+        hoverTimer = nil
+        hoverItemName = nil
     }
 
     // 子卡片：无边框子窗口挂在合并下拉窗口上，顶边与展开分区顶边对齐（CombinedCard.flyoutFrame）

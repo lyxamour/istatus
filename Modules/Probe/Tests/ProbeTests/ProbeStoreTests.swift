@@ -78,6 +78,51 @@ final class ProbeStoreTests: XCTestCase {
         XCTAssertEqual(settings.menuBarConfig.probeTargets.count, 3)
     }
 
+    func testManualProbeOnlyRunsRequestedTargets() {
+        let runner = FakeRunner()
+        let store = ProbeStore(run: runner.run)
+        let first = target(port: 1)
+        let second = target(port: 2)
+        store.reload(targets: [first, second])
+        waitResults(store, count: 2)
+        store.probeImmediately(targets: [first])
+        waitResults(store, count: 1)
+        XCTAssertEqual(runner.calls(port: 1), 2)
+        XCTAssertEqual(runner.calls(port: 2), 1)
+    }
+
+    func testManualProbeCoalescesWhileTargetIsRunning() {
+        let started = expectation(description: "first probe started")
+        let finished = expectation(description: "both probes finished")
+        finished.expectedFulfillmentCount = 2
+        let gate = DispatchSemaphore(value: 0)
+        let lock = NSLock()
+        var calls = 0
+        var active = 0
+        var peak = 0
+        let store = ProbeStore(run: { _ in
+            lock.lock()
+            calls += 1
+            let call = calls
+            active += 1
+            peak = max(peak, active)
+            lock.unlock()
+            if call == 1 { started.fulfill(); gate.wait() }
+            lock.lock(); active -= 1; lock.unlock()
+            return .reply(latencyMs: 1)
+        })
+        let selected = target(port: 1)
+        store.onChange = { finished.fulfill() }
+        store.reload(targets: [selected])
+        wait(for: [started], timeout: 5)
+        store.probeImmediately(targets: [selected])
+        store.probeImmediately(targets: [selected])
+        gate.signal()
+        wait(for: [finished], timeout: 5)
+        XCTAssertEqual(calls, 2)
+        XCTAssertEqual(peak, 1)
+    }
+
     func testRemovingOrEditingBlockStopsItsProbing() {
         var config = MenuBarConfig(items: [])
         let item = config.addItem(metric: .cpuUsage)

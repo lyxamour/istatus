@@ -225,7 +225,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         switch module {
         case .cpu: scheduler.register(.throughput, key: "cpu") { Shared.cpuStore.update() }
         case .ram: scheduler.register(.capacity, key: "ram") { Shared.ramStore.update() }
-        case .net: scheduler.register(.throughput, key: "net") { Shared.netStore.update() }
+        case .net: scheduler.register(.network, key: "net") { Shared.netStore.update() }
         case .load: scheduler.register(.capacity, key: "load") { Shared.loadStore.update() }
         case .disk:
             scheduler.register(.throughput, key: "disk") { Shared.diskStore.updateIO() }
@@ -238,6 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     private func applySettings() {
         let settings = AppSettings.shared
+        scheduler.networkInterval = settings.networkInterval
         scheduler.setRateOverride(settings.rateOverride)
         scheduler.setSamplingIntervals(
             normal: settings.normalInterval,
@@ -398,6 +399,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
         combinedItemName = item
         // 每次打开子卡片收起；先按不滚动排版量自然高度，超出屏幕可见高度才改为分区滚动 + 固定高度
+        combinedModel.itemID = menuItem.id
         combinedModel.card = CombinedCard(entries: menuItem.dropdown)
         let natural = NSHostingController(rootView: CombinedPanel(model: combinedModel)).view.fittingSize.height
         let limit = CombinedCard.maxHeight(visibleScreenHeight: Double(sender.window?.screen?.visibleFrame.height ?? .greatestFiniteMagnitude))
@@ -565,7 +567,12 @@ struct PanelFooter: View {
         HStack {
             Text(monitor.hint)
             Spacer()
-            if kebab { PanelKebab() } else { Text("曲线 \(curveWindowLabel(curveWindow))") }
+            if kebab { PanelKebab() } else {
+                Text("曲线 \(curveWindowLabel(curveWindow))")
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Theme.secondary.opacity(0.12), in: Capsule())
+            }
         }
         .font(.system(size: PanelMetrics.headerFontSize).monospacedDigit())
         .foregroundStyle(Theme.secondary)
@@ -617,20 +624,27 @@ struct PanelBlock<Content: View>: View {
             .padding(.vertical, PanelMetrics.blockPaddingVertical)
             .padding(.horizontal, PanelMetrics.blockPaddingHorizontal)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius).fill(Theme.block))
+            .background {
+                RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius)
+                    .fill(Theme.block.opacity(0.76))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius)
+                            .strokeBorder(Theme.line, lineWidth: PanelMetrics.blockStroke)
+                    }
+            }
     }
 }
 
 // 区块头（稿 `.bh`）：[⋮] 标题 12px 加字距 … 右侧内容。
 func blockHeader<Right: View>(_ title: String, kebab: Bool = false, @ViewBuilder right: () -> Right) -> some View {
     HStack(spacing: 6) {
-        if kebab { PanelKebab().padding(.leading, -5) }
         Text(title)
             .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
             .tracking(PanelMetrics.headerTracking)
             .foregroundStyle(Theme.secondary)
         Spacer()
         right()
+        if kebab { PanelKebab() }
     }
     .frame(minHeight: 20)
 }
@@ -650,14 +664,29 @@ func bigNumber(_ text: String, _ color: Color) -> some View {
 // 正文行（稿 `.r`）：13px 标签 … 右对齐值。
 func panelRow(_ label: String, _ value: String, valueColor: Color? = nil) -> some View {
     HStack {
-        Text(label).foregroundStyle(Theme.text)
-        Spacer()
-        Text(value).foregroundStyle(valueColor ?? Theme.text)
+        Text(label).foregroundStyle(Theme.text).lineLimit(1).help(label)
+        Spacer(minLength: 2)
+        Text(value).foregroundStyle(valueColor ?? Theme.text).lineLimit(1).help(value)
     }
     .font(.system(size: PanelMetrics.rowFontSize).monospacedDigit())
 }
 
-// 每项一个 popover：卡片 300 宽、内边距 8，区块纵向间距 8，底行档位 + 曲线窗口。
+func panelEmptyState(_ title: String, detail: String) -> some View {
+    VStack(spacing: 6) {
+        Text(title).font(.system(size: PanelMetrics.rowFontSize, weight: .medium)).foregroundStyle(Theme.text)
+        Text(detail).font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
+        Button("打开设置") { SettingsWindowOpener.open() }
+            .buttonStyle(.borderless)
+            .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
+            .padding(.horizontal, 9)
+            .padding(.vertical, 4)
+            .background(Theme.secondary.opacity(0.12), in: Capsule())
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, 8)
+}
+
+// 每项一个 popover：区块纵向排列，底行显示档位和曲线窗口。
 struct PopoverRoot: View {
     @ObservedObject private var themeMgr = ThemeManager.shared
     let module: AppSettings.Module
@@ -704,7 +733,7 @@ extension View {
     // 卡片外壳：300 宽、内边距 8、系统 popover 材质（R62）；浅色面板外圈 18% 黑（q3：单独、合并都用）
     func cardChrome(isLight: Bool) -> some View {
         padding(PanelMetrics.cardPadding)
-            .frame(width: PanelMetrics.cardWidth, alignment: .topLeading)
+            .frame(width: CombinedPanel.width, alignment: .topLeading)
             .background(PopoverMaterial())
             .overlay {
                 if isLight {
@@ -717,6 +746,7 @@ extension View {
 
 // 合并下拉状态源：分区 / 展开状态在 IstatusCore.CombinedCard，展开变化时通知 AppDelegate 摆放子卡片。
 final class CombinedCardModel: ObservableObject {
+    var itemID: UUID?
     @Published var card = CombinedCard() {
         didSet { if card.expanded != oldValue.expanded { onChange?() } }
     }
@@ -736,6 +766,11 @@ private struct SectionTopsKey: PreferenceKey {
 // 点分区标题在右侧展开所属模块完整卡片。内容超出屏幕可见高度时（maxHeight 非 nil）分区区域滚动。底行档位 + ⋮。
 struct CombinedPanel: View {
     private static let space = "combined.card"
+    static let width: CGFloat = 380
+    static func entryWidth(_ row: [DropdownEntry]) -> CGFloat {
+        let content = width - 2 * PanelMetrics.cardPadding
+        return row.count == 2 || row.first?.columns == 1 ? (content - PanelMetrics.blockSpacing) / 2 : content
+    }
     @ObservedObject private var themeMgr = ThemeManager.shared
     @ObservedObject var model: CombinedCardModel
     var maxHeight: Double? = nil
@@ -747,6 +782,7 @@ struct CombinedPanel: View {
     @ObservedObject private var gpu = Shared.gpuStore
     @ObservedObject private var probe = Shared.probeStore
     @AppStorage("popover.curveWindow") private var curveWindow = 60
+    @State private var editingProbe: UUID?
 
     var body: some View {
         VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
@@ -771,24 +807,32 @@ struct CombinedPanel: View {
             if model.card.entries.isEmpty {
                 // 空 dropdown 仍弹出下拉：点击有反馈，底行 ⋮（设置 / 退出）照常可用
                 PanelBlock {
-                    Text("此菜单栏项的下拉没有内容，在设置（⌘,）中添加。").foregroundStyle(Theme.secondary)
+                    panelEmptyState("此菜单栏项的下拉没有内容", detail: "在设置中添加下拉内容。")
                 }
             }
             // R62 D2 两列网格：相邻半宽条目并排一行，落单半宽 / 整宽条目占满一行（CombinedCard.rows）
             ForEach(Array(model.card.rows.enumerated()), id: \.offset) { _, row in
                 HStack(alignment: .top, spacing: PanelMetrics.blockSpacing) {
                     ForEach(row) { entry in
-                        PanelBlock {
-                            header(entry)
-                            summary(entry)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                        entryBlock(entry)
+                        .frame(width: Self.entryWidth(row), alignment: .leading)
+                        .clipped()
                         .background(GeometryReader { proxy in
                             Color.clear.preference(key: SectionTopsKey.self, value: [entry.id: proxy.frame(in: .named(Self.space)).minY])
                         })
                     }
                 }
             }
+        }
+    }
+
+    func entryBlock(_ entry: DropdownEntry) -> some View {
+        PanelBlock {
+            header(entry)
+            if entry.section == .first(of: entry.section.module) {
+                headline(entry)
+            }
+            summary(entry)
         }
     }
 
@@ -818,10 +862,59 @@ struct CombinedPanel: View {
             .help("打开\(section.module.displayName)完整卡片")
             .accessibilityLabel(section.title)
             .accessibilityIdentifier("combined.section.\(section.rawValue)")
-            Spacer()
-            if section == .first(of: section.module) { headline(entry) }
+            Spacer(minLength: 2)
+            if section == .probeList {
+                Menu {
+                    Button("配置目标…") { editingProbe = entry.id }
+                    Button("立即拨测") { probe.probeImmediately(targets: entry.probeTargets) }
+                        .disabled(entry.probeTargets.isEmpty)
+                } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("拨测操作").accessibilityLabel("拨测操作")
+                .popover(isPresented: Binding(get: { editingProbe == entry.id }, set: { if !$0 { editingProbe = nil } })) {
+                    probeEditor(entry.id)
+                }
+            } else if entry.form.needsHistory && !section.forms.isEmpty {
+                Menu {
+                    Picker("曲线窗口", selection: Binding(
+                        get: { entry.curveWindow ?? 0 },
+                        set: { value in updateEntry(entry.id) { $0.curveWindow = value == 0 ? nil : value } }
+                    )) {
+                        Text("跟随全局（\(curveWindowLabel(curveWindow))）").tag(0)
+                        Text("60 秒").tag(60)
+                        Text("5 分钟").tag(300)
+                    }
+                } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("曲线窗口").accessibilityLabel("曲线窗口")
+            }
         }
         .frame(minHeight: 20)
+    }
+
+    private func updateEntry(_ id: UUID, _ change: (inout DropdownEntry) -> Void) {
+        guard let itemID = model.itemID else { return }
+        var config = AppSettings.shared.menuBarConfig
+        config.updateEntry(id: id, in: itemID, change)
+        guard let entries = config.items.first(where: { $0.id == itemID })?.dropdown else { return }
+        model.card.setEntries(entries)
+        AppSettings.shared.menuBarConfig = config
+    }
+
+    @ViewBuilder
+    private func probeEditor(_ id: UUID) -> some View {
+        if let entry = model.card.entries.first(where: { $0.id == id }) {
+            EntryEditor(entry: entry, update: { change in updateEntry(id, change) }, remove: {
+                guard let itemID = model.itemID else { return }
+                var config = AppSettings.shared.menuBarConfig
+                config.removeEntry(id: id, from: itemID)
+                if let entries = config.items.first(where: { $0.id == itemID })?.dropdown {
+                    model.card.setEntries(entries)
+                }
+                AppSettings.shared.menuBarConfig = config
+                editingProbe = nil
+            })
+        }
     }
 
     @ViewBuilder
@@ -909,15 +1002,25 @@ struct CombinedPanel: View {
                 let status = probeStatus(target)
                 HStack(spacing: 6) {
                     Circle().fill(probeColor(status)).frame(width: 8, height: 8)
-                    Text("\(target.proto.displayName) \(target.displayAddress)").lineLimit(1).truncationMode(.tail)
+                    Text("\(target.proto.displayName) \(target.displayAddress)")
+                        .lineLimit(1).truncationMode(.tail)
+                        .help(target.displayAddress)
+                        .accessibilityLabel("\(target.proto.displayName) \(target.displayAddress)")
                     Spacer()
-                    Text(probeText(status)).foregroundStyle(probeColor(status))
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(probeText(status)).foregroundStyle(probeColor(status))
+                        if let rate = probe.samples?.successRate(targetID: target.id) {
+                            Text(String(format: "%.1f%%", rate * 100))
+                                .font(.system(size: PanelMetrics.headerFontSize))
+                                .foregroundStyle(Theme.secondary)
+                        }
+                    }
                 }
                 .font(.system(size: PanelMetrics.rowFontSize).monospacedDigit())
                 .foregroundStyle(Theme.text)
             }
             if entry.probeTargets.isEmpty {
-                Text("此拨测条目没有目标，在设置中添加。").font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
+                panelEmptyState("没有拨测目标", detail: "在设置中添加目标，查看连接状态。")
             }
         case .clockTime:
             ClockEntryRow(entry: entry)
@@ -966,9 +1069,10 @@ struct CombinedPanel: View {
     private func bigValue(_ number: String, _ unit: String? = nil, _ color: Color? = nil) -> some View {
         (Text(number).foregroundColor(color ?? Theme.text)
             + Text(unit ?? "").font(.system(size: PanelMetrics.headerFontSize)).foregroundColor(Theme.secondary))
-            .font(.system(size: 17, weight: .light).monospacedDigit())
-            .tracking(-0.17)
+            .font(.system(size: 24, weight: .light).monospacedDigit())
+            .tracking(-0.24)
             .lineLimit(1)
+            .minimumScaleFactor(0.7)
     }
 }
 
@@ -980,13 +1084,24 @@ struct ClockEntryRow: View {
         TimelineView(.periodic(from: .clockEpoch, by: 1)) { context in
             HStack {
                 if !entry.label.isEmpty {
-                    Text(entry.label).font(.system(size: PanelMetrics.rowFontSize)).foregroundStyle(Theme.secondary).lineLimit(1)
+                    Text(entry.label)
+                        .font(.system(size: PanelMetrics.rowFontSize))
+                        .foregroundStyle(Theme.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .help(entry.label)
+                        .accessibilityLabel(entry.label)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Spacer(minLength: 0)
                 }
-                Spacer(minLength: 8)
                 Text((entry.clock ?? ClockSettings()).text(at: context.date))
                     .font(.system(size: 17, weight: .light).monospacedDigit())
                     .foregroundStyle(Theme.text)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    .help((entry.clock ?? ClockSettings()).text(at: context.date))
+                    .layoutPriority(1)
                     .accessibilityIdentifier("entry.clock.text")
             }
         }
@@ -1199,18 +1314,23 @@ struct ProbePanel: View {
     // 列出全部拨测展示块的目标（去重后，即正在探测的集合，#49）
     var body: some View {
         PanelBlock {
-            blockHeader("拨测", kebab: true) {
+            blockHeader("拨测") {
                 Text("\(store.targets.count) 个目标")
                     .font(.system(size: PanelMetrics.headerFontSize))
                     .foregroundStyle(Theme.secondary)
+                Menu {
+                    Button("在设置中配置目标…") { SettingsWindowOpener.open() }
+                    Button("立即拨测") { store.probeImmediately(targets: store.targets) }
+                        .disabled(store.targets.isEmpty)
+                } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                .help("拨测操作").accessibilityLabel("拨测操作")
             }
             ForEach(store.targets) { target in
                 probeRow(target)
             }
             if store.targets.isEmpty {
-                Text("无拨测目标，在设置（⌘,）中添加拨测展示块。")
-                    .font(.system(size: PanelMetrics.headerFontSize))
-                    .foregroundStyle(Theme.secondary)
+                panelEmptyState("没有拨测目标", detail: "在设置中添加拨测展示块。")
             }
         }
     }
@@ -1224,6 +1344,8 @@ struct ProbePanel: View {
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .truncationMode(.tail)
+                .help(target.displayAddress)
+                .accessibilityLabel("\(target.proto.displayName) \(target.displayAddress)")
             Spacer()
             Text(probeText(status, rate: rate))
                 .foregroundStyle(probeColor(status))
@@ -1399,12 +1521,14 @@ struct CPUPanel: View {
                         fillFirst: true,
                         domain: 0...100
                     )
+                    if let sample = store.sample {
+                        Divider().overlay(Theme.line)
+                        blockHeader("每核使用率")
+                        coreBars(sample)
+                    }
                 } else {
                     Text("采样中…").foregroundStyle(Theme.secondary)
                 }
-            }
-            if let sample = store.sample {
-                PanelBlock { coreBars(sample) }
             }
         }
     }
@@ -1468,26 +1592,26 @@ struct RAMPanel: View {
                         bigNumber("\(gb(sample.usage.used)) GB", usageTint(ratio(sample)).color)
                     }
                 }
-                if store.sample == nil {
-                    Text("采样中…").foregroundStyle(Theme.secondary)
-                }
-            }
-            if let sample = store.sample {
-                let total = MemoryUsage.gigabytes(sample.totalBytes)
-                PanelBlock {
-                    panelRow("应用内存", "\(gb(sample.usage.application)) GB")
-                    panelRow("联动内存", "\(gb(sample.usage.wired)) GB")
-                    panelRow("已压缩", "\(gb(sample.usage.compressed)) GB")
-                    panelRow("总内存", "\(String(format: "%.0f", total)) GB")
-                }
-                PanelBlock {
+                if let sample = store.sample {
+                    let total = MemoryUsage.gigabytes(sample.totalBytes)
+                    HStack(spacing: 12) {
+                        UsageRing(percent: ratio(sample)).frame(width: 44)
+                        VStack(alignment: .leading, spacing: 4) {
+                            panelRow("应用内存", "\(gb(sample.usage.application)) GB")
+                            panelRow("联动内存", "\(gb(sample.usage.wired)) GB")
+                            panelRow("已压缩", "\(gb(sample.usage.compressed)) GB")
+                            panelRow("总内存", "\(String(format: "%.0f", total)) GB")
+                        }
+                    }
                     blockHeader("历史")
                     CurveCanvas(
                         series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, MemoryUsage.gigabytes($0.usedBytes)) }],
                         colors: [Theme.accent],
                         fillFirst: true,
-                        domain: 0...total
+                        domain: 0...max(total, 1)
                     )
+                } else {
+                    Text("采样中…").foregroundStyle(Theme.secondary)
                 }
             }
         }
@@ -1499,7 +1623,7 @@ struct RAMPanel: View {
 
     // 比例 = 已使用 / 总内存
     private func ratio(_ sample: RAMSample) -> Double {
-        MemoryUsage.gigabytes(sample.usage.used) / MemoryUsage.gigabytes(sample.totalBytes) * 100
+        sample.totalBytes > 0 ? Double(sample.usage.used) / Double(sample.totalBytes) * 100 : 0
     }
 }
 
@@ -1541,7 +1665,8 @@ func rateColumn(_ value: String, _ color: Color, _ label: String, valueColor: Co
             .font(.system(size: PanelMetrics.rateNumberFontSize, weight: .light).monospacedDigit())
             .foregroundStyle(valueColor ?? Theme.text)
             .lineLimit(1)
-            .minimumScaleFactor(0.7)
+            // 半宽卡（单列条目）里两列速率各约 80pt：22px 数字需缩到一半才放得下
+            .minimumScaleFactor(0.5)
         HStack(spacing: 5) {
             if legend == .dot {
                 Circle().fill(color).frame(width: 8, height: 8)
@@ -1556,6 +1681,9 @@ func rateColumn(_ value: String, _ color: Color, _ label: String, valueColor: Co
         }
     }
     .frame(maxWidth: .infinity)
+    .padding(.vertical, 6)
+    .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
+    .padding(.horizontal, 2)
 }
 
 struct LoadPanel: View {
@@ -1571,7 +1699,14 @@ struct LoadPanel: View {
                         bigNumber(String(format: "%.2f", sample.averages.load1), usageTint(sample.usagePercent).color)
                     }
                 }
-                if store.sample != nil {
+                if let sample = store.sample {
+                    let tint = usageTint(sample.usagePercent).color
+                    HStack(spacing: 4) {
+                        rateColumn(String(format: "%.2f", sample.averages.load1), tint, "1 分钟")
+                        rateColumn(String(format: "%.2f", sample.averages.load5), tint, "5 分钟")
+                        rateColumn(String(format: "%.2f", sample.averages.load15), tint, "15 分钟")
+                    }
+                    panelRow("\(sample.cores) 核 · 比例", "\(Int(sample.usagePercent.rounded()))%", valueColor: tint)
                     CurveCanvas(
                         series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.load1) }],
                         colors: [Theme.accent],
@@ -1579,15 +1714,6 @@ struct LoadPanel: View {
                     )
                 } else {
                     Text("采样中…").foregroundStyle(Theme.secondary)
-                }
-            }
-            if let sample = store.sample {
-                let tint = usageTint(sample.usagePercent).color
-                PanelBlock {
-                    panelRow("1 分钟", String(format: "%.2f", sample.averages.load1), valueColor: tint)
-                    panelRow("5 分钟", String(format: "%.2f", sample.averages.load5), valueColor: tint)
-                    panelRow("15 分钟", String(format: "%.2f", sample.averages.load15), valueColor: tint)
-                    panelRow("\(sample.cores) 核 · 比例", "\(Int(sample.usagePercent.rounded()))%", valueColor: tint)
                 }
             }
         }

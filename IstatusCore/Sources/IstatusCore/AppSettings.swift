@@ -97,6 +97,7 @@ public final class AppSettings {
             latencyWarning: latency.0, latencyCritical: latency.1)
     }
     public var normalInterval: Int { positive("sampling.normal", fallback: 5) }
+    public var networkInterval: Int { positive("sampling.network", fallback: 3) }
     public var idleACInterval: Int { positive("sampling.idleAC", fallback: 15) }
     public var idleBatteryInterval: Int { positive("sampling.idleBattery", fallback: 30) }
     public var idleThreshold: Int { positive("sampling.idleThreshold", fallback: 300) }

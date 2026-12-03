@@ -19,6 +19,8 @@ public final class ProbeStore: ObservableObject {
     /// 当前调度中的目标（去重后，保留首次出现的那个，按传入顺序）。
     public private(set) var targets: [ProbeTarget] = []
     private var timers: [ProbeTarget: DispatchSourceTimer] = [:]
+    private var inFlight = Set<ProbeTarget>()
+    private var pending = Set<ProbeTarget>()
     // reload 递增：旧探测链回主线程时 generation 不匹配即丢弃，不会重排
     private var generation = 0
     private let run: (ProbeTarget) -> ProbeOutcome
@@ -46,6 +48,8 @@ public final class ProbeStore: ObservableObject {
         generation += 1
         timers.values.forEach { $0.cancel() }
         timers.removeAll()
+        inFlight.removeAll()
+        pending.removeAll()
         results = results.filter { seen.contains($0.key) }
         latencyHistory = latencyHistory.filter { seen.contains($0.key) }
         self.targets = next
@@ -54,7 +58,22 @@ public final class ProbeStore: ObservableObject {
         }
     }
 
+    /// 仅重测指定的已调度目标；正在运行的目标在本次结束后重测一次。
+    public func probeImmediately(targets requested: [ProbeTarget]) {
+        let endpoints = Set(requested.map(\.endpoint))
+        for target in targets where endpoints.contains(target.endpoint) {
+            guard target.proto == .http ? !(target.url ?? "").isEmpty : !target.host.isEmpty else { continue }
+            if inFlight.contains(target.endpoint) {
+                pending.insert(target.endpoint)
+            } else {
+                timers.removeValue(forKey: target.endpoint)?.cancel()
+                probeNow(target)
+            }
+        }
+    }
+
     private func probeNow(_ target: ProbeTarget) {
+        inFlight.insert(target.endpoint)
         let generation = self.generation
         let run = self.run
         DispatchQueue(label: "istatus.probe.\(target.id.uuidString)").async { [weak self] in
@@ -75,6 +94,12 @@ public final class ProbeStore: ObservableObject {
             samples?.record(targetID: target.id, success: false)
         }
         onChange?()
+        guard generation == self.generation else { return }
+        inFlight.remove(target.endpoint)
+        if pending.remove(target.endpoint) != nil {
+            probeNow(target)
+            return
+        }
         let timer = DispatchSource.makeTimerSource(queue: .main)
         timer.schedule(deadline: .now() + TimeInterval(target.intervalSeconds))
         timer.setEventHandler { [weak self] in self?.probeNow(target) }

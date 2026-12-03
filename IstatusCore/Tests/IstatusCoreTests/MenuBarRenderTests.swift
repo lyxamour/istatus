@@ -89,7 +89,7 @@ final class MenuBarRenderTests: XCTestCase {
         let model = MenuBarRender.model(for: block, reading: cpuReading)
 
         XCTAssertEqual(model.snapshot, TraySnapshot(top: [TraySnapshot.TextPart("处理器", role: .dim)],
-                                                    bottom: [TraySnapshot.TextPart("\u{2007}42"), TraySnapshot.TextPart("%", unit: true)],
+                                                    bottom: [TraySnapshot.TextPart("42"), TraySnapshot.TextPart("%", unit: true)],
                                                     spark: .hidden))
         XCTAssertEqual(model.colorHex, 0xFF8800)
         XCTAssertEqual(model.fontSize, 13)
@@ -111,7 +111,7 @@ final class MenuBarRenderTests: XCTestCase {
         XCTAssertEqual(spark(.netBoth, .sparkline, net), .dual(up: [1 / top, 2 / top], down: [3 / top, 4 / top]))
         XCTAssertEqual(spark(.cpuUsage, .bar, cpuReading), .bar(fraction: 0.42))
         XCTAssertEqual(spark(.diskUsage, .icon, cpuReading), .icon(symbol: "internaldrive"))
-        XCTAssertEqual(spark(.probeRTT, .text, probe), .probe(status: 1, text: "\u{2007}12ms"))
+        XCTAssertEqual(spark(.probeRTT, .text, probe), .probe(status: 1, text: "12ms"))
     }
 
     // R50：拨测曲线形式 = 延迟曲线在左 + 读数旁仍带状态点；延迟按窗口峰值 ×1.15 折成占比
@@ -119,9 +119,9 @@ final class MenuBarRenderTests: XCTestCase {
         let probe = MetricReading(parts: [TraySnapshot.TextPart("36ms")], series: [30, 41, 36], probeStatus: 2)
         let result = spark(.probeRTT, .sparkline, probe)
         let top = 41 * MenuBarRender.headroom
-        XCTAssertEqual(result, .probeLine([30 / top, 41 / top, 36 / top], status: 2, text: "\u{2007}36ms"))
+        XCTAssertEqual(result, .probeLine([30 / top, 41 / top, 36 / top], status: 2, text: "36ms"))
         XCTAssertEqual(result.probeDot?.status, 2)
-        XCTAssertEqual(result.probeDot?.text, "\u{2007}36ms")
+        XCTAssertEqual(result.probeDot?.text, "36ms")
         XCTAssertNil(TraySnapshot.Spark.line([1, 2], style: .area).probeDot)
     }
 
@@ -240,7 +240,7 @@ final class MenuBarLevelColorTests: XCTestCase {
     func testNetRateLevelsPerDirection() {
         let both = MetricReading.netRate(.netBoth, down: 60_000_000, up: 1_000_000, downSeries: [1, 2], upSeries: [3, 4], thresholds: t)
         // R62 q7：菜单栏紧凑单位，箭头与单位为单位样式（不着色），只有数字按档着色
-        XCTAssertEqual(both.parts.map(\.text), ["↓ ", "60", "M", " ", "↑ ", "1.0", "M"])
+        XCTAssertEqual(both.parts.map(\.text), ["↓ ", "60", "MB/s", " ", "↑ ", "1.0", "MB/s"])
         XCTAssertEqual(both.parts.map(\.level), [nil, .high, nil, nil, nil, .low, nil])
         XCTAssertEqual(both.parts.map(\.isUnit), [true, false, true, false, true, false, true])
         XCTAssertEqual(both.series, [3, 4])
@@ -262,15 +262,16 @@ final class MenuBarLevelColorTests: XCTestCase {
         XCTAssertEqual(snapshot.level(.down), .high)
         XCTAssertEqual(snapshot.level(.up), .low)
         XCTAssertEqual(snapshot.level(), .high)
-        XCTAssertEqual(snapshot.top.map(\.text), ["↑ ", "\u{2007}1.0", "M"], "第一行上行，读数按 3 位定宽")
-        XCTAssertEqual(snapshot.bottom.map(\.text), ["↓ ", "\u{2007}60", "M"], "第二行下行，读数按 3 位定宽")
+        XCTAssertEqual(snapshot.top.map(\.text), ["↑ ", "1.0", "MB/s"])
+        XCTAssertEqual(snapshot.bottom.map(\.text), ["↓ ", "60", "MB/s"])
     }
 
-    // R62 q7：紧凑网速——十进制，≥ 10 取整，< 10 一位小数；≥ 999.5K 进位为 M
+    // R62 q7：紧凑网速——十进制，≥ 10 取整，< 10 一位小数；≥ 999.5K 进位为 M、≥ 999.5M 进位为 G，单位为速度（KB/s / MB/s / GB/s）
     func testCompactRate() {
         let cases: [(Double, String, String)] = [
-            (0, "0.0", "K"), (512, "0.5", "K"), (9_940, "9.9", "K"), (9_960, "10", "K"), (120_000, "120", "K"),
-            (999_400, "999", "K"), (999_500, "1.0", "M"), (2_400_000, "2.4", "M"), (62_000_000, "62", "M"), (-5, "0.0", "K"),
+            (0, "0.0", "KB/s"), (512, "0.5", "KB/s"), (9_940, "9.9", "KB/s"), (9_960, "10", "KB/s"), (120_000, "120", "KB/s"),
+            (999_400, "999", "KB/s"), (999_500, "1.0", "MB/s"), (2_400_000, "2.4", "MB/s"), (62_000_000, "62", "MB/s"),
+            (999_500_000, "1.0", "GB/s"), (2_400_000_000, "2.4", "GB/s"), (-5, "0.0", "KB/s"),
         ]
         for (bytes, number, unit) in cases {
             let rate = compactRate(bytes)
@@ -301,6 +302,23 @@ final class MenuBarLevelColorTests: XCTestCase {
         let model = MenuBarRender.model(for: block, reading: .percent(5, series: [], thresholds: t)).snapshot
         XCTAssertEqual(model.bottom.map(\.text), ["\u{2007}\u{2007}5", "%"])
         XCTAssertEqual(model.top, [], "R62 图标形式：字形代替文案")
+    }
+
+    func testLeadingTwoLineMovesPaddingAfterUnit() {
+        var block = DisplayBlock(metric: .memUsage)
+        let reading = MetricReading.percent(5, series: [], thresholds: t)
+        let leading = MenuBarRender.model(for: block, reading: reading).snapshot
+        XCTAssertEqual(leading.bottom.map(\.text), ["5", "%"])
+        block.width = 80
+        XCTAssertEqual(MenuBarRender.model(for: block, reading: reading).snapshot.bottom.map(\.text), ["5", "%", "\u{2007}\u{2007}"])
+        block.width = 0
+        for alignment in [BlockAlignment.center, .trailing] {
+            block.alignment = alignment
+            XCTAssertEqual(MenuBarRender.model(for: block, reading: reading).snapshot.bottom.map(\.text), ["\u{2007}\u{2007}5", "%"])
+        }
+        block.alignment = .leading
+        block.lines = .one
+        XCTAssertEqual(MenuBarRender.model(for: block, reading: reading).snapshot.bottom.map(\.text), ["\u{2007}\u{2007}5", "%"])
     }
 
     // 拨测：失败恒红、超时恒黄；正常按延迟判档（黄 ≥ 100 ms，红 ≥ 300 ms）；无读数无档（灰）

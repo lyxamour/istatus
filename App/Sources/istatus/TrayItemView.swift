@@ -24,7 +24,6 @@ final class TrayItemView: NSView {
     private static let inlineGap: CGFloat = 3
     private static let sparkHeight: CGFloat = 18
     private static let sparkGap: CGFloat = 4
-    private var valueFont: NSFont { NSFont.monospacedDigitSystemFont(ofSize: fontSize, weight: .semibold) }
 
     func apply(_ snap: TraySnapshot) {
         snapshot = snap
@@ -37,8 +36,7 @@ final class TrayItemView: NSView {
         guard let snap = snapshot else { return 40 }
         if graphicOnly { return sparkWidth(snap.spark) }
         let top = attributed(snap.top).size().width
-        var bottom = attributed(snap.bottom).size().width
-        if snap.spark.probeDot != nil { bottom += 8 } // 状态点直径 5 + 间距 3
+        let bottom = attributed(snap.bottom).size().width
         let textWidth = lines == .one ? top + (top > 0 ? Self.inlineGap : 0) + bottom : max(top, bottom)
         let spark = sparkWidth(snap.spark)
         let gap: CGFloat = spark > 0 ? Self.sparkGap : 0
@@ -67,8 +65,7 @@ final class TrayItemView: NSView {
         let top = attributed(snap.top)
         let bottom = attributed(snap.bottom)
         let w1 = top.size().width
-        var w2 = bottom.size().width
-        if snap.spark.probeDot != nil { w2 += 8 }
+        let w2 = bottom.size().width
         let h1 = top.size().height
         let h2 = bottom.size().height
         let x1, x2, y1, y2: CGFloat
@@ -87,8 +84,10 @@ final class TrayItemView: NSView {
             x1 = x + (textWidth - w1) * factor
             x2 = x + (textWidth - w2) * factor
         }
-        if let (status, text) = snap.spark.probeDot {
-            drawProbe(status: status, text: text, in: NSRect(x: x2, y: y2, width: bounds.width - x2, height: h2))
+        if snap.spark.probeDot != nil {
+            let colored = NSMutableAttributedString(attributedString: bottom)
+            colored.addAttribute(.foregroundColor, value: readable(graphicColor(snap.level(), fallback: \.gray)), range: NSRange(location: 0, length: colored.length))
+            colored.draw(at: NSPoint(x: x2, y: y2))
         } else {
             bottom.draw(at: NSPoint(x: x2, y: y2))
         }
@@ -96,6 +95,13 @@ final class TrayItemView: NSView {
     }
 
     // MARK: - 文字
+
+    // 两行块两行都是读数行（首段均非弱化文案）时，读数字号降 2pt，总行高与其他两行块一致（拨测、时钟等含弱化行的块不变）
+    private var twoLineReadingSize: CGFloat {
+        guard let snap = snapshot, !snap.top.isEmpty, !snap.bottom.isEmpty,
+              snap.top.first?.role != .dim, snap.bottom.first?.role != .dim else { return fontSize }
+        return fontSize - 2
+    }
 
     private func attributed(_ parts: [TraySnapshot.TextPart]) -> NSAttributedString {
         let out = NSMutableAttributedString()
@@ -111,7 +117,7 @@ final class TrayItemView: NSView {
                 color = readableLabel(alpha: 0.62)
             default:
                 // 读数按负载档取色（低档让位块色），无档读数用块色，否则系统标签色
-                font = valueFont
+                font = NSFont.monospacedDigitSystemFont(ofSize: twoLineReadingSize, weight: .semibold)
                 color = TrayTint.text(part, block: blockHex, palette: trayPalette).map { readable(hex($0)) } ?? readableLabel(alpha: 1)
             }
             // 行高压到字号（9/11px），两行 + 1px 间距控制在菜单栏 24px 内
@@ -218,7 +224,7 @@ final class TrayItemView: NSView {
         case .ring, .dualRing: return 18
         case .icon: return 16
         case .pins: return 38
-        case .probe: return 0 // 拨测块的点+文字并入文字宽（attributed 不含点，宽度里补点径+间距）
+        case .probe: return 0 // 拨测块只有文字，并入文字宽（attributed 即文字本体）
         case .hidden: return 0
         }
     }
@@ -239,7 +245,7 @@ final class TrayItemView: NSView {
             break
         case .line(let data, let style):
             drawSeries(data, rect: inner, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), style: style)
-        case .probeLine(let data, _, _, let style): // 状态点随读数画在文字旁；序列同延迟档
+        case .probeLine(let data, _, _, let style): // 序列同延迟档
             drawSeries(data, rect: inner, color: readable(graphicColor(level, fallback: \.accent), minimum: 3), style: style)
         case .dual(let up, let down, let style): // 上下行各按本方向的档；方向靠读数里的 ↑ ↓ 区分
             let (upColor, downColor) = dualColors
@@ -270,8 +276,8 @@ final class TrayItemView: NSView {
             drawRing(fraction, in: rect, color: readable(graphicColor(level, fallback: \.foreground), minimum: 3), radius: 7.7, width: 2.6)
         case .pins(let write, let read):
             drawPins(write: write, read: read, in: rect)
-        case .probe(let status, let text):
-            drawProbe(status: status, text: text, in: rect)
+        case .probe:
+            break
         case .icon(let symbol):
             drawIcon(symbol, in: rect)
         }
@@ -449,22 +455,6 @@ final class TrayItemView: NSView {
         pin(read, x: rect.minX + 20, color: trayColor(.down, minimum: 3)) // 主色模式下读针 = 亮度派生变体
     }
 
-    // 拨测块：状态色点 + 延迟文字，同色按延迟档（失败红、超时黄、正常按延迟阈值；无读数灰，同 ProbePanel）
-    private func drawProbe(status: Int, text: String, in rect: NSRect) {
-        let displayColor = graphicColor(snapshot?.level(), fallback: \.gray)
-        let dotR: CGFloat = 2.5
-        let y = rect.midY
-        readable(displayColor, minimum: 3).setFill()
-        NSBezierPath(ovalIn: NSRect(x: rect.minX, y: y - dotR, width: dotR * 2, height: dotR * 2)).fill()
-        let para = NSMutableParagraphStyle()
-        para.minimumLineHeight = fontSize
-        para.maximumLineHeight = fontSize
-        NSAttributedString(string: text, attributes: [
-            .font: valueFont,
-            .foregroundColor: readable(displayColor),
-            .paragraphStyle: para,
-        ]).draw(at: NSPoint(x: rect.minX + dotR * 2 + 3, y: rect.minY))
-    }
 }
 
 private extension NSColor {

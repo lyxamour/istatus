@@ -28,6 +28,25 @@ final class CombinedCardTests: XCTestCase {
         XCTAssertEqual(DropdownSection.allCases.filter(\.isHalfWidth), [.cpuOverview, .gpuOverview, .memOverview, .diskSpace])
     }
 
+    func testExplicitColumnsAndLegacyDecoding() throws {
+        var list = entries([.cpuCores, .netRate, .cpuOverview, .gpuOverview, .probeList])
+        list[0].columns = 1
+        list[1].columns = 1
+        list[2].columns = 2
+        list[4].columns = 1
+        XCTAssertEqual(CombinedCard(entries: list).rows.map { $0.map(\.id) }, [
+            [list[0].id, list[1].id], [list[2].id], [list[3].id, list[4].id],
+        ])
+        let decoded = try JSONDecoder().decode([DropdownEntry].self, from: JSONEncoder().encode(list))
+        XCTAssertEqual(decoded, list)
+        let legacy = """
+        {"id":"\(UUID().uuidString)","section":"\(DropdownSection.cpuOverview.rawValue)"}
+        """
+        let old = try JSONDecoder().decode(DropdownEntry.self, from: Data(legacy.utf8))
+        XCTAssertNil(old.columns)
+        XCTAssertTrue(old.isHalfWidth)
+    }
+
     // R62-3：网络条目接口明细——按上下行合计降序，空闲接口不列，最多 3 个，同速按名称
     func testBusiestInterfaces() {
         let samples: [String: NetRate] = [

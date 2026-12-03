@@ -105,8 +105,8 @@ final class MenuBarFormsTests: XCTestCase {
         XCTAssertEqual(spark(.cpuUsage, .ring, cpu), .ring(fraction: 0.42))
         XCTAssertEqual(spark(.netBoth, .column, net), .dual(up: [1 / netTop, 2 / netTop], down: [3 / netTop, 4 / netTop], style: .columns))
         XCTAssertEqual(spark(.probeRTT, .area, probe),
-                       .probeLine([30 / probeTop, 41 / probeTop, 36 / probeTop], status: 1, text: "\u{2007}36ms", style: .area))
-        XCTAssertEqual(spark(.probeRTT, .column, probe).probeDot?.text, "\u{2007}36ms")
+                       .probeLine([30 / probeTop, 41 / probeTop, 36 / probeTop], status: 1, text: "36ms", style: .area))
+        XCTAssertEqual(spark(.probeRTT, .column, probe).probeDot?.text, "36ms")
     }
 
     // R59：上下行进度条 / 环形——两向最新值按共同刻度（两者窗内较大值）折成占比

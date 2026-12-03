@@ -26,6 +26,17 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(settings.curveWindow, 60)
     }
 
+    func testNetworkIntervalDefaultsAndPersistence() {
+        let settings = makeSettings()
+        XCTAssertEqual(settings.networkInterval, 3)
+        settings.defaults.set(9, forKey: "sampling.normal")
+        let oldSettings = AppSettings(defaults: UserDefaults(suiteName: suiteName)!)
+        XCTAssertEqual(oldSettings.networkInterval, 3)
+        XCTAssertEqual(oldSettings.normalInterval, 9)
+        settings.defaults.set(7, forKey: "sampling.network")
+        XCTAssertEqual(AppSettings(defaults: UserDefaults(suiteName: suiteName)!).networkInterval, 7)
+    }
+
     func testRateOverrideRoundTrip() {
         let settings = makeSettings()
         settings.rateOverride = 5

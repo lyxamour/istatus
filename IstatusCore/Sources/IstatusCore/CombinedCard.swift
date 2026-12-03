@@ -53,12 +53,11 @@ public struct CombinedCard: Equatable {
         visibleScreenHeight - 32
     }
 
-    /// D2 two-column grid rows in stored order: two consecutive half-width entries share a row;
-    /// a half-width entry without a half-width neighbour spans the full row, so the grid never leaves a hole.
+    /// 相邻单列条目并排；自动单列落单时撑满，显式单列落单时保留空位。
     public var rows: [[DropdownEntry]] {
         var rows: [[DropdownEntry]] = []
         for entry in entries {
-            if entry.section.isHalfWidth, let last = rows.last, last.count == 1, last[0].section.isHalfWidth {
+            if entry.isHalfWidth, let last = rows.last, last.count == 1, last[0].isHalfWidth {
                 rows[rows.count - 1].append(entry)
             } else {
                 rows.append([entry])
@@ -66,6 +65,10 @@ public struct CombinedCard: Equatable {
         }
         return rows
     }
+}
+
+extension DropdownEntry {
+    public var isHalfWidth: Bool { columns.map { $0 == 1 } ?? section.isHalfWidth }
 }
 
 extension DropdownSection {

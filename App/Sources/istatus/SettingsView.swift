@@ -127,6 +127,7 @@ extension SettingsPage {
 
 private func pageTitle(_ title: String) -> some View {
     Text(title).font(Fonts.title).tracking(-0.36).frame(minHeight: 28)
+        .accessibilityAddTraits(.isHeader)
 }
 
 private func groupLabel(_ title: String, hint: String? = nil) -> some View {
@@ -134,6 +135,7 @@ private func groupLabel(_ title: String, hint: String? = nil) -> some View {
         Text(title).font(Fonts.group)
         if let hint { Text(hint).font(Fonts.control).foregroundStyle(Palette.sub) }
     }
+    .accessibilityAddTraits(.isHeader)
 }
 
 private func note(_ text: String, onMid: Bool = false) -> some View {
@@ -479,6 +481,7 @@ struct SchedulePage: View {
     @AppStorage("sampling.rateOverride") private var rateOverride = ""
     @AppStorage("popover.curveWindow") private var curveWindow = 60
     @AppStorage("sampling.normal") private var normalInterval = 5
+    @AppStorage("sampling.network") private var networkInterval = 3
     @AppStorage("sampling.idleAC") private var idleAC = 15
     @AppStorage("sampling.idleBattery") private var idleBattery = 30
     @AppStorage("sampling.idleThreshold") private var idleThreshold = 300
@@ -496,16 +499,15 @@ struct SchedulePage: View {
                             .accessibilityLabel("采样倍率")
                     }
                     NumberBar(label: "常规采样间隔", value: $normalInterval, unit: "秒", range: 1...600)
-                    note("自适应时常规、省电或电池使用常规间隔；面板打开期间固定快档 1s/10s。", onMid: true)
+                    NumberBar(label: "网速采样间隔", value: $networkInterval, unit: "秒", range: 1...600)
+                    note("网速独立按设定间隔采样，默认 3 秒。其他模块自适应时常规、省电或电池使用常规间隔；面板打开期间固定快档 1s/10s。", onMid: true)
                 }
                 VStack(alignment: .leading, spacing: Spacing.inGroup) {
                     groupLabel("空闲采样")
                     NumberBar(label: "无输入进入空闲", value: $idleThreshold, unit: "秒", range: 10...86400)
-                    Grid(horizontalSpacing: 16, verticalSpacing: Spacing.inGroup) {
-                        GridRow {
-                            NumberBar(label: "插电采样间隔", value: $idleAC, unit: "秒", range: 1...3600)
-                            NumberBar(label: "电池采样间隔", value: $idleBattery, unit: "秒", range: 1...3600)
-                        }
+                    HStack(spacing: 16) {
+                        NumberBar(label: "插电采样间隔", value: $idleAC, unit: "秒", range: 1...3600)
+                        NumberBar(label: "电池采样间隔", value: $idleBattery, unit: "秒", range: 1...3600)
                     }
                     note("空闲档优先于固定倍率。默认常规 5 秒、插电空闲 15 秒、电池空闲 30 秒，空闲阈值 300 秒。", onMid: true)
                 }

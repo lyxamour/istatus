@@ -170,6 +170,8 @@ public enum CoreStyle: String, Codable, CaseIterable {
 public struct DropdownEntry: Codable, Identifiable, Equatable {
     public var id: UUID
     public var section: DropdownSection
+    /// nil 跟随类型默认布局；1 占一列，2 占两列。
+    public var columns: Int?
     /// 曲线时间窗（秒）；nil = 跟随全局 popover.curveWindow。只对带曲线的种类生效。
     public var curveWindow: Int?
     /// 磁盘容量的卷（挂载路径）；nil = 根卷。
@@ -204,6 +206,8 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(UUID.self, forKey: .id)
         section = try c.decode(DropdownSection.self, forKey: .section)
+        let columns = try? c.decodeIfPresent(Int.self, forKey: .columns)
+        self.columns = columns == 1 || columns == 2 ? columns : nil
         curveWindow = try c.decodeIfPresent(Int.self, forKey: .curveWindow)
         volume = try c.decodeIfPresent(String.self, forKey: .volume)
         interface = try c.decodeIfPresent(String.self, forKey: .interface)

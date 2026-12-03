@@ -34,6 +34,7 @@ final class MenuBarConfigModel: ObservableObject {
 
 struct MenuBarPage: View {
     @StateObject private var model: MenuBarConfigModel
+    @StateObject private var previewCard = CombinedCardModel()
     @State private var selectedItem: UUID?
     @State private var editingBlock: UUID?
     @State private var reorder: Reorder?
@@ -182,13 +183,16 @@ struct MenuBarPage: View {
                 }
                 // 行内容取 MenuBarRender.model（同菜单栏）：文案行弱化，读数逐段按 TrayTint 着色（无色为标签色）；D2 字重 semibold，单位次级色小 3pt
                 let size = CGFloat(block.fontSize)
+                // 同 TrayItemView：两行块两行都是读数行时读数降 2pt，行高与其他两行块一致
+                let readingSize: CGFloat = block.lines == .two && !snapshot.top.isEmpty && !snapshot.bottom.isEmpty
+                    && snapshot.top.first?.role != .dim && snapshot.bottom.first?.role != .dim ? size - 2 : size
                 let line = { (parts: [TraySnapshot.TextPart]) in
                     parts.first?.role == .dim
                         ? Text(parts.map(\.text).joined()).font(.system(size: size - 3, weight: .semibold)).foregroundColor(.secondary)
                         : parts.reduce(Text("")) { text, part in
                             part.isUnit
                                 ? text + Text(part.text).font(.system(size: size - 3, weight: .medium)).foregroundColor(.secondary)
-                                : text + Text(part.text).font(.system(size: size, weight: .semibold).monospacedDigit())
+                                : text + Text(part.text).font(.system(size: readingSize, weight: .semibold).monospacedDigit())
                                     .foregroundColor(TrayTint.text(part, block: block.colorHex, palette: palette)
                                         .map { Color(hexValue: $0) } ?? .primary)
                         }
@@ -201,9 +205,9 @@ struct MenuBarPage: View {
                 } else {
                     VStack(alignment: block.alignment.horizontal, spacing: 0) {
                         if !snapshot.top.isEmpty {
-                            line(snapshot.top).frame(height: snapshot.top.first?.role == .dim ? size - 1 : size + 1)
+                            line(snapshot.top).frame(height: snapshot.top.first?.role == .dim ? size - 1 : readingSize + 1)
                         }
-                        line(snapshot.bottom).frame(height: size + 1)
+                        line(snapshot.bottom).frame(height: readingSize + 1)
                     }
                     .fixedSize()
                 }
@@ -319,10 +323,15 @@ struct MenuBarPage: View {
     private func dropdownEditor(_ item: MenuBarItem, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("菜单栏项 \(index + 1) · 下拉菜单").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
-            // 行距由各行上下 3pt 补齐：空隙也落在行的放置目标里，松手按预览提交
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(shownEntries(item).enumerated()), id: \.element.id) { i, entry in
-                    entryRow(entry, item: item, index: i)
+            VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
+                ForEach(Array(CombinedCard(entries: shownEntries(item)).rows.enumerated()), id: \.offset) { _, row in
+                    HStack(alignment: .top, spacing: PanelMetrics.blockSpacing) {
+                        ForEach(row) { entry in
+                            entryRow(entry, item: item, index: shownEntries(item).firstIndex(where: { $0.id == entry.id }) ?? 0)
+                                .frame(width: CombinedPanel.entryWidth(row), alignment: .leading)
+                                .clipped()
+                        }
+                    }
                 }
                 if item.dropdown.isEmpty {
                     Text("下拉没有内容。点下方 + 添加。").foregroundStyle(.secondary).padding(8)
@@ -351,11 +360,7 @@ struct MenuBarPage: View {
                 .accessibilityIdentifier("menubar.dropdown.add")
                 .padding(.vertical, 3)
             }
-            .padding(6)
-            .frame(width: 300, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10).fill(Color(nsColor: .windowBackgroundColor)))
-            .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1))
-            .shadow(color: .black.opacity(0.25), radius: 8, y: 4)
+            .cardChrome(isLight: ThemeManager.shared.palette.isLight)
             .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: {}, commit: commitReorder))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("下拉菜单")
@@ -369,17 +374,14 @@ struct MenuBarPage: View {
             selectedItem = item.id
             editingEntry = entry.id
         } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                entrySample(entry)
-            }
+            CombinedPanel(model: previewCard).entryBlock(entry)
+            .allowsHitTesting(false)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(8)
-            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(editing ? Color.primary.opacity(0.7) : Color.clear, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius).strokeBorder(editing ? Color.primary.opacity(0.7) : Color.clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .opacity(isDragged(entry.id) ? 0.5 : 1)
-        .padding(.vertical, 3)
         .onDrag {
             startReorder(.entries(ReorderPreview(original: item.dropdown.map(\.id), dragged: entry.id), item: item.id))
             return NSItemProvider(object: entry.id.uuidString as NSString)
@@ -401,34 +403,6 @@ struct MenuBarPage: View {
         .accessibilityLabel(entry.section.title)
         .accessibilityValue(entry.section.forms.isEmpty ? "" : entry.form.title)
         .accessibilityIdentifier("menubar.dropdown.entry.\(index)")
-    }
-
-    /// 条目示例内容（同原型 secBody）：一行示例读数（带条目参数）+ 按条目形式画的主图（EntryGraphic，同菜单栏下拉）/ 每核小柱。
-    @ViewBuilder private func entrySample(_ entry: DropdownEntry) -> some View {
-        if entry.section == .clockTime {
-            ClockEntryRow(entry: entry) // 同菜单栏下拉，实时时间
-        } else {
-            Text(entry.sampleRow).font(.system(size: 12)).lineLimit(1)
-        }
-        if !entry.section.forms.isEmpty {
-            let t = AppSettings.shared.levelThresholds
-            // 网络同下拉：上行、下行各按本方向阈值着色
-            EntryGraphic(form: entry.form, series: entry.section.sampleSeries,
-                         colors: entry.section == .netRate ? [levelTint(t.upload(120_000)), levelTint(t.download(2_400_000))] : [],
-                         domain: entry.section.samplePercent == nil ? nil : 0...100, percent: entry.section.samplePercent)
-        } else if entry.section == .cpuCores, entry.coreStyle == .bars {
-            HStack(spacing: 4) { ForEach([40, 12, 65, 8, 20, 5, 33, 11], id: \.self) { usageBar($0).frame(width: 22) } }
-        }
-    }
-
-    private func usageBar(_ percent: Int) -> some View {
-        GeometryReader { geo in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.secondary.opacity(0.25))
-                Capsule().fill(usageTint(Double(percent)).color).frame(width: geo.size.width * CGFloat(percent) / 100)
-            }
-        }
-        .frame(height: 6)
     }
 
     // MARK: 选中项卡片
@@ -806,6 +780,16 @@ struct EntryEditor: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(entry.section.title).font(.system(size: 13, weight: .semibold))
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
+                GridRow {
+                    rowLabel("宽度")
+                    Picker("宽度", selection: Binding(get: { entry.columns ?? 0 }, set: { value in update { $0.columns = value == 0 ? nil : value } })) {
+                        Text("自动").tag(0)
+                        Text("1 列").tag(1)
+                        Text("2 列").tag(2)
+                    }
+                    .pickerStyle(.segmented).labelsHidden()
+                    .accessibilityIdentifier("menubar.entry.columns")
+                }
                 if !entry.section.forms.isEmpty {
                     GridRow {
                         rowLabel("形式")
@@ -885,9 +869,6 @@ struct EntryEditor: View {
                 }
             }
             if entry.section == .probeList { probeTargets }
-            if entry.section.forms.isEmpty, ![.cpuCores, .probeList, .clockTime].contains(entry.section) {
-                Text("此内容没有可调设置。").font(.system(size: 11)).foregroundStyle(.secondary)
-            }
             HStack {
                 Spacer()
                 Button("移除", role: .destructive, action: remove)

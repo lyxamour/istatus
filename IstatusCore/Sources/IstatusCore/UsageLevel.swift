@@ -95,13 +95,14 @@ public func networkRate(_ bytesPerSecond: Double) -> String {
     return String(format: "%.1f %@/s", bytesPerSecond / (megabytes ? 1_000_000 : 1_000), megabytes ? "MB" : "KB")
 }
 
-/// Compact menu bar rate (decimal): `120K`, `2.4M`, `62M`. Values ≥ 10 are rounded to integers so the width stays stable;
+/// Compact menu bar rate (decimal): `120KB/s`, `2.4MB/s`, `62MB/s`, `1.0GB/s`. Values ≥ 10 are rounded to integers so the width stays stable;
 /// the dropdown keeps the full `networkRate` units.
 public func compactRate(_ bytesPerSecond: Double) -> (number: String, unit: String) {
     let bytes = max(0, bytesPerSecond)
+    let gigabytes = bytes >= 999_500_000 // 999.5M would round to "1000M"; show it as 1.0G instead
     let megabytes = bytes >= 999_500 // 999.5K would round to "1000K"; show it as 1.0M instead
-    let value = bytes / (megabytes ? 1_000_000 : 1_000)
-    return (String(format: value >= 9.95 ? "%.0f" : "%.1f", value), megabytes ? "M" : "K")
+    let value = bytes / (gigabytes ? 1_000_000_000 : megabytes ? 1_000_000 : 1_000)
+    return (String(format: value >= 9.95 ? "%.0f" : "%.1f", value), gigabytes ? "GB/s" : megabytes ? "MB/s" : "KB/s")
 }
 
 extension MetricReading {

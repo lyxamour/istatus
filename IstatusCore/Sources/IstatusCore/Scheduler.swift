@@ -6,8 +6,8 @@ public extension Notification.Name {
 
 public final class Scheduler {
     public enum Bucket: CaseIterable {
-        case throughput, capacity
-        var baseInterval: TimeInterval { self == .throughput ? 1 : 10 }
+        case throughput, capacity, network
+        var baseInterval: TimeInterval { self == .capacity ? 10 : 1 }
     }
     public enum Power { case ac, battery }
 
@@ -26,6 +26,7 @@ public final class Scheduler {
     /// 超过此时长无用户输入 → 后台空闲档。
     public var idleThreshold: TimeInterval = 300
     public var normalInterval = 5
+    public var networkInterval = 3
     public var idleACInterval = 15
     public var idleBatteryInterval = 30
 
@@ -48,7 +49,8 @@ public final class Scheduler {
         return normalInterval
     }
     public func interval(for bucket: Bucket) -> TimeInterval {
-        fast ? bucket.baseInterval : TimeInterval(multiplier)
+        if bucket == .network { return TimeInterval(max(1, networkInterval)) }
+        return fast ? bucket.baseInterval : TimeInterval(multiplier)
     }
     /// 档位提示文案：快档 / 空闲档 / 省电档 / 常规档；固定倍率覆盖时显示 ×N。
     public var tierHint: String {

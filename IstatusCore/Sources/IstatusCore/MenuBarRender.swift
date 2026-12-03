@@ -50,7 +50,10 @@ public enum MenuBarRender {
     public static func model(for block: DisplayBlock, reading: MetricReading?) -> BlockModel {
         let snapshot = reading.map { raw in
             var reading = raw
-            if let digits = templateDigits(block.metric) {
+            // 自动宽度的左对齐双行不预留数字位，避免补位变成块间空白。
+            let compact = block.width == 0 && block.lines == .two && block.alignment == .leading
+                && (block.metric == .netBoth || (!block.label.isEmpty && block.form != .icon))
+            if !compact, let digits = templateDigits(block.metric) {
                 reading.parts = reading.parts.map { part in
                     part.isUnit || part.role == .dim ? part
                         : TraySnapshot.TextPart(fixedWidth(part.text, digits: digits), role: part.role, level: part.level)
@@ -64,7 +67,21 @@ public enum MenuBarRender {
             return TraySnapshot(top: block.label.isEmpty || block.form == .icon ? [] : [TraySnapshot.TextPart(block.label, role: .dim)],
                                 bottom: reading.parts, spark: spark(block, reading))
         } ?? .placeholder(block.label)
-        return BlockModel(snapshot: snapshot, colorHex: block.colorHex, fontSize: CGFloat(block.fontSize),
+        let aligned: TraySnapshot
+        if block.lines == .two && block.alignment == .leading && !snapshot.top.isEmpty && !snapshot.bottom.isEmpty {
+            func movePadding(_ parts: [TraySnapshot.TextPart]) -> [TraySnapshot.TextPart] {
+                guard let first = parts.first else { return parts }
+                let padding = first.text.prefix { $0 == "\u{2007}" }
+                guard !padding.isEmpty else { return parts }
+                let value = TraySnapshot.TextPart(String(first.text.dropFirst(padding.count)), role: first.role, unit: first.isUnit, level: first.level)
+                let trailing = TraySnapshot.TextPart(String(padding), role: first.role, unit: first.isUnit, level: first.level)
+                return [value] + parts.dropFirst() + [trailing]
+            }
+            aligned = TraySnapshot(top: movePadding(snapshot.top), bottom: movePadding(snapshot.bottom), spark: snapshot.spark)
+        } else {
+            aligned = snapshot
+        }
+        return BlockModel(snapshot: aligned, colorHex: block.colorHex, fontSize: CGFloat(block.fontSize),
                           lines: block.lines, alignment: block.alignment)
     }
 

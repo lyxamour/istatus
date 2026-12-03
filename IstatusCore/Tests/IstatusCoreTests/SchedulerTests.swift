@@ -2,6 +2,31 @@ import XCTest
 @testable import IstatusCore
 
 final class SchedulerTests: XCTestCase {
+    func testNetworkIntervalIsIndependent() {
+        let scheduler = Scheduler()
+        var network = 0, throughput = 0
+        scheduler.register(.network, key: "net") { network += 1 }
+        scheduler.register(.throughput) { throughput += 1 }
+        scheduler.tick(at: 0)
+        XCTAssertEqual(scheduler.nextDelay(after: 0), 3)
+        scheduler.tick(at: 3)
+        XCTAssertEqual(network, 1)
+        XCTAssertEqual(throughput, 0)
+        scheduler.networkInterval = 7
+        scheduler.setRateOverride(1)
+        scheduler.setPopoverOpen(true)
+        scheduler.tick(at: 5)
+        XCTAssertEqual(network, 1)
+        XCTAssertEqual(throughput, 1)
+        scheduler.tick(at: 10)
+        XCTAssertEqual(network, 2)
+        scheduler.idleDetector = { 400 }
+        scheduler.setPopoverOpen(false)
+        scheduler.tick(at: 11)
+        XCTAssertEqual(scheduler.interval(for: .network), 7)
+        XCTAssertEqual(scheduler.interval(for: .throughput), 15)
+    }
+
     func testBucketsAndMultipleRegistrations() {
         let scheduler = Scheduler()
         var first = 0, second = 0, capacity = 0

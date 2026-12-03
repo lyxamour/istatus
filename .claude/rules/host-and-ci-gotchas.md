@@ -1,6 +1,6 @@
 # Host and CI gotchas
 
-Facts no config file states. Each one cost a debugging round on 2026-11-30 ~ 12-02.
+Facts no config file states. Each one cost a debugging round on 2026-11-30 ~ 12-03.
 
 ## Host state belongs to the user
 
@@ -19,6 +19,7 @@ xcodebuild test -project istatus.xcodeproj -scheme istatus -configuration Debug 
   CODE_SIGN_IDENTITY=- CODE_SIGNING_ALLOWED=YES -only-testing:istatusUITests/StatusBarUITests
 ```
 
+- Never use `typeText`/`typeKey` in UI tests. Before synthesizing keys, testmanagerd switches the system input source at the TIS level (its binary imports `TISEnableInputSource`/`TISSelectInputSource`; app-side `allowedInputSourceLocales` cannot block it), which triggers the "允许 testmanagerd 启用 微信输入法" authorization prompt. While the prompt is up, its host — a residual System Settings process — activates and takes key focus, so istatus loses key and transient popovers close per standard AppKit behavior (~1 s). This faked a product bug (#206 "popover closes by itself after typing", 5 instrumented rounds on 2026-12-02~03): real keystrokes via `osascript keystroke` go through the user's actual IME, leave the popover open, and disproved it. To feed text into a UI test, pass it through the `launchApp` config seam instead; for manual verification use `osascript keystroke`/CGEvent, which do not switch input sources. The workaround is documented at `App/Tests/istatusUITests/StatusBarUITests.swift::testAddClockBlockWithCountryAndDropdownEntry` and the r206 diagnostic record in `.scratch/`.
 - Check `automationmodetool` first. Since 2026-12-01 this machine reports `This device DOES NOT REQUIRE user authentication to enable Automation Mode.` (user ran `sudo automationmodetool enable-automationmode-without-authentication`), and a background run passed 3/3 with `** TEST SUCCEEDED **`.
 - If it reports `requires user authentication`, a background run fails with EXIT=65 `Timed out while enabling automation mode.`; retrying does not help. Hand the command to the user to run with `!` in the prompt box.
 - The installed `/Applications/istatus.app` shares bundle id `com.istatus.app` with the test build; a running copy skews status-item counts and steals clicks. It relaunches on its own between runs (2026-12-01: quit pid 11386, 40 min later pid 90286 was running and 3 UI tests failed). Check `pgrep -fl /Applications/istatus.app` before **every** UI run, so ask for authorization to quit it before each run and reopen once at the end; a quit-once grant was not enough.
@@ -40,5 +41,6 @@ Popover close bugs (outside click, app switch, close-then-reopen) appear only wh
 
 - `pr-agent.yml` is triggered by `workflow_run`, which always uses the workflow file from the default branch (`master`). Edits to `pr-agent.yml` inside a PR take effect only after merge, so a PR that fixes pr-agent cannot pass its own pr-agent check. Land pr-agent fixes on `master` first. Source: https://docs.github.com/en/actions/writing-workflows/choosing-when-your-workflow-runs/events-that-trigger-workflows#workflow_run
 - PR runs read caches from their own ref and from `master` only; a cache warmed on another branch is invisible.
+- `pr.yml` sets `concurrency` with `cancel-in-progress: true` (group `pr-<PR number || ref>`): a new push to the same PR or `master` cancels the previous run, so an older run showing `cancelled` with real steps completed just means it was superseded, not failed. Judge CI by the run for the latest commit; list runs with `gh run list --limit` and match the head SHA — the `?head_sha=` API filter has been observed to return an empty list for runs that do exist (suspected list lag; 推测, one occurrence 2026-12-03, not reproduced).
 - `build-test` cancelled after ~15 min with 0 steps is a hosted macOS capacity shortage, not a code failure; the run annotation reads `The job was not acquired by Runner of type hosted even after multiple attempts`. Check with `gh run view <id> --json jobs --jq '.jobs[]|{name,conclusion,steps:(.steps|length)}'` (output `{"conclusion":"cancelled","name":"build-test","steps":0}`). Rerun once (596bbc4 passed on attempt 2); if it fails again, report it to the user as unverified rather than looping (2da5df7 failed 3 attempts; user chose to stop).
 - `master` protection requires `build-test` and `pr-agent`. Read the live state before planning a push: `gh api repos/lyxamour/istatus/branches/master/protection --jq '{admins:.enforce_admins.enabled,checks:.required_status_checks.contexts}'`.

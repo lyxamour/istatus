@@ -17,19 +17,19 @@ final class MenuBarRenderTests: XCTestCase {
 
         XCTAssertEqual(plans.map(\.itemID), [first.id, second.id])
         XCTAssertEqual(plans[0].blocks.map(\.blockID), [first.blocks[0].id, first.blocks[1].id])
-        XCTAssertEqual(plans[0].blocks.map(\.x), [0, 82])
+        XCTAssertEqual(plans[0].blocks.map(\.x), [0, 81])
         XCTAssertEqual(plans[0].blocks.map(\.width), [70, 50])
-        XCTAssertEqual(plans[0].length, 132)
+        XCTAssertEqual(plans[0].length, 131)
         XCTAssertEqual(plans[1].length, 40)
     }
 
-    // R62 D2（原 R57 为 5pt）：同一状态项内相邻块内容间距固定 12pt（前块右边距 + 块间距 + 后块左边距），无底色无分隔线；两端边距同单块（左 4、右 10）
-    func testAdjacentBlocksAreTwelvePointsApart() {
+    // R62 D2（原 R57 为 5pt）：同一状态项内相邻块内容间距固定 11pt（前块右边距 + 块间距 + 后块左边距），无底色无分隔线；两端边距同单块（左 4、右 10）
+    func testAdjacentBlocksAreElevenPointsApart() {
         let count = 3
         for i in 0..<(count - 1) {
             let gap = MenuBarRender.padding(index: i, count: count).trailing + MenuBarRender.blockGap
                 + MenuBarRender.padding(index: i + 1, count: count).leading
-            XCTAssertEqual(gap, 12, "块 \(i) 与块 \(i + 1) 的内容间距")
+            XCTAssertEqual(gap, 11, "块 \(i) 与块 \(i + 1) 的内容间距")
         }
         XCTAssertEqual(MenuBarRender.padding(index: 0, count: count).leading, 4)
         XCTAssertEqual(MenuBarRender.padding(index: count - 1, count: count).trailing, 10)

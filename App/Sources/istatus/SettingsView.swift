@@ -473,7 +473,7 @@ private struct SampleCurve: View {
     }
 }
 
-// MARK: - 调度页（整句式：蓝字为可改值）
+// MARK: - 调度页
 
 struct SchedulePage: View {
     @AppStorage("sampling.rateOverride") private var rateOverride = ""
@@ -485,34 +485,45 @@ struct SchedulePage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 14) {
-                pageTitle("调度").padding(.bottom, Spacing.betweenGroups - 14)
-                rule {
-                    Text("按")
-                    token(["自适应", "固定 ×1", "固定 ×5", "固定 ×10"], values: ["", "1", "5", "10"], selection: $rateOverride)
-                    Text("倍率采样（自适应：常规 ×5、省电或电池 ×5、空闲 ×15 / ×30）")
+            VStack(alignment: .leading, spacing: Spacing.betweenGroups) {
+                pageTitle("调度")
+                VStack(alignment: .leading, spacing: Spacing.inGroup) {
+                    groupLabel("采样策略")
+                    InspectorBar {
+                        Text("采样倍率:")
+                        Spacer(minLength: 4)
+                        token(["自适应", "固定 ×1", "固定 ×5", "固定 ×10"], values: ["", "1", "5", "10"], selection: $rateOverride)
+                            .accessibilityLabel("采样倍率")
+                    }
+                    NumberBar(label: "常规采样间隔", value: $normalInterval, unit: "秒", range: 1...600)
+                    note("自适应时常规、省电或电池使用常规间隔；面板打开期间固定快档 1s/10s。", onMid: true)
                 }
-                rule { Text("常规档每"); NumberBox(value: $normalInterval, range: 1...600); Text("秒采样一次") }
-                rule {
-                    Text("插电空闲时每"); NumberBox(value: $idleAC, range: 1...3600)
-                    Text("秒，用电池空闲时每"); NumberBox(value: $idleBattery, range: 1...3600); Text("秒采样一次")
+                VStack(alignment: .leading, spacing: Spacing.inGroup) {
+                    groupLabel("空闲采样")
+                    NumberBar(label: "无输入进入空闲", value: $idleThreshold, unit: "秒", range: 10...86400)
+                    Grid(horizontalSpacing: 16, verticalSpacing: Spacing.inGroup) {
+                        GridRow {
+                            NumberBar(label: "插电采样间隔", value: $idleAC, unit: "秒", range: 1...3600)
+                            NumberBar(label: "电池采样间隔", value: $idleBattery, unit: "秒", range: 1...3600)
+                        }
+                    }
+                    note("空闲档优先于固定倍率。默认常规 5 秒、插电空闲 15 秒、电池空闲 30 秒，空闲阈值 300 秒。", onMid: true)
                 }
-                rule { Text("无输入"); NumberBox(value: $idleThreshold, range: 10...86400, width: 60); Text("秒后进入空闲档") }
-                rule {
-                    Text("面板曲线默认显示最近")
-                    token(["60 秒", "5 分钟"], values: [60, 300], selection: $curveWindow)
+                VStack(alignment: .leading, spacing: Spacing.inGroup) {
+                    groupLabel("面板曲线")
+                    InspectorBar {
+                        Text("显示窗口:")
+                        Spacer(minLength: 4)
+                        token(["60 秒", "5 分钟"], values: [60, 300], selection: $curveWindow)
+                            .accessibilityLabel("面板曲线显示窗口")
+                    }
+                    note("5 分钟窗口的曲线渲染在后续版本提供，当前仍按 60 秒绘制。", onMid: true)
                 }
-                note("默认 5 / 15 / 30 秒、阈值 300 秒；空闲档区分插电与电池。面板打开期间固定快档 1s/10s 不受影响。\n5 分钟窗口的曲线渲染在后续版本提供，当前仍按 60 秒绘制。", onMid: true)
-                    .padding(.top, Spacing.betweenGroups - 14)
             }
             .padding(EdgeInsets(top: 26, leading: 28, bottom: 28, trailing: 28))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .background(Palette.fullBackground)
-    }
-
-    private func rule<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        HStack(spacing: 6) { content() }.font(Fonts.sentence)
     }
 
     private func token<Value: Equatable>(_ titles: [String], values: [Value], selection: Binding<Value>) -> some View {

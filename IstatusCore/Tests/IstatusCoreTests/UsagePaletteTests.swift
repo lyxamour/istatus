@@ -36,8 +36,8 @@ final class UsagePaletteTests: XCTestCase {
         XCTAssertEqual(usagePalette(90, palette: .oneDark), .high)
         // systemLight 黄档为 #a95f00
         XCTAssertEqual(usagePalette(60, palette: .systemLight), UsagePalette(hex: 0xa95f00))
-        // 每个主题三档各取自身色板，阈值不变
-        for p in [ThemePalette.oneDark, .light, .systemLight, .nord] {
+        // 每个主题三档各取自身色板，阈值不变（R60/R61：全部 29 项固定色板）
+        for p in ThemePalette.allPalettes {
             XCTAssertEqual(usagePalette(49.9, palette: p), UsagePalette(hex: p.green))
             XCTAssertEqual(usagePalette(50, palette: p), UsagePalette(hex: p.yellow))
             XCTAssertEqual(usagePalette(80, palette: p), UsagePalette(hex: p.yellow))

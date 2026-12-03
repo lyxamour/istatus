@@ -52,8 +52,21 @@ public final class AppSettings {
         #endif
     }()
 
+    /// 主题：跟随系统 + 29 项固定主题（15 族，Monokai 仅深色，R60/R61）。
+    /// 旧键值 "dark"/"light"/"nord" 保留原义（One Dark / 高对比亮色 / Nord Polar Night），旧配置无感升级。
     public enum ThemeChoice: String, CaseIterable {
-        case system, dark, light, nord
+        case system, dark, oneLight, systemLight, systemDark, light, highContrastDark
+        case nord, nordSnow
+        case solarizedDark, solarizedLight
+        case gruvboxDark, gruvboxLight
+        case githubDark, githubLight
+        case catppuccinMocha, catppuccinLatte
+        case tokyoNight, tokyoNightDay
+        case rosePine, rosePineDawn
+        case everforestDark, everforestLight
+        case kanagawaWave, kanagawaLotus
+        case dracula, alucard, monokai
+        case ayuDark, ayuLight
     }
 
     public var theme: ThemeChoice {

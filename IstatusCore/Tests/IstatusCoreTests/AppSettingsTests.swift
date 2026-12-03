@@ -168,6 +168,71 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertTrue(ThemePalette.systemLight.isLight)
     }
 
+    // R60/R61：跟随系统 + 29 项固定主题（15 族）；每项托盘/面板同色、不随外观切换
+    func testAllFixedThemesResolve() {
+        XCTAssertEqual(AppSettings.ThemeChoice.allCases.count, 30)
+        let fixed: [AppSettings.ThemeChoice: ThemePalette] = [
+            .dark: .oneDark, .oneLight: .oneLight,
+            .systemLight: .systemLight, .systemDark: .systemDark,
+            .light: .light, .highContrastDark: .highContrastDark,
+            .nord: .nord, .nordSnow: .nordSnow,
+            .solarizedDark: .solarizedDark, .solarizedLight: .solarizedLight,
+            .gruvboxDark: .gruvboxDark, .gruvboxLight: .gruvboxLight,
+            .githubDark: .githubDark, .githubLight: .githubLight,
+            .catppuccinMocha: .catppuccinMocha, .catppuccinLatte: .catppuccinLatte,
+            .tokyoNight: .tokyoNight, .tokyoNightDay: .tokyoNightDay,
+            .rosePine: .rosePine, .rosePineDawn: .rosePineDawn,
+            .everforestDark: .everforestDark, .everforestLight: .everforestLight,
+            .kanagawaWave: .kanagawaWave, .kanagawaLotus: .kanagawaLotus,
+            .dracula: .dracula, .alucard: .alucard, .monokai: .monokai,
+            .ayuDark: .ayuDark, .ayuLight: .ayuLight,
+        ]
+        XCTAssertEqual(fixed.count, 29)
+        XCTAssertNil(AppSettings.ThemeChoice.system.fixedPalette)
+        for (choice, palette) in fixed {
+            XCTAssertTrue(choice.fixedPalette == palette, "\(choice.rawValue) fixedPalette 错位")
+            for dark in [true, false] {
+                XCTAssertEqual(choice.panelPalette(darkAppearance: dark), palette, "\(choice.rawValue) 面板不随系统")
+                XCTAssertEqual(choice.trayPalette(darkAppearance: dark), palette, "\(choice.rawValue) 托盘不随系统")
+            }
+        }
+    }
+
+    // R60/R61：旧配置解码无感升级——旧键值原义不变，未知键回跟随系统，新键值可往返
+    func testThemeDecodeCompat() {
+        let settings = makeSettings()
+        for (raw, expected) in [("dark", AppSettings.ThemeChoice.dark),
+                                ("light", .light), ("nord", .nord), ("system", .system)] {
+            settings.defaults.set(raw, forKey: "appearance.theme")
+            XCTAssertEqual(settings.theme, expected, "旧键值 \(raw) 应保留原义")
+        }
+        settings.defaults.set("nonexistent", forKey: "appearance.theme")
+        XCTAssertEqual(settings.theme, .system)
+        settings.defaults.set(AppSettings.ThemeChoice.catppuccinMocha.rawValue, forKey: "appearance.theme")
+        XCTAssertEqual(settings.theme, .catppuccinMocha)
+        settings.defaults.removeObject(forKey: "appearance.theme")
+        XCTAssertEqual(settings.theme, .system)
+    }
+
+    // R60/R61：全部色板正文 / 次要色对区块底 WCAG AA（≥4.5:1），并校验深浅判定方向
+    func testAllPalettesContrastAndLightness() {
+        let light: Set<ThemePalette> = [.light, .systemLight, .oneLight, .nordSnow, .solarizedLight,
+                                        .gruvboxLight, .githubLight, .catppuccinLatte, .tokyoNightDay,
+                                        .rosePineDawn, .everforestLight, .kanagawaLotus, .alucard, .ayuLight]
+        for palette in ThemePalette.allPalettes {
+            XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(palette.text, palette.block), 4.5,
+                                        String(format: "text on block %06x", palette.block))
+            XCTAssertGreaterThanOrEqual(ModuleColor.contrastRatio(palette.secondary, palette.block), 4.5,
+                                        String(format: "secondary on block %06x", palette.block))
+            // 分档色齐全且互不相同（绿/黄/红、accent、cyan、前景、底色）
+            let distinct = [palette.green, palette.yellow, palette.red, palette.accent, palette.cyan,
+                            palette.background, palette.block, palette.foreground]
+            XCTAssertEqual(Set(distinct).count, distinct.count)
+            XCTAssertEqual(palette.isLight, light.contains(palette), "isLight 判定与背景亮度不符")
+        }
+        XCTAssertEqual(ThemePalette.allPalettes.count, 29)
+    }
+
     // #38：系统浅色的低 / 中 / 高、正文、次要文字对区块底和面板底 ≥4.5:1；
     // 例外：稿值中档 #a95f00 对面板底 #efeff1 仅 4.23，按 24px 大数字门槛 3:1 验
     func testSystemLightContrast() {

@@ -17,19 +17,59 @@ final class MenuBarRenderTests: XCTestCase {
 
         XCTAssertEqual(plans.map(\.itemID), [first.id, second.id])
         XCTAssertEqual(plans[0].blocks.map(\.blockID), [first.blocks[0].id, first.blocks[1].id])
-        XCTAssertEqual(plans[0].blocks.map(\.x), [0, 81])
+        XCTAssertEqual(plans[0].blocks.map(\.x), [0, 73])
         XCTAssertEqual(plans[0].blocks.map(\.width), [70, 50])
-        XCTAssertEqual(plans[0].length, 131)
+        XCTAssertEqual(plans[0].length, 123)
         XCTAssertEqual(plans[1].length, 40)
     }
 
-    // R62 D2（原 R57 为 5pt）：同一状态项内相邻块内容间距固定 11pt（前块右边距 + 块间距 + 后块左边距），无底色无分隔线；两端边距同单块（左 4、右 10）
+    // plan 按配置的间距累加块宽（默认 3pt，这里自定义 10pt）
+    func testPlanUsesConfiguredBlockGap() {
+        var first = item([.netBoth, .cpuUsage])
+        first.blocks[1].width = 50
+        var config = MenuBarConfig(items: [first])
+        config.blockGap = 10
+        let auto: [UUID: CGFloat] = [first.blocks[0].id: 70]
+
+        let plans = MenuBarRender.plan(config, autoWidths: auto)
+
+        XCTAssertEqual(plans[0].blocks.map(\.x), [0, 80])
+        XCTAssertEqual(plans[0].length, 130)
+    }
+
+    // 旧配置（无 blockGap 键）解码后取默认 3pt，不丢已有项
+    func testDecodingLegacyConfigDefaultsBlockGapToThree() throws {
+        let item = MenuBarItem(metrics: [.cpuUsage])
+        let encoded = try JSONEncoder().encode(MenuBarConfig(items: [item]))
+        var json = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        json.removeValue(forKey: "blockGap")
+        let data = try JSONSerialization.data(withJSONObject: json)
+
+        let config = try JSONDecoder().decode(MenuBarConfig.self, from: data)
+
+        XCTAssertEqual(config.blockGap, 3)
+        XCTAssertEqual(config.items, [item])
+
+        json["blockGap"] = 12
+        let valid = try JSONDecoder().decode(MenuBarConfig.self, from: JSONSerialization.data(withJSONObject: json))
+        XCTAssertEqual(try JSONDecoder().decode(MenuBarConfig.self, from: JSONEncoder().encode(valid)), valid)
+        XCTAssertEqual(valid.blockGap, 12)
+        for (input, expected) in [(-100.0, CGFloat(0)), (1e100, CGFloat(20))] {
+            json["blockGap"] = input
+            let decoded = try JSONDecoder().decode(MenuBarConfig.self, from: JSONSerialization.data(withJSONObject: json))
+            XCTAssertEqual(decoded.blockGap, expected)
+            XCTAssertEqual(decoded.items, [item])
+        }
+    }
+
+    // R62 D2（原 R57 为 5pt，现为可配置）：同一状态项内相邻块内容间距 = 前块右边距 + 配置间距 + 后块左边距，
+    // 无底色无分隔线；默认 3pt 时中间间距即 3pt；两端边距同单块（左 4、右 10）
     func testAdjacentBlocksAreElevenPointsApart() {
         let count = 3
         for i in 0..<(count - 1) {
-            let gap = MenuBarRender.padding(index: i, count: count).trailing + MenuBarRender.blockGap
+            let gap = MenuBarRender.padding(index: i, count: count).trailing + MenuBarConfig(items: []).blockGap
                 + MenuBarRender.padding(index: i + 1, count: count).leading
-            XCTAssertEqual(gap, 11, "块 \(i) 与块 \(i + 1) 的内容间距")
+            XCTAssertEqual(gap, 3, "块 \(i) 与块 \(i + 1) 的内容间距")
         }
         XCTAssertEqual(MenuBarRender.padding(index: 0, count: count).leading, 4)
         XCTAssertEqual(MenuBarRender.padding(index: count - 1, count: count).trailing, 10)

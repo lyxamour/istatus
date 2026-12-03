@@ -9,10 +9,6 @@ public enum MenuBarRender {
         public let width: CGFloat
     }
 
-    /// 同一状态项内相邻两块内容之间的固定间距（块间不留内边距，只留这一段）。
-    /// D2: 11pt with no chip background or divider lines.
-    public static let blockGap: CGFloat = 11
-
     /// 块内左右边距：只在状态项两端留（左 4、右 10，同单块托盘稿），块与块相接一侧为 0。
     public static func padding(index: Int, count: Int) -> (leading: CGFloat, trailing: CGFloat) {
         (index == 0 ? 4 : 0, index == count - 1 ? 10 : 0)
@@ -31,7 +27,7 @@ public enum MenuBarRender {
             var x: CGFloat = 0
             let blocks = item.blocks.map { block in
                 let width = block.width > 0 ? CGFloat(block.width) : autoWidths[block.id] ?? 0
-                defer { x += width + blockGap }
+                defer { x += width + config.blockGap }
                 return BlockFrame(blockID: block.id, x: x, width: width)
             }
             return ItemPlan(itemID: item.id, blocks: blocks)

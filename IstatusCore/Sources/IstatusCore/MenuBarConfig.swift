@@ -302,9 +302,24 @@ public struct MenuBarItem: Codable, Identifiable, Equatable {
 /// 菜单栏配置全集：有序菜单栏项；零项合法。
 public struct MenuBarConfig: Codable, Equatable {
     public var items: [MenuBarItem]
+    public var blockGap: CGFloat {
+        didSet { blockGap = Self.validGap(blockGap) }
+    }
 
-    public init(items: [MenuBarItem]) {
+    private static func validGap(_ value: CGFloat) -> CGFloat {
+        min(max(value.isFinite ? value : 3, 0), 20)
+    }
+
+    public init(items: [MenuBarItem], blockGap: CGFloat = 3) {
         self.items = items
+        self.blockGap = Self.validGap(blockGap)
+    }
+
+    /// 旧配置缺少间距时取默认值，保留已有菜单栏项。
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        items = try c.decode([MenuBarItem].self, forKey: .items)
+        blockGap = Self.validGap(try c.decodeIfPresent(CGFloat.self, forKey: .blockGap) ?? 3)
     }
 
     /// 解码失败每读一次都回退 makeDefault：默认项 id 必须稳定，随机 id 会让状态项按 autosave 名每轮增删打转（r209 主线程 100% 卡死）。

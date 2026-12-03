@@ -67,6 +67,13 @@ struct MenuBarPage: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 12)
+                Stepper(value: Binding(get: { config.blockGap }, set: { value in model.edit { $0.blockGap = value } }),
+                        in: 0...20, step: 1) {
+                    Text("展示块间距：\(Int(config.blockGap)) pt")
+                }
+                .fixedSize()
+                .accessibilityIdentifier("menubar.blockGap")
+                .padding(.bottom, 12)
                 strip.padding(.bottom, 28)
                 if let index = selectedIndex {
                     HStack(alignment: .top, spacing: 24) {
@@ -124,7 +131,7 @@ struct MenuBarPage: View {
 
     private func itemChip(_ item: MenuBarItem, index: Int) -> some View {
         let selected = item.id == selectedIndex.map { config.items[$0].id }
-        return HStack(spacing: MenuBarRender.blockGap) {
+        return HStack(spacing: config.blockGap) {
             ForEach(Array(shownBlocks(item).enumerated()), id: \.element.id) { j, block in
                 blockChip(block, item: item, itemIndex: index, blockIndex: j)
             }

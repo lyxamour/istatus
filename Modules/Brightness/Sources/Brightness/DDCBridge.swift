@@ -41,7 +41,10 @@ public enum DDCBridge {
         #endif
     }
 
-    /// 一台外接屏的 DDC 通道：来自 IORegistry 的 DCPAVServiceProxy 节点（Location == External）。
+    /// 一台外接屏的 DDC 通道。通道来自 DCPAVServiceProxy（Location == External），
+    /// 身份取自同基座帧缓冲节点 AppleCLCD2 的 DisplayAttributes。
+    /// 本机 macOS 27 实测：epic 节点不是基座的注册表后代，两者只靠命名前缀对应
+    /// （`dispext0:dcpav-service-epic:0` ↔ 基座 `dispext0`，帧缓冲是 `dispext0` 的子节点）。
     public struct Proxy {
         let vendor: UInt32
         let product: UInt32
@@ -71,19 +74,16 @@ public enum DDCBridge {
             guard IORegistryEntryGetName(entry, &name) == KERN_SUCCESS else { continue }
             guard String(cString: name).contains("DCPAVServiceProxy") else { continue }
             guard
-                let locationCF = IORegistryEntryCreateCFProperty(entry, "Location" as CFString, kCFAllocatorDefault, IOOptionBits(kIORegistryIterateRecursively))?
+                let locationCF = IORegistryEntryCreateCFProperty(entry, "Location" as CFString, kCFAllocatorDefault, IOOptionBits(0))?
                     .takeRetainedValue() as? String,
                 locationCF == "External"
             else { continue }
+            guard let base = baseName(of: entry)?.prefix(before: ":") else { continue }
+            guard let attrs = displayAttributes(ofBase: base),
+                  let product = attrs["ProductAttributes"] as? [String: Any],
+                  let vendor = product["LegacyManufacturerID"] as? NSNumber,
+                  let model = product["ProductID"] as? NSNumber else { continue }
             guard let service = symbols.createWithService(kCFAllocatorDefault, entry)?.takeRetainedValue() else { continue }
-
-            let options = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
-            guard let attrs = IORegistryEntrySearchCFProperty(
-                entry, kIOServicePlane, "DisplayAttributes" as CFString, kCFAllocatorDefault, options
-            ) as? [String: Any],
-                let product = attrs["ProductAttributes"] as? [String: Any],
-                let vendor = product["LegacyManufacturerID"] as? NSNumber,
-                let model = product["ProductID"] as? NSNumber else { continue }
             result.append(Proxy(
                 vendor: vendor.uint32Value, product: model.uint32Value,
                 serial: (product["SerialNumber"] as? NSNumber)?.uint32Value ?? 0,
@@ -92,6 +92,38 @@ public enum DDCBridge {
             ))
         }
         return result
+    }
+
+    /// 节点在 IOService 平面的父节点注册表名。
+    private static func baseName(of entry: io_registry_entry_t) -> String? {
+        var parent: io_registry_entry_t = IO_OBJECT_NULL
+        guard IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent) == KERN_SUCCESS, parent != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(parent) }
+        var name = [CChar](repeating: 0, count: MemoryLayout<io_name_t>.size)
+        guard IORegistryEntryGetName(parent, &name) == KERN_SUCCESS else { return nil }
+        return String(cString: name)
+    }
+
+    /// 基座（如 dispext0）下帧缓冲 AppleCLCD2 的 DisplayAttributes。
+    private static func displayAttributes(ofBase base: String) -> [String: Any]? {
+        let root = IORegistryGetRootEntry(kIOMainPortDefault)
+        guard root != IO_OBJECT_NULL else { return nil }
+        defer { IOObjectRelease(root) }
+        var iterator: io_iterator_t = IO_OBJECT_NULL
+        guard IORegistryEntryCreateIterator(root, "IOService", IOOptionBits(kIORegistryIterateRecursively), &iterator) == KERN_SUCCESS else { return nil }
+        defer { IOObjectRelease(iterator) }
+        while true {
+            let entry = IOIteratorNext(iterator)
+            guard entry != IO_OBJECT_NULL else { break }
+            defer { IOObjectRelease(entry) }
+            var name = [CChar](repeating: 0, count: MemoryLayout<io_name_t>.size)
+            guard IORegistryEntryGetName(entry, &name) == KERN_SUCCESS else { continue }
+            guard String(cString: name) == "AppleCLCD2", baseName(of: entry) == base else { continue }
+            guard let attrs = IORegistryEntryCreateCFProperty(entry, "DisplayAttributes" as CFString, kCFAllocatorDefault, IOOptionBits(0))?
+                .takeRetainedValue() as? [String: Any] else { continue }
+            return attrs
+        }
+        return nil
     }
 
     /// 写亮度（fraction 0–1 → DDC VCP 0x10，按 0–100 取值）。双发 + 10ms 间隔，见类型注释。
@@ -150,5 +182,13 @@ public enum DDCBridge {
         if let value = value as? Double { return value }
         if let value = value as? Int { return Double(value) }
         return nil
+    }
+}
+
+private extension String {
+    /// 冒号前缀：`dispext0:dcpav-service-epic:0` → `dispext0`；无冒号时原样返回。
+    func prefix(before separator: Character) -> String {
+        guard let index = firstIndex(of: separator) else { return self }
+        return String(self[..<index])
     }
 }

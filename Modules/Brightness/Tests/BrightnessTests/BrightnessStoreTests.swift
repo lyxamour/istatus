@@ -66,6 +66,22 @@ final class BrightnessStoreTests: XCTestCase {
         XCTAssertEqual(store.displays.first?.autoBrightnessEnabled, false)
     }
 
+    @MainActor
+    func testDDCFadeSplitsWritesAndAccumulatesFromTheFadeTarget() async throws {
+        let external = display(id: 2, route: .ddc, maxNits: 0)
+        let recorder = WriteRecorder()
+        let store = BrightnessStore(defaults: .volatileBrightnessTests) {
+            [BrightnessStore.Endpoint(display: external, write: { recorder.record($0) })]
+        }
+        await store.probe()
+        store.adjustBrightness(displayID: 2, by: 1.0 / 16)
+        try await Task.sleep(nanoseconds: 60_000_000)
+        store.adjustBrightness(displayID: 2, by: 1.0 / 16)
+        try await until { store.displays.first?.fraction == 0.625 }
+        XCTAssertGreaterThanOrEqual(recorder.count, 2, "外接屏一次调整应拆成多次写入形成渐变")
+        XCTAssertEqual(recorder.values.last ?? 0, 0.625, accuracy: 0.0001, "渐变最后一步应写入精确目标值")
+    }
+
     private func display(id: UInt32, route: BrightnessDisplay.Route, maxNits: Double) -> BrightnessDisplay {
         BrightnessDisplay(uuid: UUID(), displayID: id, name: "测试显示器", route: route,
                           maxNits: maxNits, fraction: 0.5, autoBrightnessEnabled: nil)
@@ -87,4 +103,18 @@ private extension UserDefaults {
         let defaults = UserDefaults(suiteName: name)!
         return defaults
     }
+}
+
+/// 写入在后台队列执行，计数与取样都要过锁。
+private final class WriteRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var recorded: [Double] = []
+
+    func record(_ value: Double) -> Double? {
+        lock.withLock { recorded.append(value) }
+        return value
+    }
+
+    var count: Int { lock.withLock { recorded.count } }
+    var values: [Double] { lock.withLock { recorded } }
 }

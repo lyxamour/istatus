@@ -21,12 +21,19 @@ public final class BrightnessStore: ObservableObject {
         var failures = 0
     }
 
+    /// 外接屏写入的软件渐变：记录动画目标，连按从目标值累积而不是中间值。
+    private struct Fade {
+        var target: Double
+    }
+
     private let defaults: UserDefaults
     private let discover: () -> [Endpoint]
     private let discoveryQueue = DispatchQueue(label: "brightness.discovery")
     private var endpoints: [UUID: Endpoint] = [:]
     private var queues: [UUID: DispatchQueue] = [:]
     private var writes: [UUID: PendingWrite] = [:]
+    private var fades: [UUID: Fade] = [:]
+    private var fadeTasks: [UUID: Task<Void, Never>] = [:]
     private var probeRequested = false
     private var stepsDuringProbe: [(displayID: UInt32, delta: Double)] = []
 
@@ -60,6 +67,9 @@ public final class BrightnessStore: ObservableObject {
         }
         endpoints.removeAll()
         writes.removeAll()
+        for task in fadeTasks.values { task.cancel() }
+        fadeTasks.removeAll()
+        fades.removeAll()
         var fresh: [BrightnessDisplay] = []
         for endpoint in found where endpoints[endpoint.display.uuid] == nil {
             var display = endpoint.display
@@ -91,7 +101,8 @@ public final class BrightnessStore: ObservableObject {
         }
         guard let display = displays.first(where: { $0.displayID == displayID }) else { return }
         let pending = writes[display.uuid]
-        let fraction = pending?.latest ?? pending?.writing ?? display.fraction
+        // 渐变进行中从动画目标累积，避免中途按键重复落在同一档（对齐 Crisp pendingTarget 语义）。
+        let fraction = fades[display.uuid]?.target ?? pending?.latest ?? pending?.writing ?? display.fraction
         let target = min(max(fraction + delta, 0), 1)
         guard target != fraction else { return }
         enqueueBrightness(display, target)
@@ -99,8 +110,51 @@ public final class BrightnessStore: ObservableObject {
 
     private func enqueueBrightness(_ display: BrightnessDisplay, _ fraction: Double) {
         guard let endpoint = endpoints[display.uuid], endpoint.display.displayID == display.displayID else { return }
-        writes[display.uuid, default: PendingWrite()].latest = min(max(fraction, 0), 1)
-        schedule(display.uuid)
+        let target = min(max(fraction, 0), 1)
+        // 外接屏 DDC 写入有硬件延迟，把一次跳变拆成约 200 毫秒的渐变（对齐 Crisp setBrightnessSmooth）。
+        if display.route == .ddc, target != display.fraction {
+            fadeTo(display, target)
+        } else {
+            fades[display.uuid] = nil
+            fadeTasks[display.uuid]?.cancel()
+            fadeTasks[display.uuid] = nil
+            setPending(display.uuid, target)
+        }
+    }
+
+    private func fadeTo(_ display: BrightnessDisplay, _ target: Double) {
+        let id = display.uuid
+        fadeTasks[id]?.cancel()
+        fades[id] = Fade(target: target)
+        let from = display.fraction
+        let start = DispatchTime.now()
+        let duration = 0.2
+        fadeTasks[id] = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.endpoints[id] != nil else { return }
+                if self.isProbing {
+                    self.fades[id] = nil
+                    self.fadeTasks[id] = nil
+                    return
+                }
+                let elapsed = Double(DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000_000
+                let progress = min(max(elapsed / duration, 0), 1)
+                let eased = 1 - (1 - progress) * (1 - progress)
+                if progress >= 1 {
+                    self.fades[id] = nil
+                    self.fadeTasks[id] = nil
+                    self.setPending(id, target)
+                    return
+                }
+                self.setPending(id, from + (target - from) * eased)
+                try? await Task.sleep(nanoseconds: 16_000_000)
+            }
+        }
+    }
+
+    private func setPending(_ id: UUID, _ fraction: Double) {
+        writes[id, default: PendingWrite()].latest = fraction
+        schedule(id)
     }
 
     public func refreshNativeBrightness(displayID: UInt32) {

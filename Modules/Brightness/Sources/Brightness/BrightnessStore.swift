@@ -1,0 +1,158 @@
+import Combine
+import Foundation
+
+@MainActor
+public final class BrightnessStore: ObservableObject {
+    @Published public private(set) var displays: [BrightnessDisplay] = []
+    @Published public private(set) var autoBrightnessDisabledByUs: Set<UUID> = []
+    @Published public private(set) var isProbing = false
+
+    struct Endpoint: @unchecked Sendable {
+        let display: BrightnessDisplay
+        let write: (Double) -> Double?
+        var setAutomatic: ((Bool) -> Bool)?
+    }
+
+    private struct PendingWrite {
+        var latest: Double?
+        var inFlight = false
+        var nextWrite = DispatchTime.now()
+        var failures = 0
+    }
+
+    private let defaults: UserDefaults
+    private let discover: () -> [Endpoint]
+    private let discoveryQueue = DispatchQueue(label: "brightness.discovery")
+    private var endpoints: [UUID: Endpoint] = [:]
+    private var queues: [UUID: DispatchQueue] = [:]
+    private var writes: [UUID: PendingWrite] = [:]
+
+    public convenience init() {
+        self.init(defaults: .standard, discover: BrightnessDiscovery.endpoints)
+    }
+
+    init(defaults: UserDefaults, discover: @escaping () -> [Endpoint]) {
+        self.defaults = defaults
+        self.discover = discover
+    }
+
+    /// 探测只读。外接屏首次连接时读一次，之后显示最近一次成功写入的值。
+    public func probe() async {
+        guard !isProbing, !writes.values.contains(where: { $0.inFlight }) else { return }
+        isProbing = true
+        defer { isProbing = false }
+        let discover = self.discover
+        let found = await withCheckedContinuation { continuation in
+            discoveryQueue.async { continuation.resume(returning: discover()) }
+        }
+        endpoints.removeAll()
+        writes.removeAll()
+        var fresh: [BrightnessDisplay] = []
+        for endpoint in found where endpoints[endpoint.display.uuid] == nil {
+            var display = endpoint.display
+            if display.route == .ddc,
+               let cached = defaults.object(forKey: cacheKey(display.uuid)) as? Double,
+               (0...1).contains(cached) {
+                display.fraction = cached
+            }
+            if display.autoBrightnessEnabled == true {
+                autoBrightnessDisabledByUs.remove(display.uuid)
+            }
+            endpoints[display.uuid] = endpoint
+            fresh.append(display)
+        }
+        displays = fresh
+    }
+
+    /// 内建屏可连续写入。外接屏滑块应在松手时调用。
+    public func setBrightness(_ display: BrightnessDisplay, _ fraction: Double) {
+        guard !isProbing, fraction.isFinite, let endpoint = endpoints[display.uuid],
+              endpoint.display.displayID == display.displayID else { return }
+        writes[display.uuid, default: PendingWrite()].latest = min(max(fraction, 0), 1)
+        schedule(display.uuid)
+    }
+
+    public func combinedPercentage() -> Double? {
+        let reference = displays.first { $0.maxNits > 0 } ?? displays.first
+        return reference.map { $0.fraction * 100 }
+    }
+
+    /// 手势开始时捕获基线，以便拖过上下限后回拉仍保留各屏比例。
+    public func setCombined(combinedPercentage: Double, baseline: [BrightnessDisplay], includeDDC: Bool) {
+        guard combinedPercentage.isFinite,
+              let reference = baseline.first(where: { $0.maxNits > 0 }) ?? baseline.first else { return }
+        let newReference = min(max(combinedPercentage / 100, 0), 1)
+        let nits = CombinedBrightnessMath.targetNits(combined: combinedPercentage, referenceMaxNits: reference.maxNits)
+        for display in baseline where includeDDC || display.route != .ddc {
+            let target = reference.maxNits > 0 ? CombinedBrightnessMath.targetFraction(
+                targetNits: nits, displayMaxNits: display.maxNits
+            ) : nil
+            setBrightness(display, target ?? CombinedBrightnessMath.fallbackFraction(
+                displayCurrentFraction: display.fraction,
+                oldRefFraction: reference.fraction,
+                newRefFraction: newReference
+            ))
+        }
+    }
+
+    /// 只恢复本应用关掉的自动亮度。写入失败时保留恢复入口。
+    public func reenableAutoBrightness() {
+        guard !isProbing else { return }
+        for id in autoBrightnessDisabledByUs {
+            guard writes[id]?.inFlight != true, endpoints[id]?.setAutomatic?(true) == true else { continue }
+            autoBrightnessDisabledByUs.remove(id)
+            if let index = displays.firstIndex(where: { $0.uuid == id }) {
+                displays[index].autoBrightnessEnabled = true
+            }
+        }
+    }
+
+    private func schedule(_ id: UUID) {
+        guard var pending = writes[id], !pending.inFlight, pending.latest != nil,
+              let endpoint = endpoints[id] else { return }
+        pending.inFlight = true
+        writes[id] = pending
+        DispatchQueue.main.asyncAfter(deadline: pending.nextWrite) { [weak self] in
+            self?.beginWrite(id, endpoint: endpoint)
+        }
+    }
+
+    private func beginWrite(_ id: UUID, endpoint: Endpoint) {
+        guard let value = writes[id]?.latest else { return }
+        writes[id]?.latest = nil
+        writes[id]?.nextWrite = .now() + .milliseconds(50)
+        if let index = displays.firstIndex(where: { $0.uuid == id }),
+           displays[index].autoBrightnessEnabled == true, endpoint.setAutomatic?(false) == true {
+            autoBrightnessDisabledByUs.insert(id)
+            displays[index].autoBrightnessEnabled = false
+        }
+        let queue = queues[id] ?? DispatchQueue(label: "brightness.display.\(id)")
+        queues[id] = queue
+        queue.async { [weak self] in
+            let confirmed = endpoint.write(value)
+            DispatchQueue.main.async { [weak self] in
+                self?.finishWrite(id, route: endpoint.display.route, confirmed: confirmed)
+            }
+        }
+    }
+
+    private func finishWrite(_ id: UUID, route: BrightnessDisplay.Route, confirmed: Double?) {
+        writes[id]?.inFlight = false
+        if let confirmed, let index = displays.firstIndex(where: { $0.uuid == id }) {
+            writes[id]?.failures = 0
+            displays[index].fraction = confirmed
+            if route == .ddc { defaults.set(confirmed, forKey: cacheKey(id)) }
+        } else if let failures = writes[id]?.failures {
+            writes[id]?.failures = failures + 1
+            if failures + 1 >= 3 {
+                if route == .ddc { defaults.removeObject(forKey: cacheKey(id)) }
+                writes.removeValue(forKey: id)
+                endpoints.removeValue(forKey: id)
+                displays.removeAll { $0.uuid == id }
+            }
+        }
+        schedule(id)
+    }
+
+    private func cacheKey(_ id: UUID) -> String { "brightness.cached.\(id.uuidString)" }
+}

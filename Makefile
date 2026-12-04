@@ -6,7 +6,7 @@ BUILD_SCRIPT ?= $(CURDIR)/Scripts/build-release.sh
 
 # Debug 构建：复用 build-release.sh 的 xcodebuild 参数（ad-hoc 签名），仅换 Debug 配置
 BUILD_DEBUG_DIR ?= $(CURDIR)/build/debug
-MODULES := CPU RAM Net Load Disk GPU Probe
+MODULES := CPU RAM Net Load Disk GPU Probe Brightness
 
 build:
 	CONFIGURATION=Debug "$(BUILD_SCRIPT)" "$(BUILD_DEBUG_DIR)"
@@ -30,4 +30,4 @@ install:
 	@"$(CURDIR)/Scripts/install-local.sh" "$(BUILD_DIR)/DerivedData/Build/Products/Release/istatus.app" "$(INSTALL_DIR)"
 
 clean:
-	rm -rf -- "$(CURDIR)/build/release" "$(CURDIR)/.scratch/build" "$(CURDIR)/IstatusCore/.build" $(foreach module,CPU RAM Net Load Disk GPU Probe,"$(CURDIR)/Modules/$(module)/.build")
+	rm -rf -- "$(CURDIR)/build/release" "$(CURDIR)/.scratch/build" "$(CURDIR)/IstatusCore/.build" $(foreach module,$(MODULES),"$(CURDIR)/Modules/$(module)/.build")

@@ -1,0 +1,71 @@
+import XCTest
+@testable import Brightness
+
+final class BrightnessStoreTests: XCTestCase {
+    @MainActor
+    func testCombinedUsesLuminanceAndDefersDDCUntilCommit() async throws {
+        let native = display(id: 1, route: .displayServices, maxNits: 400)
+        let external = display(id: 2, route: .ddc, maxNits: 800)
+        let store = BrightnessStore(defaults: .volatileBrightnessTests) {
+            [native, external].map { BrightnessStore.Endpoint(display: $0, write: { $0 }) }
+        }
+        await store.probe()
+        let baseline = store.displays
+        store.setCombined(combinedPercentage: 80, baseline: baseline, includeDDC: false)
+        try await until { store.displays[0].fraction == 0.8 }
+        XCTAssertEqual(store.displays[1].fraction, 0.5)
+        store.setCombined(combinedPercentage: 80, baseline: baseline, includeDDC: true)
+        try await until { store.displays[1].fraction == 0.4 }
+    }
+
+    @MainActor
+    func testZeroBrightnessPersistsByDisplayUUID() async throws {
+        let external = display(id: 2, route: .ddc, maxNits: 0)
+        let defaults = UserDefaults.volatileBrightnessTests
+        let store = BrightnessStore(defaults: defaults) {
+            [BrightnessStore.Endpoint(display: external, write: { $0 })]
+        }
+        await store.probe()
+        store.setBrightness(external, 0)
+        try await until { store.displays.first?.fraction == 0 }
+        await store.probe()
+        XCTAssertEqual(store.displays.first?.fraction, 0)
+    }
+
+    @MainActor
+    func testFailedRestoreKeepsTheRecoveryEntry() async throws {
+        var panel = display(id: 1, route: .displayServices, maxNits: 400)
+        panel.autoBrightnessEnabled = true
+        let store = BrightnessStore(defaults: .volatileBrightnessTests) {
+            [BrightnessStore.Endpoint(display: panel, write: { $0 }, setAutomatic: { !$0 })]
+        }
+        await store.probe()
+        store.setBrightness(panel, 0.2)
+        try await until { store.displays.first?.fraction == 0.2 }
+        store.reenableAutoBrightness()
+        XCTAssertEqual(store.autoBrightnessDisabledByUs, [panel.uuid])
+        XCTAssertEqual(store.displays.first?.autoBrightnessEnabled, false)
+    }
+
+    private func display(id: UInt32, route: BrightnessDisplay.Route, maxNits: Double) -> BrightnessDisplay {
+        BrightnessDisplay(uuid: UUID(), displayID: id, name: "测试显示器", route: route,
+                          maxNits: maxNits, fraction: 0.5, autoBrightnessEnabled: nil)
+    }
+
+    @MainActor
+    private func until(_ condition: () -> Bool) async throws {
+        for _ in 0..<100 {
+            if condition() { return }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTFail("等待亮度写入完成超时")
+    }
+}
+
+private extension UserDefaults {
+    static var volatileBrightnessTests: UserDefaults {
+        let name = NSTemporaryDirectory() + "brightness-tests-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        return defaults
+    }
+}

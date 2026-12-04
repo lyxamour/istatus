@@ -6,6 +6,7 @@ struct BrightnessCard: View {
     let preview: Bool
     let showKeepAwake: Bool
     @ObservedObject private var store = Shared.brightnessStore
+    @ObservedObject private var keys = Shared.brightnessKeys
     @State private var baseline: [BrightnessDisplay]?
     @State private var combinedDraft: Double?
 
@@ -18,7 +19,16 @@ struct BrightnessCard: View {
         VStack(alignment: .leading, spacing: 6) {
             brightnessControls
                 .disabled(preview || store.isProbing)
-                .task { await store.probe() }
+                .task {
+                    if !preview { keys.start() }
+                    await store.probe()
+                }
+            if !preview, let title = keys.status.authorizationTitle {
+                Button(title) { keys.requestAuthorization() }
+                    .buttonStyle(.plain)
+                    .font(.system(size: PanelMetrics.rowFontSize))
+                    .help("开启这项权限后，亮度键可跟随鼠标所在的屏幕")
+            }
             if showKeepAwake {
                 Divider()
                 KeepAwakeCard(preview: preview, compact: true)

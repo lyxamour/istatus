@@ -47,6 +47,7 @@ enum Shared {
     static let gpuStore = GPUStore()
     static let probeStore = ProbeStore(samples: ProbeSampleStore.shared)
     @MainActor static let brightnessStore = BrightnessStore()
+    @MainActor static let brightnessKeys = BrightnessKeys(store: brightnessStore)
     @MainActor static let keepAwakeStore = KeepAwakeStore()
 }
 
@@ -96,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
         Shared.keepAwakeStore.restore()
+        Shared.brightnessKeys.start()
         applySettings()
 
         setupTrayTimer()
@@ -172,11 +174,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         }
     }
 
-    // 已在运行时再次打开（open / Finder / Spotlight）同样弹出设置窗口
+    func applicationDidBecomeActive(_ notification: Notification) {
+        Shared.brightnessKeys.start()
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        Shared.brightnessKeys.refreshDisplays()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        Shared.brightnessKeys.stop()
         Shared.keepAwakeStore.releaseForTermination()
     }
 
+    // 已在运行时再次打开（open / Finder / Spotlight）同样弹出设置窗口
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         openSettings()
         return false

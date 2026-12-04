@@ -19,49 +19,47 @@ extension NSColor {
     }
 }
 
-// 设置窗口（v3.1 稿）：68pt 图标侧栏 3 页（菜单栏、通用、调度），默认打开菜单栏页。
+// 设置窗口（consumer 设计稿）：顶部「菜单栏 / 通用 / 调度」分段标签 + 行卡片页，默认打开菜单栏页。
 // 跟随系统深浅；@AppStorage 与 AppSettings 写同一批 UserDefaults key，改即生效（AppDelegate 观察默认库变化）。
 
-/// 稿 .app 色板（深 / 浅两套），用动态 NSColor 随窗口外观切换。
-private enum Palette {
+/// 设计稿色板（深 / 浅两套），用动态 NSColor 随窗口外观切换。
+enum Palette {
     static func adaptive(_ dark: NSColor, _ light: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light })
     }
     static func adaptive(_ dark: UInt32, _ light: UInt32) -> Color { adaptive(NSColor(hex: dark), NSColor(hex: light)) }
 
-    static let side = adaptive(0x2f313c, 0xdcdde3)
-    static let sideIcon = adaptive(0xe9e9ee, 0x3a3b42)
-    static let text = adaptive(0xf2f2f4, 0x1d1d1f)
-    static let sub = adaptive(0xa4a4ab, 0x5e5e66)
-    static let midNote = adaptive(0xc3c8d6, 0x4d5260)
-    // 浮层与下拉条底色不透明（稿 dragtest「浮层底色不透明」）
-    static let bar = adaptive(0x3a3a3d, 0xffffff)
-    static let barBorder = adaptive(NSColor(hex: 0, alpha: 0.35), NSColor(hex: 0, alpha: 0.16))
-    static let field = adaptive(NSColor(hex: 0, alpha: 0.28), NSColor(hex: 0xffffff))
-    static let fullBackground = adaptive(0x0f0f10, 0xeceef2)
-    static let blue = adaptive(0x0a84ff, 0x007aff)
+    static let text = adaptive(0xeef3ff, 0x20293a)
+    static let sub = adaptive(0xb3c1da, 0x52617b)
+    static let line = adaptive(0x3c4a61, 0xe2e7f0)
+    static let card = adaptive(0x222d40, 0xffffff)
+    static let wash = adaptive(0x293b5b, 0xedf3ff)
+    static let accent = adaptive(0xa9c6ff, 0x2858bd)
+    static let hover = adaptive(0x2c3950, 0xf3f6fc)
+    // 窗口背景：浅色用系统 windowBackground，深色 #10151F（稿 [data-theme=dark] body）
+    static let background = adaptive(NSColor(hex: 0x10151f), .windowBackgroundColor)
 }
 
-/// 稿字号四级：标题 24/700、分组 13/600、控件 12、整句 14。
-private enum Fonts {
-    static let title = Font.system(size: 24, weight: .bold)
-    static let group = Font.system(size: 13, weight: .semibold)
-    static let control = Font.system(size: 12)
-    static let sentence = Font.system(size: 14)
+/// 设计稿字号：页标题 20、分组标题 14 semibold、行文字 13、注释 12。
+enum Fonts {
+    static let title = Font.system(size: 20)
+    static let group = Font.system(size: 14, weight: .semibold)
+    static let sentence = Font.system(size: 13)
+    static let note = Font.system(size: 12)
 }
 
-/// 稿间距：组内 8、组间 24。
-private enum Spacing {
-    static let inGroup: CGFloat = 8
-    static let betweenGroups: CGFloat = 24
+/// 设计稿间距：组内行距 7、组间 20。
+enum Spacing {
+    static let inGroup: CGFloat = 7
+    static let betweenGroups: CGFloat = 20
 }
 
 struct SettingsView: View {
     @State private var page: SettingsPage = .menuBar
 
     var body: some View {
-        HStack(spacing: 0) {
-            sidebar
+        VStack(spacing: 0) {
+            tabs
             Group {
                 switch page {
                 case .menuBar: MenuBarPage()
@@ -72,29 +70,31 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .frame(minWidth: 700, maxWidth: .infinity, minHeight: 432, maxHeight: .infinity)
-        .font(Fonts.control)
+        .font(Fonts.sentence)
         .foregroundStyle(Palette.text)
+        .background(Palette.background)
     }
 
-    private var sidebar: some View {
-        VStack(spacing: 4) {
-            ForEach(SettingsPage.allCases, id: \.self) { sideButton($0) }
-            Spacer()
+    /// 设计稿 .tabs：整条放在 wash 圆角条（radius 12、内边距 4）里，选中白底抬升、未选中透明。
+    private var tabs: some View {
+        HStack(spacing: 5) {
+            ForEach(SettingsPage.allCases, id: \.self) { tab($0) }
         }
-        .padding(.top, 34)
-        .frame(width: 68)
-        .frame(maxHeight: .infinity)
-        .background(Palette.side)
+        .padding(4)
+        .background(RoundedRectangle(cornerRadius: 12).fill(Palette.wash))
+        .padding(.horizontal, 28)
+        .padding(.top, 20)
+        .padding(.bottom, 6)
     }
 
-    private func sideButton(_ item: SettingsPage) -> some View {
+    private func tab(_ item: SettingsPage) -> some View {
         let selected = page == item
         return Button { page = item } label: {
-            Image(systemName: item.symbol)
-                .font(.system(size: 20))
-                .frame(width: 44, height: 44)
-                .foregroundStyle(selected ? Color.white : Palette.sideIcon)
-                .background(RoundedRectangle(cornerRadius: 10).fill(selected ? Palette.blue : Color.clear))
+            Text(item.title)
+                .fontWeight(selected ? .semibold : .regular)
+                .foregroundStyle(selected ? Palette.accent : Palette.text)
+                .frame(maxWidth: .infinity, minHeight: 38)
+                .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Palette.card : Color.clear))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -106,14 +106,6 @@ struct SettingsView: View {
 }
 
 extension SettingsPage {
-    var symbol: String {
-        switch self {
-        case .menuBar: return "menubar.rectangle"
-        case .general: return "gearshape"
-        case .schedule: return "timer"
-        }
-    }
-
     var identifier: String {
         switch self {
         case .menuBar: return "menubar"
@@ -123,50 +115,56 @@ extension SettingsPage {
     }
 }
 
-// MARK: - 共用控件
+// MARK: - 共用容器与行卡片（MenuBarPage 接同一套 token）
 
-private func pageTitle(_ title: String) -> some View {
-    Text(title).font(Fonts.title).tracking(-0.36).frame(minHeight: 28)
+func pageTitle(_ title: String) -> some View {
+    Text(title).font(Fonts.title).tracking(-0.5).frame(minHeight: 28)
         .accessibilityAddTraits(.isHeader)
 }
 
-private func groupLabel(_ title: String, hint: String? = nil) -> some View {
+func groupLabel(_ title: String, hint: String? = nil) -> some View {
     HStack(alignment: .firstTextBaseline, spacing: 8) {
         Text(title).font(Fonts.group)
-        if let hint { Text(hint).font(Fonts.control).foregroundStyle(Palette.sub) }
+        if let hint { Text(hint).font(Fonts.note).foregroundStyle(Palette.sub) }
     }
     .accessibilityAddTraits(.isHeader)
 }
 
-private func note(_ text: String, onMid: Bool = false) -> some View {
-    Text(text).font(Fonts.control).lineSpacing(4)
-        .foregroundStyle(onMid ? Palette.midNote : Palette.sub)
+func note(_ text: String) -> some View {
+    Text(text).font(Fonts.note).lineSpacing(4)
+        .foregroundStyle(Palette.sub)
         .fixedSize(horizontal: false, vertical: true)
 }
 
-/// 检查器条：高 22、圆角 5、不透明底 + 0.5pt 描边（稿 .bar）。
-private struct InspectorBar<Content: View>: View {
-    var trailingPadding: CGFloat = 6
-    @ViewBuilder let content: Content
+/// 设计稿行卡片：label 左、控件右，行高 ≥44pt，圆角 8，纸色卡放在 wash 圆角容器（groupCard）内。
+func settingRow<Control: View>(_ label: String, @ViewBuilder control: () -> Control) -> some View {
+    HStack(spacing: 12) {
+        Text(label).font(Fonts.sentence)
+        Spacer(minLength: 12)
+        control()
+    }
+    .padding(.horizontal, 14)
+    .frame(maxWidth: .infinity, minHeight: 44)
+    .background(RoundedRectangle(cornerRadius: 8).fill(Palette.card))
+}
 
-    var body: some View {
-        HStack(spacing: 4) { content }
-            .font(Fonts.control)
-            .foregroundStyle(Palette.sub)
-            .padding(.leading, 8)
-            .padding(.trailing, trailingPadding)
-            .frame(maxWidth: .infinity, minHeight: 22, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 5).fill(Palette.bar))
-            .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(Palette.barBorder, lineWidth: 0.5))
-            .clipShape(RoundedRectangle(cornerRadius: 5))
+/// wash 底圆角容器（radius 14）包一组行卡片；分组标题在容器外，标题 14pt semibold。
+func groupCard<Content: View>(_ title: String, hint: String? = nil, rowSpacing: CGFloat = Spacing.inGroup,
+                              @ViewBuilder content: () -> Content) -> some View {
+    VStack(alignment: .leading, spacing: 8) {
+        groupLabel(title, hint: hint)
+        VStack(alignment: .leading, spacing: rowSpacing) { content() }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Palette.wash))
     }
 }
 
-/// 数字输入内凹小框：48×18、圆角 4、内阴影描边（稿 .bar input）。越界按 range 夹住。
-private struct NumberBox: View {
+/// 数字输入小框：圆角 8、线描边、monospacedDigit（稿 input[type=number]）。越界按 range 夹住。
+struct NumberBox: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
-    var width: CGFloat = 48
+    var width: CGFloat = 64
 
     var body: some View {
         TextField("", value: Binding(get: { value }, set: { value = min(max($0, range.lowerBound), range.upperBound) }),
@@ -175,25 +173,18 @@ private struct NumberBox: View {
             .multilineTextAlignment(.trailing)
             .monospacedDigit()
             .foregroundStyle(Palette.text)
-            .padding(.horizontal, 5)
-            .frame(width: width, height: 18)
-            .background(RoundedRectangle(cornerRadius: 4).fill(Palette.field))
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(Palette.barBorder, lineWidth: 0.5))
+            .padding(.horizontal, 8)
+            .frame(width: width, height: 28)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Palette.hover))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line, lineWidth: 1))
     }
 }
 
-private struct NumberBar: View {
-    let label: String
-    @Binding var value: Int
-    let unit: String
-    let range: ClosedRange<Int>
-
-    var body: some View {
-        InspectorBar {
-            Text("\(label):")
-            Spacer(minLength: 4)
-            NumberBox(value: $value, range: range).accessibilityLabel(label)
-            if !unit.isEmpty { Text(unit) }
+func numberRow(_ label: String, value: Binding<Int>, unit: String, range: ClosedRange<Int>) -> some View {
+    settingRow(label) {
+        HStack(spacing: 6) {
+            NumberBox(value: value, range: range).accessibilityLabel(label)
+            Text(unit).font(Fonts.note).foregroundStyle(Palette.sub)
         }
     }
 }
@@ -205,7 +196,7 @@ let moduleColorPresets: [(UInt32, String)] = [
 ]
 
 // SwiftUI Menu 在 macOS 上点开时才临时生成 NSMenu，菜单项图标实机不显示，自定义 label 也会被压成纯文字；
-// 检查器下拉条统一用无边框 NSPopUpButton，嵌在 InspectorBar 里，菜单项图标按原色绘制。
+// 检查器下拉条统一用无边框 NSPopUpButton，嵌在行卡片里，菜单项图标按原色绘制。
 struct PopUp: NSViewRepresentable {
     let items: [(title: String, image: NSImage?)]
     @Binding var selection: Int
@@ -215,8 +206,8 @@ struct PopUp: NSViewRepresentable {
     func makeNSView(context: Context) -> NSPopUpButton {
         let button = NSPopUpButton(frame: .zero, pullsDown: false)
         button.isBordered = false
-        button.controlSize = .small
-        button.font = .systemFont(ofSize: 12, weight: .medium)
+        button.controlSize = .regular
+        button.font = .systemFont(ofSize: 13, weight: .medium)
         button.target = context.coordinator
         button.action = #selector(Coordinator.changed(_:))
         return button
@@ -261,18 +252,27 @@ struct GeneralPage: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                pageTitle("通用").padding(.bottom, Spacing.betweenGroups)
-                groupLabel("托盘与面板主题", hint: "点卡片选择").padding(.bottom, 12)
-                themeCards
-                note("每张卡下方是该主题的样例：菜单栏（文案、低 / 中 / 高三档读数、下行 / 上行网速、曲线、柱、图标、拨测状态点）与下拉面板（底色、正文、次要文字、曲线）。「跟随系统」随系统深浅：深色 One Dark；浅色时面板用系统浅色、托盘用高对比亮色线。", onMid: true)
-                    .padding(.top, Spacing.inGroup)
-                    .padding(.bottom, Spacing.betweenGroups)
-                thresholdBars
+            VStack(alignment: .leading, spacing: Spacing.betweenGroups) {
+                pageTitle("通用")
+                groupCard("外观", hint: "点卡片选择", rowSpacing: 12) { themeCards }
+                note("每张卡下方是该主题的样例：菜单栏（文案、低 / 中 / 高三档读数、下行 / 上行网速、曲线、柱、图标、拨测状态点）与下拉面板（底色、正文、次要文字、曲线）。「跟随系统」随系统深浅：深色 One Dark；浅色时面板用系统浅色、托盘用高对比亮色线。")
+                groupCard("用量提示") {
+                    numberRow("托盘重绘节流", value: $trayInterval, unit: "秒", range: 1...3600)
+                    thresholdRow("", $warning, $critical, unit: "%", max: 100)
+                    thresholdRow("下行", $downWarning, $downCritical, unit: "MB/s", max: 10_000)
+                    thresholdRow("上行", $upWarning, $upCritical, unit: "MB/s", max: 10_000)
+                    thresholdRow("延迟", $latencyWarning, $latencyCritical, unit: "ms", max: 10_000)
+                }
+                note("""
+                    负载三档（低绿、中黄、高红，取主题色板）作用于菜单栏读数与曲线 / 柱 / 图标、面板大数字、网速、拨测与进度条；\
+                    展示块设了颜色时低档用块色，中、高档仍为黄、红。用量默认 50% · 80%（超过红色起点才红）；\
+                    网速按方向分设，默认下行 10 · 50 MB/s、上行 2 · 10 MB/s（十进制）；延迟默认 100 · 300 ms，拨测失败恒红、超时恒黄。
+                    """)
             }
-            .padding(EdgeInsets(top: 26, leading: 28, bottom: 28, trailing: 28))
+            .padding(EdgeInsets(top: 8, leading: 28, bottom: 28, trailing: 28))
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Palette.fullBackground)
+        .background(Palette.background)
     }
 
     private var themeCards: some View {
@@ -294,7 +294,7 @@ struct GeneralPage: View {
                     Text(choice.displayName).font(.system(size: 12, weight: selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Palette.text : Palette.sub)
                     Spacer()
-                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.blue) }
+                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.accent) }
                 }
                 .contentShape(Rectangle())
             }
@@ -306,41 +306,26 @@ struct GeneralPage: View {
                         dark: dark, thresholds: AppSettings.shared.levelThresholds, id: id)
         }
         .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.bar))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Palette.blue : Palette.barBorder, lineWidth: selected ? 2 : 0.5))
+        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.card))
+        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Palette.accent : Palette.line, lineWidth: selected ? 2 : 1))
         .contentShape(Rectangle())
         .onTapGesture { theme = choice.rawValue }
     }
 
-    private var thresholdBars: some View {
-        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: Spacing.inGroup) {
-            GridRow {
-                NumberBar(label: "托盘重绘节流", value: $trayInterval, unit: "秒", range: 1...3600)
-                note("缩短更实时、更耗电；默认 15 秒。", onMid: true)
-            }
-            thresholdRow("", $warning, $critical, unit: "%", max: 100)
-            thresholdRow("下行", $downWarning, $downCritical, unit: "MB/s", max: 10_000)
-            thresholdRow("上行", $upWarning, $upCritical, unit: "MB/s", max: 10_000)
-            thresholdRow("延迟", $latencyWarning, $latencyCritical, unit: "ms", max: 10_000)
-            GridRow {
-                note("""
-                    负载三档（低绿、中黄、高红，取主题色板）作用于菜单栏读数与曲线 / 柱 / 图标、面板大数字、网速、拨测与进度条；\
-                    展示块设了颜色时低档用块色，中、高档仍为黄、红。用量默认 50% · 80%（超过红色起点才红）；\
-                    网速按方向分设，默认下行 10 · 50 MB/s、上行 2 · 10 MB/s（十进制）；延迟默认 100 · 300 ms，拨测失败恒红、超时恒黄。
-                    """, onMid: true)
-                    .gridCellColumns(2)
-            }
-        }
-    }
-
     // 一对黄 / 红起点：改黄色起点时把红色起点推到黄 + 1 以上（同 AppSettings 读端夹取）
     private func thresholdRow(_ name: String, _ low: Binding<Int>, _ high: Binding<Int>, unit: String, max: Int) -> some View {
-        GridRow {
-            NumberBar(label: "\(name)黄色起点", value: Binding(get: { low.wrappedValue }, set: {
-                low.wrappedValue = $0
-                if high.wrappedValue < $0 + 1 { high.wrappedValue = $0 + 1 }
-            }), unit: unit, range: 1...(max - 1))
-            NumberBar(label: "\(name)红色起点", value: high, unit: unit, range: min(low.wrappedValue + 1, max)...max)
+        settingRow(name.isEmpty ? "负载阈值（黄 / 红）" : "\(name)阈值（黄 / 红）") {
+            HStack(spacing: 6) {
+                NumberBox(value: Binding(get: { low.wrappedValue }, set: {
+                    low.wrappedValue = $0
+                    if high.wrappedValue < $0 + 1 { high.wrappedValue = $0 + 1 }
+                }), range: 1...(max - 1))
+                .accessibilityLabel("\(name)黄色起点")
+                Text("/").foregroundStyle(Palette.sub)
+                NumberBox(value: high, range: min(low.wrappedValue + 1, max)...max)
+                    .accessibilityLabel("\(name)红色起点")
+                Text(unit).font(Fonts.note).foregroundStyle(Palette.sub)
+            }
         }
     }
 }
@@ -490,42 +475,33 @@ struct SchedulePage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.betweenGroups) {
                 pageTitle("调度")
-                VStack(alignment: .leading, spacing: Spacing.inGroup) {
-                    groupLabel("采样策略")
-                    InspectorBar {
-                        Text("采样倍率:")
-                        Spacer(minLength: 4)
+                groupCard("采样策略") {
+                    settingRow("采样倍率") {
                         token(["自适应", "固定 ×1", "固定 ×5", "固定 ×10"], values: ["", "1", "5", "10"], selection: $rateOverride)
                             .accessibilityLabel("采样倍率")
                     }
-                    NumberBar(label: "常规采样间隔", value: $normalInterval, unit: "秒", range: 1...600)
-                    NumberBar(label: "网速采样间隔", value: $networkInterval, unit: "秒", range: 1...600)
-                    note("网速独立按设定间隔采样，默认 3 秒。其他模块自适应时常规、省电或电池使用常规间隔；面板打开期间固定快档 1s/10s。", onMid: true)
+                    numberRow("常规采样间隔", value: $normalInterval, unit: "秒", range: 1...600)
+                    numberRow("网速采样间隔", value: $networkInterval, unit: "秒", range: 1...600)
                 }
-                VStack(alignment: .leading, spacing: Spacing.inGroup) {
-                    groupLabel("空闲采样")
-                    NumberBar(label: "无输入进入空闲", value: $idleThreshold, unit: "秒", range: 10...86400)
-                    HStack(spacing: 16) {
-                        NumberBar(label: "插电采样间隔", value: $idleAC, unit: "秒", range: 1...3600)
-                        NumberBar(label: "电池采样间隔", value: $idleBattery, unit: "秒", range: 1...3600)
-                    }
-                    note("空闲档优先于固定倍率。默认常规 5 秒、插电空闲 15 秒、电池空闲 30 秒，空闲阈值 300 秒。", onMid: true)
+                note("网速独立按设定间隔采样，默认 3 秒。其他模块自适应时常规、省电或电池使用常规间隔；面板打开期间固定快档 1s/10s。")
+                groupCard("空闲采样") {
+                    numberRow("无输入进入空闲", value: $idleThreshold, unit: "秒", range: 10...86400)
+                    numberRow("插电采样间隔", value: $idleAC, unit: "秒", range: 1...3600)
+                    numberRow("电池采样间隔", value: $idleBattery, unit: "秒", range: 1...3600)
                 }
-                VStack(alignment: .leading, spacing: Spacing.inGroup) {
-                    groupLabel("面板曲线")
-                    InspectorBar {
-                        Text("显示窗口:")
-                        Spacer(minLength: 4)
+                note("空闲档优先于固定倍率。默认常规 5 秒、插电空闲 15 秒、电池空闲 30 秒，空闲阈值 300 秒。")
+                groupCard("面板曲线") {
+                    settingRow("显示窗口") {
                         token(["60 秒", "5 分钟"], values: [60, 300], selection: $curveWindow)
                             .accessibilityLabel("面板曲线显示窗口")
                     }
-                    note("5 分钟窗口的曲线渲染在后续版本提供，当前仍按 60 秒绘制。", onMid: true)
                 }
+                note("5 分钟窗口的曲线渲染在后续版本提供，当前仍按 60 秒绘制。")
             }
-            .padding(EdgeInsets(top: 26, leading: 28, bottom: 28, trailing: 28))
+            .padding(EdgeInsets(top: 8, leading: 28, bottom: 28, trailing: 28))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Palette.fullBackground)
+        .background(Palette.background)
     }
 
     private func token<Value: Equatable>(_ titles: [String], values: [Value], selection: Binding<Value>) -> some View {

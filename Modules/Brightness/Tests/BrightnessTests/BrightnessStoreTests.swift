@@ -19,6 +19,25 @@ final class BrightnessStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testRelativeStepsAccumulateOnlyOnTheRequestedDisplay() async throws {
+        let native = display(id: 1, route: .displayServices, maxNits: 0)
+        let external = display(id: 2, route: .ddc, maxNits: 0)
+        let store = BrightnessStore(defaults: .volatileBrightnessTests) {
+            [native, external].map { BrightnessStore.Endpoint(display: $0, write: { $0 }) }
+        }
+        await store.probe()
+        store.adjustBrightness(displayID: 2, by: 1.0 / 16)
+        store.adjustBrightness(displayID: 2, by: 1.0 / 16)
+        store.adjustBrightness(displayID: 99, by: -1.0 / 16)
+        try await until { store.displays[1].fraction == 0.625 }
+        XCTAssertEqual(store.displays[0].fraction, 0.5)
+
+        store.adjustBrightness(displayID: 1, by: -1.0 / 16)
+        try await until { store.displays[0].fraction == 0.4375 }
+        XCTAssertEqual(store.displays[1].fraction, 0.625)
+    }
+
+    @MainActor
     func testZeroBrightnessPersistsByDisplayUUID() async throws {
         let external = display(id: 2, route: .ddc, maxNits: 0)
         let defaults = UserDefaults.volatileBrightnessTests

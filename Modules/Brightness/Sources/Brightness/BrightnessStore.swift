@@ -16,6 +16,7 @@ public final class BrightnessStore: ObservableObject {
     private struct PendingWrite {
         var latest: Double?
         var inFlight = false
+        var writing: Double?
         var nextWrite = DispatchTime.now()
         var failures = 0
     }
@@ -26,6 +27,8 @@ public final class BrightnessStore: ObservableObject {
     private var endpoints: [UUID: Endpoint] = [:]
     private var queues: [UUID: DispatchQueue] = [:]
     private var writes: [UUID: PendingWrite] = [:]
+    private var probeRequested = false
+    private var stepsDuringProbe: [(displayID: UInt32, delta: Double)] = []
 
     public convenience init() {
         self.init(defaults: .standard, discover: BrightnessDiscovery.endpoints)
@@ -37,10 +40,20 @@ public final class BrightnessStore: ObservableObject {
     }
 
     /// 探测只读。外接屏首次连接时读一次，之后显示最近一次成功写入的值。
-    public func probe() async {
-        guard !isProbing, !writes.values.contains(where: { $0.inFlight }) else { return }
+    public func probe(retryIfBusy: Bool = false) async {
+        guard !isProbing, !writes.values.contains(where: { $0.inFlight }) else {
+            if retryIfBusy { probeRequested = true }
+            return
+        }
+        probeRequested = false
         isProbing = true
-        defer { isProbing = false }
+        defer {
+            isProbing = false
+            let steps = stepsDuringProbe
+            stepsDuringProbe.removeAll()
+            for step in steps { adjustBrightness(displayID: step.displayID, by: step.delta) }
+            runRequestedProbe()
+        }
         let discover = self.discover
         let found = await withCheckedContinuation { continuation in
             discoveryQueue.async { continuation.resume(returning: discover()) }
@@ -66,10 +79,38 @@ public final class BrightnessStore: ObservableObject {
 
     /// 内建屏可连续写入。外接屏滑块应在松手时调用。
     public func setBrightness(_ display: BrightnessDisplay, _ fraction: Double) {
-        guard !isProbing, fraction.isFinite, let endpoint = endpoints[display.uuid],
-              endpoint.display.displayID == display.displayID else { return }
+        guard !isProbing, fraction.isFinite else { return }
+        enqueueBrightness(display, fraction)
+    }
+
+    public func adjustBrightness(displayID: UInt32, by delta: Double) {
+        guard delta.isFinite else { return }
+        if isProbing {
+            stepsDuringProbe.append((displayID, delta))
+            return
+        }
+        guard let display = displays.first(where: { $0.displayID == displayID }) else { return }
+        let pending = writes[display.uuid]
+        let fraction = pending?.latest ?? pending?.writing ?? display.fraction
+        let target = min(max(fraction + delta, 0), 1)
+        guard target != fraction else { return }
+        enqueueBrightness(display, target)
+    }
+
+    private func enqueueBrightness(_ display: BrightnessDisplay, _ fraction: Double) {
+        guard let endpoint = endpoints[display.uuid], endpoint.display.displayID == display.displayID else { return }
         writes[display.uuid, default: PendingWrite()].latest = min(max(fraction, 0), 1)
         schedule(display.uuid)
+    }
+
+    public func refreshNativeBrightness(displayID: UInt32) {
+        guard !isProbing, let index = displays.firstIndex(where: { $0.displayID == displayID }),
+              displays[index].route == .displayServices,
+              writes[displays[index].uuid]?.inFlight != true,
+              let fraction = DisplayServicesBridge.readLinearBrightness(displayID: displayID)
+                ?? DisplayServicesBridge.readBrightness(displayID: displayID),
+              displays[index].fraction != fraction else { return }
+        displays[index].fraction = fraction
     }
 
     public func combinedPercentage() -> Double? {
@@ -127,18 +168,18 @@ public final class BrightnessStore: ObservableObject {
     }
 
     private func beginWrite(_ id: UUID, endpoint: Endpoint) {
-        guard let value = writes[id]?.latest else { return }
+        guard let target = writes[id]?.latest, let index = displays.firstIndex(where: { $0.uuid == id }) else { return }
         writes[id]?.latest = nil
+        writes[id]?.writing = target
         writes[id]?.nextWrite = .now() + .milliseconds(50)
-        if let index = displays.firstIndex(where: { $0.uuid == id }),
-           displays[index].autoBrightnessEnabled == true, endpoint.setAutomatic?(false) == true {
+        if displays[index].autoBrightnessEnabled == true, endpoint.setAutomatic?(false) == true {
             autoBrightnessDisabledByUs.insert(id)
             displays[index].autoBrightnessEnabled = false
         }
         let queue = queues[id] ?? DispatchQueue(label: "brightness.display.\(id)")
         queues[id] = queue
         queue.async { [weak self] in
-            let confirmed = endpoint.write(value)
+            let confirmed = endpoint.write(target)
             DispatchQueue.main.async { [weak self] in
                 self?.finishWrite(id, route: endpoint.display.route, confirmed: confirmed)
             }
@@ -147,6 +188,7 @@ public final class BrightnessStore: ObservableObject {
 
     private func finishWrite(_ id: UUID, route: BrightnessDisplay.Route, confirmed: Double?) {
         writes[id]?.inFlight = false
+        writes[id]?.writing = nil
         if let confirmed, let index = displays.firstIndex(where: { $0.uuid == id }) {
             writes[id]?.failures = 0
             displays[index].fraction = confirmed
@@ -161,6 +203,13 @@ public final class BrightnessStore: ObservableObject {
             }
         }
         schedule(id)
+        runRequestedProbe()
+    }
+
+    private func runRequestedProbe() {
+        guard probeRequested, !writes.values.contains(where: { $0.inFlight }) else { return }
+        probeRequested = false
+        Task { await probe(retryIfBusy: true) }
     }
 
     private func cacheKey(_ id: UUID) -> String { "brightness.cached.\(id.uuidString)" }

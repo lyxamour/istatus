@@ -63,10 +63,8 @@ struct MenuBarPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                Text("菜单栏").font(.system(size: 24, weight: .bold)).padding(.bottom, 6)
-                Text("点菜单栏中的项选中它，点项内的展示块弹出设置；拖动菜单栏项、展示块排序；点 + 添加。下方下拉预览点底部 + 添加内容、点条目编辑、拖动排序。")
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+                pageTitle("菜单栏").padding(.bottom, 6)
+                note("点菜单栏中的项选中它，点项内的展示块弹出设置；拖动菜单栏项、展示块排序；点 + 添加。下方下拉预览点底部 + 添加内容、点条目编辑、拖动排序。")
                     .padding(.bottom, 12)
                 Stepper(value: Binding(get: { config.blockGap }, set: { value in model.edit { $0.blockGap = value } }),
                         in: 0...20, step: 1) {
@@ -87,7 +85,7 @@ struct MenuBarPage: View {
                         .accessibilityIdentifier("menubar.empty")
                 }
             }
-            .padding(EdgeInsets(top: 26, leading: 28, bottom: 28, trailing: 28))
+            .padding(EdgeInsets(top: 14, leading: 28, bottom: 28, trailing: 28))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in
@@ -322,7 +320,7 @@ struct MenuBarPage: View {
 
     private func dropdownEditor(_ item: MenuBarItem, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("菜单栏项 \(index + 1) · 下拉菜单").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            groupLabel("菜单栏项 \(index + 1) · 下拉菜单")
             VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
                 ForEach(Array(CombinedCard(entries: shownEntries(item)).rows.enumerated()), id: \.offset) { _, row in
                     HStack(alignment: .top, spacing: PanelMetrics.blockSpacing) {
@@ -413,12 +411,12 @@ struct MenuBarPage: View {
 
     private func itemCard(_ item: MenuBarItem, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("选中的菜单栏项").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+            groupLabel("选中的菜单栏项")
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Text("菜单栏项 \(index + 1)").font(.system(size: 13, weight: .semibold))
+                    Text("菜单栏项 \(index + 1)").font(Fonts.group)
                     Spacer(minLength: 8)
-                    Text("\(item.blocks.count) 个展示块").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text("\(item.blocks.count) 个展示块").font(Fonts.note).foregroundStyle(Palette.sub)
                     MetricMenu(help: "添加展示块") { metric in
                         model.edit { $0.addBlock(metric: metric, to: item.id) }
                     } label: {
@@ -432,11 +430,11 @@ struct MenuBarPage: View {
                     .foregroundStyle(.red)
                     .accessibilityIdentifier("menubar.selected.remove")
                 }
-                Text("在上方菜单栏预览中直接点击展示块编辑。").font(.system(size: 11)).foregroundStyle(.secondary)
+                Text("在上方菜单栏预览中直接点击展示块编辑。").font(Fonts.note).foregroundStyle(Palette.sub)
             }
             .padding(12)
-            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.08)))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+            .background(RoundedRectangle(cornerRadius: 14).fill(Palette.wash))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Palette.line, lineWidth: 0.5))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }

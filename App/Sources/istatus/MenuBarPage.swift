@@ -794,6 +794,16 @@ struct EntryEditor: View {
                     .pickerStyle(.segmented).labelsHidden()
                     .accessibilityIdentifier("menubar.entry.columns")
                 }
+                if entry.section == .brightness {
+                    GridRow {
+                        rowLabel("一直常亮")
+                        Toggle("显示开关", isOn: Binding(
+                            get: { entry.showKeepAwake ?? true },
+                            set: { visible in update { $0.showKeepAwake = visible ? nil : false } }
+                        ))
+                        .accessibilityIdentifier("menubar.entry.showKeepAwake")
+                    }
+                }
                 if !entry.section.forms.isEmpty {
                     GridRow {
                         rowLabel("形式")

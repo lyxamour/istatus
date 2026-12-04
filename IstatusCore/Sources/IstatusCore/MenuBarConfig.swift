@@ -197,6 +197,8 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
     public var probeTargets: [ProbeTarget]
     /// 呈现形式，限 section.forms；种类没有可选形式时为 section.defaultForm（不起作用）。
     public var form: BlockForm
+    /// 仅屏幕亮度条目：是否显示「一直常亮」附属开关；nil = 显示（旧配置缺键照常显示）。
+    public var showKeepAwake: Bool?
     /// 仅当前时间条目：时间设置与文案（空 = 不显示文案）。
     public var clock: ClockSettings?
     public var label: String
@@ -231,6 +233,7 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
         form = section.validForm(try? c.decodeIfPresent(BlockForm.self, forKey: .form))
         clock = try c.decodeIfPresent(ClockSettings.self, forKey: .clock) ?? (section == .clockTime ? ClockSettings() : nil)
         label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        showKeepAwake = try? c.decodeIfPresent(Bool.self, forKey: .showKeepAwake)
     }
 }
 

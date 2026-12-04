@@ -269,6 +269,21 @@ final class MenuBarConfigTests: XCTestCase {
         XCTAssertEqual(DropdownSection.allCases.filter(\.hasCurve), [.cpuOverview, .gpuOverview, .netRate, .loadAverage])
     }
 
+    func testKeepAwakeVisibilityIsSavedPerBrightnessEntry() throws {
+        var config = MenuBarConfig.makeDefault()
+        let owner = try XCTUnwrap(config.items.first?.id)
+        let hidden = try XCTUnwrap(config.addEntry(.brightness, to: owner))
+        let inherited = try XCTUnwrap(config.addEntry(.brightness, to: owner))
+        let standalone = try XCTUnwrap(config.addEntry(.keepAwake, to: owner))
+        config.updateEntry(id: hidden, in: owner) { $0.showKeepAwake = false }
+
+        let restored = try JSONDecoder().decode(MenuBarConfig.self, from: JSONEncoder().encode(config))
+        let entries = Dictionary(uniqueKeysWithValues: restored.items[0].dropdown.map { ($0.id, $0) })
+        XCTAssertEqual(entries[hidden]?.showKeepAwake, false)
+        XCTAssertTrue(try XCTUnwrap(entries[inherited]).showKeepAwake ?? true)
+        XCTAssertEqual(entries[standalone]?.section, .keepAwake)
+    }
+
     func testBrightnessCanBeAddedAndPersistsInScreenGroup() throws {
         var config = MenuBarConfig.makeDefault()
         let item = try XCTUnwrap(config.items.first)

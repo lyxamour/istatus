@@ -4,6 +4,7 @@ import IstatusCore
 
 struct BrightnessCard: View {
     let preview: Bool
+    let showKeepAwake: Bool
     @ObservedObject private var store = Shared.brightnessStore
     @State private var baseline: [BrightnessDisplay]?
     @State private var combinedDraft: Double?
@@ -18,8 +19,10 @@ struct BrightnessCard: View {
             brightnessControls
                 .disabled(preview || store.isProbing)
                 .task { await store.probe() }
-            Divider()
-            KeepAwakeCard(preview: preview, compact: true)
+            if showKeepAwake {
+                Divider()
+                KeepAwakeCard(preview: preview, compact: true)
+            }
         }
     }
 

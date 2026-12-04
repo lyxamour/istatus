@@ -846,7 +846,7 @@ struct CombinedPanel: View {
         } else {
             PanelBlock {
                 switch entry.section {
-                case .brightness: BrightnessCard(preview: preview)
+                case .brightness: BrightnessCard(preview: preview, showKeepAwake: entry.showKeepAwake ?? true)
                 case .keepAwake: KeepAwakeCard(preview: preview)
                 default: EmptyView()
                 }

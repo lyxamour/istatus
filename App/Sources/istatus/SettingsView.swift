@@ -56,6 +56,7 @@ enum Spacing {
 
 struct SettingsView: View {
     @State private var page: SettingsPage = .menuBar
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -68,6 +69,8 @@ struct SettingsView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // 页签切换：150ms 交叉淡入（降低动态时直切）
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: page)
         }
         .frame(minWidth: 700, maxWidth: .infinity, minHeight: 432, maxHeight: .infinity)
         .font(Fonts.sentence)
@@ -88,16 +91,33 @@ struct SettingsView: View {
     }
 
     private func tab(_ item: SettingsPage) -> some View {
-        let selected = page == item
-        return Button { page = item } label: {
+        SettingsTab(item: item, selected: page == item) { page = item }
+    }
+}
+
+/// 页签：选中卡片底抬升，未选中悬停淡入 hover 底（底色叠在文字下，稿 #2C3950 / #F3F6FC）。
+private struct SettingsTab: View {
+    let item: SettingsPage
+    let selected: Bool
+    let action: () -> Void
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button(action: action) {
             Text(item.title)
                 .fontWeight(selected ? .semibold : .regular)
                 .foregroundStyle(selected ? Palette.accent : Palette.text)
                 .frame(maxWidth: .infinity, minHeight: 38)
                 .background(RoundedRectangle(cornerRadius: 8).fill(selected ? Palette.card : Color.clear))
+                .background(RoundedRectangle(cornerRadius: 8).fill(Palette.hover.opacity(hovering && !selected ? 0.55 : 0)))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        // 悬停底 100ms 微淡入（高频动作只做近不可察的过渡）；选中底由容器的 page 动画带动
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.1), value: hovering)
+        .focusable(false)  // 初始焦点落首签会画系统焦点圈（macOS 13 无 focusRingDisabled），与选中卡片底重复；选中态由卡片底 + 强调色表达
         .help(item.title)
         .accessibilityLabel(item.title)
         .accessibilityIdentifier("settings.page.\(item.identifier)")
@@ -160,23 +180,38 @@ func groupCard<Content: View>(_ title: String, hint: String? = nil, rowSpacing: 
     }
 }
 
-/// 数字输入小框：圆角 8、线描边、monospacedDigit（稿 input[type=number]）。越界按 range 夹住。
+/// 悬停时给卡片描一层次要色描边（不拦截点击、不进辅助功能树）；enabled=false 时（如选中态）不生效。
+private struct CardHoverTint: ViewModifier {
+    let cornerRadius: CGFloat
+    var enabled = true
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(RoundedRectangle(cornerRadius: cornerRadius).strokeBorder(Palette.sub.opacity(hovering && enabled ? 0.55 : 0), lineWidth: 1))
+            .onHover { hovering = $0 }
+    }
+}
+
+/// 数字输入小框：圆角 8、线描边、monospacedDigit（稿 input[type=number]）。越界按 range 夹住；聚焦换强调描边。
 struct NumberBox: View {
     @Binding var value: Int
     let range: ClosedRange<Int>
     var width: CGFloat = 64
+    @FocusState private var focused: Bool
 
     var body: some View {
         TextField("", value: Binding(get: { value }, set: { value = min(max($0, range.lowerBound), range.upperBound) }),
                   format: .number.grouping(.never))
             .textFieldStyle(.plain)
+            .focused($focused)
             .multilineTextAlignment(.trailing)
             .monospacedDigit()
             .foregroundStyle(Palette.text)
             .padding(.horizontal, 8)
             .frame(width: width, height: 28)
             .background(RoundedRectangle(cornerRadius: 8).fill(Palette.hover))
-            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Palette.line, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(focused ? Palette.accent : Palette.line, lineWidth: focused ? 1.5 : 1))
     }
 }
 
@@ -308,6 +343,7 @@ struct GeneralPage: View {
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 10).fill(Palette.card))
         .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Palette.accent : Palette.line, lineWidth: selected ? 2 : 1))
+        .modifier(CardHoverTint(cornerRadius: 10, enabled: !selected))
         .contentShape(Rectangle())
         .onTapGesture { theme = choice.rawValue }
     }

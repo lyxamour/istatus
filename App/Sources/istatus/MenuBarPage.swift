@@ -66,12 +66,14 @@ struct MenuBarPage: View {
                 pageTitle("菜单栏").padding(.bottom, 6)
                 note("点菜单栏中的项选中它，点项内的展示块弹出设置；拖动菜单栏项、展示块排序；点 + 添加。下方下拉预览点底部 + 添加内容、点条目编辑、拖动排序。")
                     .padding(.bottom, 12)
-                Stepper(value: Binding(get: { config.blockGap }, set: { value in model.edit { $0.blockGap = value } }),
-                        in: 0...20, step: 1) {
-                    Text("展示块间距：\(Int(config.blockGap)) pt")
+                settingRow("展示块间距") {
+                    Stepper(value: Binding(get: { config.blockGap }, set: { value in model.edit { $0.blockGap = value } }),
+                            in: 0...20, step: 1) {
+                        Text("\(Int(config.blockGap)) pt").monospacedDigit()
+                    }
+                    .fixedSize()
+                    .accessibilityIdentifier("menubar.blockGap")
                 }
-                .fixedSize()
-                .accessibilityIdentifier("menubar.blockGap")
                 .padding(.bottom, 12)
                 strip.padding(.bottom, 28)
                 if let index = selectedIndex {
@@ -85,7 +87,7 @@ struct MenuBarPage: View {
                         .accessibilityIdentifier("menubar.empty")
                 }
             }
-            .padding(EdgeInsets(top: 14, leading: 28, bottom: 28, trailing: 28))
+            .padding(EdgeInsets(top: 8, leading: 28, bottom: 28, trailing: 28))
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification).receive(on: RunLoop.main)) { _ in

@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		0031C665D461ABBD49F9E3A0 /* KeepAwake in Frameworks */ = {isa = PBXBuildFile; productRef = AE16316741A2103D23559C91 /* KeepAwake */; };
 		0F5ACBB170AE113187916479 /* StatusBarUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81FED2232FA3A9403C154346 /* StatusBarUITests.swift */; };
 		2672798340F282108517543F /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D2110355ED8F111E00107F /* main.swift */; };
 		29E68C4A41E760D267F5C1B4 /* BrightnessCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AFFDA37937C3CBE1C2FA3B2 /* BrightnessCard.swift */; };
@@ -22,6 +23,7 @@
 		9C667D15EB83512AC5447D4C /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 87FC3DB5E10D5C56DCF5357A /* Sparkle */; };
 		AB7D51B7BD39839ED8D7945E /* Load in Frameworks */ = {isa = PBXBuildFile; productRef = 102B5EE0DD70E59A3E7B316B /* Load */; };
 		B6228C99783D34DF71333143 /* TrayItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDF934778D055D5AA38E67A9 /* TrayItemView.swift */; };
+		B773FB42662D8EACD2F40215 /* KeepAwakeCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367386924F71E02B9F49DEC6 /* KeepAwakeCard.swift */; };
 		C767B8517ABD02E0DA962BEA /* TraySnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BD3FA888670C76E9B18AD4 /* TraySnapshots.swift */; };
 		E2ED4B88C28342F4A296CC74 /* RAM in Frameworks */ = {isa = PBXBuildFile; productRef = A3F5ADD20B6E618FA33CFEE8 /* RAM */; };
 		FD4CDE8D08D4C9815D21A2F4 /* Probe in Frameworks */ = {isa = PBXBuildFile; productRef = EF388CFB8EDB20EDEF6476BE /* Probe */; };
@@ -42,10 +44,12 @@
 		1B59257541A6A7EBCDCDDE47 /* SparkleUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SparkleUpdater.swift; sourceTree = "<group>"; };
 		3225F08AC7F6F88D46D74515 /* Load */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Load; path = Modules/Load; sourceTree = SOURCE_ROOT; };
 		346B942941FE7AC88395B665 /* Brightness */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Brightness; path = Modules/Brightness; sourceTree = SOURCE_ROOT; };
+		367386924F71E02B9F49DEC6 /* KeepAwakeCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAwakeCard.swift; sourceTree = "<group>"; };
 		39BD3FA888670C76E9B18AD4 /* TraySnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraySnapshots.swift; sourceTree = "<group>"; };
 		4AFFDA37937C3CBE1C2FA3B2 /* BrightnessCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrightnessCard.swift; sourceTree = "<group>"; };
 		588EB993EDFB238ED6BEB523 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		66C18F010E7EA90FF794895B /* RAM */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RAM; path = Modules/RAM; sourceTree = SOURCE_ROOT; };
+		6AD0A30E636D606A17575C5C /* KeepAwake */ = {isa = PBXFileReference; lastKnownFileType = folder; name = KeepAwake; path = Modules/KeepAwake; sourceTree = SOURCE_ROOT; };
 		7A7686ABF6E735C8574C5A60 /* MenuBarPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPage.swift; sourceTree = "<group>"; };
 		81FED2232FA3A9403C154346 /* StatusBarUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusBarUITests.swift; sourceTree = "<group>"; };
 		92D2110355ED8F111E00107F /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
@@ -76,6 +80,7 @@
 				FD6B53045877E5A77C22D508 /* GPU in Frameworks */,
 				FD4CDE8D08D4C9815D21A2F4 /* Probe in Frameworks */,
 				83B7F401909D46966BFA53C0 /* Brightness in Frameworks */,
+				0031C665D461ABBD49F9E3A0 /* KeepAwake in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -99,6 +104,7 @@
 				A734CBD37CF3A819109D051C /* Disk */,
 				E57DDF1CA9B844BCA33E0E0B /* GPU */,
 				D81A81ADA4BD3061DBCFBED2 /* IstatusCore */,
+				6AD0A30E636D606A17575C5C /* KeepAwake */,
 				3225F08AC7F6F88D46D74515 /* Load */,
 				97FB7F7F01EC7C0255D4E709 /* Net */,
 				D882EDF10EBA5DE79CCDB86B /* Probe */,
@@ -122,6 +128,7 @@
 			children = (
 				588EB993EDFB238ED6BEB523 /* Assets.xcassets */,
 				4AFFDA37937C3CBE1C2FA3B2 /* BrightnessCard.swift */,
+				367386924F71E02B9F49DEC6 /* KeepAwakeCard.swift */,
 				92D2110355ED8F111E00107F /* main.swift */,
 				7A7686ABF6E735C8574C5A60 /* MenuBarPage.swift */,
 				FBB0B63B9742769100D0906A /* SettingsView.swift */,
@@ -187,6 +194,7 @@
 				301A3E94296B452B88885B6A /* GPU */,
 				EF388CFB8EDB20EDEF6476BE /* Probe */,
 				34AF6225C015525B6EC01595 /* Brightness */,
+				AE16316741A2103D23559C91 /* KeepAwake */,
 			);
 			productName = istatus;
 			productReference = F2D6628A1519C0ACBB919876 /* istatus.app */;
@@ -222,6 +230,7 @@
 				09693569DD1BA80383B460C2 /* XCLocalSwiftPackageReference "Modules/Disk" */,
 				57839AF1E2618CC052DC2FF6 /* XCLocalSwiftPackageReference "Modules/GPU" */,
 				25E0AAA2722DC596BFB44AE4 /* XCLocalSwiftPackageReference "IstatusCore" */,
+				74FA81C7F1F1B04DBB384448 /* XCLocalSwiftPackageReference "Modules/KeepAwake" */,
 				9D6E7DE3845B8DB80BB04E39 /* XCLocalSwiftPackageReference "Modules/Load" */,
 				EBBF2AACBC43351FC0432AFA /* XCLocalSwiftPackageReference "Modules/Net" */,
 				1B36289231535DA9A08847D3 /* XCLocalSwiftPackageReference "Modules/Probe" */,
@@ -255,6 +264,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				29E68C4A41E760D267F5C1B4 /* BrightnessCard.swift in Sources */,
+				B773FB42662D8EACD2F40215 /* KeepAwakeCard.swift in Sources */,
 				95248C14E1142B279FC7ED46 /* MenuBarPage.swift in Sources */,
 				40DCE9A791A50770389E95D2 /* SettingsView.swift in Sources */,
 				62C00FE6380A6B7F4D057E27 /* SparkleUpdater.swift in Sources */,
@@ -539,6 +549,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Modules/Brightness;
 		};
+		74FA81C7F1F1B04DBB384448 /* XCLocalSwiftPackageReference "Modules/KeepAwake" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/KeepAwake;
+		};
 		9D6E7DE3845B8DB80BB04E39 /* XCLocalSwiftPackageReference "Modules/Load" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Modules/Load;
@@ -593,6 +607,10 @@
 		A3F5ADD20B6E618FA33CFEE8 /* RAM */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = RAM;
+		};
+		AE16316741A2103D23559C91 /* KeepAwake */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = KeepAwake;
 		};
 		B15EBE0FACD39B601B943C1A /* IstatusCore */ = {
 			isa = XCSwiftPackageProductDependency;

@@ -1026,6 +1026,7 @@ extension DropdownSection {
         case .probeList: return "1.1.1.1 icmp 18 ms · git.corp tcp:22 42 ms"
         case .clockTime: return "12/02 周三 14:03:27"
         case .brightness: return "内建显示器 75% · 综合亮度 72%"
+        case .keepAwake: return "一直常亮"
         }
     }
 }

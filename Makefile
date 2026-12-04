@@ -6,7 +6,7 @@ BUILD_SCRIPT ?= $(CURDIR)/Scripts/build-release.sh
 
 # Debug 构建：复用 build-release.sh 的 xcodebuild 参数（ad-hoc 签名），仅换 Debug 配置
 BUILD_DEBUG_DIR ?= $(CURDIR)/build/debug
-MODULES := CPU RAM Net Load Disk GPU Probe Brightness
+MODULES := CPU RAM Net Load Disk GPU Probe Brightness KeepAwake
 
 build:
 	CONFIGURATION=Debug "$(BUILD_SCRIPT)" "$(BUILD_DEBUG_DIR)"

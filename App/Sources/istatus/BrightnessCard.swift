@@ -15,6 +15,16 @@ struct BrightnessCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
+            brightnessControls
+                .disabled(preview || store.isProbing)
+                .task { await store.probe() }
+            Divider()
+            KeepAwakeCard(preview: preview, compact: true)
+        }
+    }
+
+    private var brightnessControls: some View {
+        VStack(alignment: .leading, spacing: 6) {
             Label("屏幕亮度", systemImage: "sun.max")
                 .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
                 .foregroundStyle(.secondary)
@@ -47,8 +57,6 @@ struct BrightnessCard: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .disabled(preview || store.isProbing)
-        .task { await store.probe() }
     }
 }
 

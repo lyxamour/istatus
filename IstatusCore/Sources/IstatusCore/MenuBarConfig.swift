@@ -97,6 +97,7 @@ public enum DropdownSection: String, Codable, CaseIterable {
     case probeList = "probe.list"
     case clockTime = "clock.time"
     case brightness = "display.brightness"
+    case keepAwake = "display.keepAwake"
 
     public var module: AppSettings.Module? {
         switch self {
@@ -108,7 +109,7 @@ public enum DropdownSection: String, Codable, CaseIterable {
         case .loadAverage: return .load
         case .probeList: return .probe
         case .clockTime: return .clock
-        case .brightness: return nil
+        case .brightness, .keepAwake: return nil
         }
     }
 
@@ -133,10 +134,11 @@ public enum DropdownSection: String, Codable, CaseIterable {
         case .probeList: return "拨测"
         case .clockTime: return "时间"
         case .brightness: return "屏幕亮度"
+        case .keepAwake: return "一直常亮"
         }
     }
 
-    /// 「+」添加菜单的分组名（按模块分组，亮度归「屏幕」组）。
+    /// 「+」添加菜单的分组名（按模块分组，亮度和常亮归「屏幕」组）。
     public var addGroup: String { module?.displayName ?? "屏幕" }
 
     public static var addGroups: [String] {

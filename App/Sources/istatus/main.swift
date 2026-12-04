@@ -12,6 +12,7 @@ import Disk
 import GPU
 import Probe
 import Brightness
+import KeepAwake
 
 // 菜单栏壳：按 menubar.config 每个菜单栏项一个 NSStatusItem（MenuBarRender），点任一项弹该项下拉
 // （分区 = 该项 dropdown，按存储顺序）；统一调度器驱动读数。
@@ -46,6 +47,7 @@ enum Shared {
     static let gpuStore = GPUStore()
     static let probeStore = ProbeStore(samples: ProbeSampleStore.shared)
     @MainActor static let brightnessStore = BrightnessStore()
+    @MainActor static let keepAwakeStore = KeepAwakeStore()
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
@@ -93,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        Shared.keepAwakeStore.restore()
         applySettings()
 
         setupTrayTimer()
@@ -170,6 +173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     }
 
     // 已在运行时再次打开（open / Finder / Spotlight）同样弹出设置窗口
+    func applicationWillTerminate(_ notification: Notification) {
+        Shared.keepAwakeStore.releaseForTermination()
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         openSettings()
         return false
@@ -837,7 +844,13 @@ struct CombinedPanel: View {
                 summary(entry)
             }
         } else {
-            PanelBlock { BrightnessCard(preview: preview) }
+            PanelBlock {
+                switch entry.section {
+                case .brightness: BrightnessCard(preview: preview)
+                case .keepAwake: KeepAwakeCard(preview: preview)
+                default: EmptyView()
+                }
+            }
         }
     }
 
@@ -1029,7 +1042,7 @@ struct CombinedPanel: View {
             }
         case .clockTime:
             ClockEntryRow(entry: entry)
-        case .brightness:
+        case .brightness, .keepAwake:
             EmptyView()
         }
     }

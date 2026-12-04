@@ -24,6 +24,8 @@ packages:
     path: Modules/Probe
   Brightness:
     path: Modules/Brightness
+  KeepAwake:
+    path: Modules/KeepAwake
 schemes:
   istatus:
     build:
@@ -50,6 +52,7 @@ targets:
       - package: GPU
       - package: Probe
       - package: Brightness
+      - package: KeepAwake
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.istatus.app

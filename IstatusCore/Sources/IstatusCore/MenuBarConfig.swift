@@ -96,8 +96,9 @@ public enum DropdownSection: String, Codable, CaseIterable {
     case loadAverage = "load.avg"
     case probeList = "probe.list"
     case clockTime = "clock.time"
+    case brightness = "display.brightness"
 
-    public var module: AppSettings.Module {
+    public var module: AppSettings.Module? {
         switch self {
         case .cpuOverview, .cpuCores, .cpuProcesses: return .cpu
         case .gpuOverview: return .gpu
@@ -107,6 +108,7 @@ public enum DropdownSection: String, Codable, CaseIterable {
         case .loadAverage: return .load
         case .probeList: return .probe
         case .clockTime: return .clock
+        case .brightness: return nil
         }
     }
 
@@ -130,6 +132,16 @@ public enum DropdownSection: String, Codable, CaseIterable {
         case .loadAverage: return "负载"
         case .probeList: return "拨测"
         case .clockTime: return "时间"
+        case .brightness: return "屏幕亮度"
+        }
+    }
+
+    /// 「+」添加菜单的分组名（按模块分组，亮度归「屏幕」组）。
+    public var addGroup: String { module?.displayName ?? "屏幕" }
+
+    public static var addGroups: [String] {
+        allCases.filter(\.isAddable).map(\.addGroup).reduce(into: []) { groups, group in
+            if !groups.contains(group) { groups.append(group) }
         }
     }
 
@@ -338,7 +350,7 @@ public struct MenuBarConfig: Codable, Equatable {
 
     /// 需要采样的模块 = 任一展示块或下拉条目用到的模块，按 Module.allCases 顺序。
     public var sampledModules: [AppSettings.Module] {
-        let used = Set(items.flatMap { $0.blocks.map(\.metric.module) + $0.dropdown.map(\.section.module) })
+        let used = Set(items.flatMap { $0.blocks.map(\.metric.module) + $0.dropdown.compactMap(\.section.module) })
         return AppSettings.Module.allCases.filter(used.contains)
     }
 

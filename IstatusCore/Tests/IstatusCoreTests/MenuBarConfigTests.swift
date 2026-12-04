@@ -269,6 +269,18 @@ final class MenuBarConfigTests: XCTestCase {
         XCTAssertEqual(DropdownSection.allCases.filter(\.hasCurve), [.cpuOverview, .gpuOverview, .netRate, .loadAverage])
     }
 
+    func testBrightnessCanBeAddedAndPersistsInScreenGroup() throws {
+        var config = MenuBarConfig.makeDefault()
+        let item = try XCTUnwrap(config.items.first)
+        let id = try XCTUnwrap(config.addEntry(.brightness, to: item.id))
+        let restored = try JSONDecoder().decode(MenuBarConfig.self, from: JSONEncoder().encode(config))
+        XCTAssertEqual(restored.items[0].dropdown.first { $0.id == id }?.section, .brightness)
+        XCTAssertEqual(DropdownSection.brightness.addGroup, "屏幕")
+        XCTAssertTrue(DropdownSection.addGroups.contains("屏幕"))
+        XCTAssertNil(DropdownSection.brightness.module)
+        XCTAssertFalse(DropdownSection.brightness.isHalfWidth)
+    }
+
     // MARK: persistence
 
     func testConfigPersistsAcrossInstances() {

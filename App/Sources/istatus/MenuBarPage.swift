@@ -337,11 +337,15 @@ struct MenuBarPage: View {
                     Text("下拉没有内容。点下方 + 添加。").foregroundStyle(.secondary).padding(8)
                 }
                 Menu {
-                    ForEach(DropdownSection.allCases.filter(\.isAddable), id: \.self) { section in
-                        Button(section.title) {
-                            var id: UUID?
-                            model.edit { id = $0.addEntry(section, to: item.id) }
-                            editingEntry = id
+                    ForEach(DropdownSection.addGroups, id: \.self) { group in
+                        Section(group) {
+                            ForEach(DropdownSection.allCases.filter { $0.isAddable && $0.addGroup == group }, id: \.self) { section in
+                                Button(section.title) {
+                                    var id: UUID?
+                                    model.edit { id = $0.addEntry(section, to: item.id) }
+                                    editingEntry = id
+                                }
+                            }
                         }
                     }
                 } label: {
@@ -374,7 +378,7 @@ struct MenuBarPage: View {
             selectedItem = item.id
             editingEntry = entry.id
         } label: {
-            CombinedPanel(model: previewCard).entryBlock(entry)
+            CombinedPanel(model: previewCard).entryBlock(entry, preview: true)
             .allowsHitTesting(false)
             .frame(maxWidth: .infinity, alignment: .leading)
             .overlay(RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius).strokeBorder(editing ? Color.primary.opacity(0.7) : Color.clear, lineWidth: 1))
@@ -1021,6 +1025,7 @@ extension DropdownSection {
         case .loadAverage: return "1.82 · 1.64 · 1.40"
         case .probeList: return "1.1.1.1 icmp 18 ms · git.corp tcp:22 42 ms"
         case .clockTime: return "12/02 周三 14:03:27"
+        case .brightness: return "内建显示器 75% · 综合亮度 72%"
         }
     }
 }

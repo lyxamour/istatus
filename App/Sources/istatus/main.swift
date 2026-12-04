@@ -11,6 +11,7 @@ import Load
 import Disk
 import GPU
 import Probe
+import Brightness
 
 // 菜单栏壳：按 menubar.config 每个菜单栏项一个 NSStatusItem（MenuBarRender），点任一项弹该项下拉
 // （分区 = 该项 dropdown，按存储顺序）；统一调度器驱动读数。
@@ -44,6 +45,7 @@ enum Shared {
     static let diskStore = DiskStore()
     static let gpuStore = GPUStore()
     static let probeStore = ProbeStore(samples: ProbeSampleStore.shared)
+    @MainActor static let brightnessStore = BrightnessStore()
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
@@ -464,7 +466,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             flyoutPanel = panel
             return panel
         }()
-        let module = entry.section.module
+        guard let module = entry.section.module else { return }
         if flyoutModule != module || flyoutHosting == nil {
             let hosting = NSHostingController(rootView: PopoverRoot(module: module))
             // 内容随采样变高 / 变矮（「采样中…」→ 曲线、拨测目标增减）时按新尺寸重摆，顶边仍对齐分区顶
@@ -826,30 +828,33 @@ struct CombinedPanel: View {
         }
     }
 
-    func entryBlock(_ entry: DropdownEntry) -> some View {
-        PanelBlock {
-            header(entry)
-            if entry.section == .first(of: entry.section.module) {
-                headline(entry)
+    @ViewBuilder
+    func entryBlock(_ entry: DropdownEntry, preview: Bool = false) -> some View {
+        if let module = entry.section.module {
+            PanelBlock {
+                header(entry, module: module)
+                if entry.section == .first(of: module) { headline(module, entry: entry) }
+                summary(entry)
             }
-            summary(entry)
+        } else {
+            PanelBlock { BrightnessCard(preview: preview) }
         }
     }
 
     // 分区标题（可点，› 提示可展开所属模块完整卡片）… 右侧主数值（只在该模块的首个分区，如「CPU 概览」）
-    private func header(_ entry: DropdownEntry) -> some View {
+    private func header(_ entry: DropdownEntry, module: AppSettings.Module) -> some View {
         let section = entry.section
         return HStack(spacing: 6) {
             // 时间没有完整卡片：标题不展开、不带 ›
-            Button { if section.module != .clock { model.card.toggle(entry.id) } } label: {
+            Button { if module != .clock { model.card.toggle(entry.id) } } label: {
                 HStack(spacing: 4) {
                     // R62 D2：块头 = 字形 + 名称
-                    Image(systemName: section.module.symbol)
+                    Image(systemName: module.symbol)
                         .font(.system(size: 10, weight: .medium))
                     Text(section.title)
                         .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
                         .tracking(PanelMetrics.headerTracking)
-                    if section.module != .clock {
+                    if module != .clock {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 9, weight: .semibold))
                             .rotationEffect(.degrees(model.card.expanded == entry.id ? 180 : 0))
@@ -859,7 +864,7 @@ struct CombinedPanel: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("打开\(section.module.displayName)完整卡片")
+            .help("打开\(module.displayName)完整卡片")
             .accessibilityLabel(section.title)
             .accessibilityIdentifier("combined.section.\(section.rawValue)")
             Spacer(minLength: 2)
@@ -918,8 +923,8 @@ struct CombinedPanel: View {
     }
 
     @ViewBuilder
-    private func headline(_ entry: DropdownEntry) -> some View {
-        switch entry.section.module {
+    private func headline(_ module: AppSettings.Module, entry: DropdownEntry) -> some View {
+        switch module {
         case .cpu:
             if let total = cpu.sample?.total { bigValue("\(Int(total.rounded()))", "%", usageTint(total).color) }
         case .ram:
@@ -1024,6 +1029,8 @@ struct CombinedPanel: View {
             }
         case .clockTime:
             ClockEntryRow(entry: entry)
+        case .brightness:
+            EmptyView()
         }
     }
 

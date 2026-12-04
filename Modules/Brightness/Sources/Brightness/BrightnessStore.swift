@@ -79,20 +79,29 @@ public final class BrightnessStore: ObservableObject {
 
     /// 手势开始时捕获基线，以便拖过上下限后回拉仍保留各屏比例。
     public func setCombined(combinedPercentage: Double, baseline: [BrightnessDisplay], includeDDC: Bool) {
+        let targets = Self.combinedTargets(combinedPercentage: combinedPercentage, baseline: baseline)
+        for display in baseline where includeDDC || display.route != .ddc {
+            if let target = targets[display.uuid] { setBrightness(display, target) }
+        }
+    }
+
+    public static func combinedTargets(combinedPercentage: Double, baseline: [BrightnessDisplay]) -> [UUID: Double] {
         guard combinedPercentage.isFinite,
-              let reference = baseline.first(where: { $0.maxNits > 0 }) ?? baseline.first else { return }
+              let reference = baseline.first(where: { $0.maxNits > 0 }) ?? baseline.first else { return [:] }
         let newReference = min(max(combinedPercentage / 100, 0), 1)
         let nits = CombinedBrightnessMath.targetNits(combined: combinedPercentage, referenceMaxNits: reference.maxNits)
-        for display in baseline where includeDDC || display.route != .ddc {
+        var targets: [UUID: Double] = [:]
+        for display in baseline {
             let target = reference.maxNits > 0 ? CombinedBrightnessMath.targetFraction(
                 targetNits: nits, displayMaxNits: display.maxNits
             ) : nil
-            setBrightness(display, target ?? CombinedBrightnessMath.fallbackFraction(
+            targets[display.uuid] = target ?? CombinedBrightnessMath.fallbackFraction(
                 displayCurrentFraction: display.fraction,
                 oldRefFraction: reference.fraction,
                 newRefFraction: newReference
-            ))
+            )
         }
+        return targets
     }
 
     /// 只恢复本应用关掉的自动亮度。写入失败时保留恢复入口。

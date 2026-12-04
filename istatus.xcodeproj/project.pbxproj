@@ -9,12 +9,14 @@
 /* Begin PBXBuildFile section */
 		0F5ACBB170AE113187916479 /* StatusBarUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81FED2232FA3A9403C154346 /* StatusBarUITests.swift */; };
 		2672798340F282108517543F /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D2110355ED8F111E00107F /* main.swift */; };
+		29E68C4A41E760D267F5C1B4 /* BrightnessCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AFFDA37937C3CBE1C2FA3B2 /* BrightnessCard.swift */; };
 		40DCE9A791A50770389E95D2 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB0B63B9742769100D0906A /* SettingsView.swift */; };
 		553D9FB3D39E0561535BA8C2 /* Net in Frameworks */ = {isa = PBXBuildFile; productRef = 39E2405910DB5F3E7B81476F /* Net */; };
 		62C00FE6380A6B7F4D057E27 /* SparkleUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B59257541A6A7EBCDCDDE47 /* SparkleUpdater.swift */; };
 		7352D3783983FAB7C23B8505 /* IstatusCore in Frameworks */ = {isa = PBXBuildFile; productRef = B15EBE0FACD39B601B943C1A /* IstatusCore */; };
 		7BB831C0DC2E6E3C964EC7B6 /* Disk in Frameworks */ = {isa = PBXBuildFile; productRef = 179E9E284017478469C70E4D /* Disk */; };
 		7FBB2D1910AD056908538785 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 588EB993EDFB238ED6BEB523 /* Assets.xcassets */; };
+		83B7F401909D46966BFA53C0 /* Brightness in Frameworks */ = {isa = PBXBuildFile; productRef = 34AF6225C015525B6EC01595 /* Brightness */; };
 		85AFCF23619EE5DACC6F20DF /* CPU in Frameworks */ = {isa = PBXBuildFile; productRef = 747304ECCA3A6F4FD570A9B6 /* CPU */; };
 		95248C14E1142B279FC7ED46 /* MenuBarPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A7686ABF6E735C8574C5A60 /* MenuBarPage.swift */; };
 		9C667D15EB83512AC5447D4C /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 87FC3DB5E10D5C56DCF5357A /* Sparkle */; };
@@ -39,7 +41,9 @@
 /* Begin PBXFileReference section */
 		1B59257541A6A7EBCDCDDE47 /* SparkleUpdater.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SparkleUpdater.swift; sourceTree = "<group>"; };
 		3225F08AC7F6F88D46D74515 /* Load */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Load; path = Modules/Load; sourceTree = SOURCE_ROOT; };
+		346B942941FE7AC88395B665 /* Brightness */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Brightness; path = Modules/Brightness; sourceTree = SOURCE_ROOT; };
 		39BD3FA888670C76E9B18AD4 /* TraySnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraySnapshots.swift; sourceTree = "<group>"; };
+		4AFFDA37937C3CBE1C2FA3B2 /* BrightnessCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrightnessCard.swift; sourceTree = "<group>"; };
 		588EB993EDFB238ED6BEB523 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		66C18F010E7EA90FF794895B /* RAM */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RAM; path = Modules/RAM; sourceTree = SOURCE_ROOT; };
 		7A7686ABF6E735C8574C5A60 /* MenuBarPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuBarPage.swift; sourceTree = "<group>"; };
@@ -71,6 +75,7 @@
 				7BB831C0DC2E6E3C964EC7B6 /* Disk in Frameworks */,
 				FD6B53045877E5A77C22D508 /* GPU in Frameworks */,
 				FD4CDE8D08D4C9815D21A2F4 /* Probe in Frameworks */,
+				83B7F401909D46966BFA53C0 /* Brightness in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -89,6 +94,7 @@
 		6F1B2DED814AE692A12CE420 /* Packages */ = {
 			isa = PBXGroup;
 			children = (
+				346B942941FE7AC88395B665 /* Brightness */,
 				E584B7E8CD6B02826938246A /* CPU */,
 				A734CBD37CF3A819109D051C /* Disk */,
 				E57DDF1CA9B844BCA33E0E0B /* GPU */,
@@ -115,6 +121,7 @@
 			isa = PBXGroup;
 			children = (
 				588EB993EDFB238ED6BEB523 /* Assets.xcassets */,
+				4AFFDA37937C3CBE1C2FA3B2 /* BrightnessCard.swift */,
 				92D2110355ED8F111E00107F /* main.swift */,
 				7A7686ABF6E735C8574C5A60 /* MenuBarPage.swift */,
 				FBB0B63B9742769100D0906A /* SettingsView.swift */,
@@ -179,6 +186,7 @@
 				179E9E284017478469C70E4D /* Disk */,
 				301A3E94296B452B88885B6A /* GPU */,
 				EF388CFB8EDB20EDEF6476BE /* Probe */,
+				34AF6225C015525B6EC01595 /* Brightness */,
 			);
 			productName = istatus;
 			productReference = F2D6628A1519C0ACBB919876 /* istatus.app */;
@@ -209,6 +217,7 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				CF4A414BF7C0C7D60A43E87C /* XCRemoteSwiftPackageReference "Sparkle" */,
+				5E5C86B00375AB03211C5991 /* XCLocalSwiftPackageReference "Modules/Brightness" */,
 				5C5A2674B4146C90AC0F7A90 /* XCLocalSwiftPackageReference "Modules/CPU" */,
 				09693569DD1BA80383B460C2 /* XCLocalSwiftPackageReference "Modules/Disk" */,
 				57839AF1E2618CC052DC2FF6 /* XCLocalSwiftPackageReference "Modules/GPU" */,
@@ -245,6 +254,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				29E68C4A41E760D267F5C1B4 /* BrightnessCard.swift in Sources */,
 				95248C14E1142B279FC7ED46 /* MenuBarPage.swift in Sources */,
 				40DCE9A791A50770389E95D2 /* SettingsView.swift in Sources */,
 				62C00FE6380A6B7F4D057E27 /* SparkleUpdater.swift in Sources */,
@@ -525,6 +535,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Modules/CPU;
 		};
+		5E5C86B00375AB03211C5991 /* XCLocalSwiftPackageReference "Modules/Brightness" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Modules/Brightness;
+		};
 		9D6E7DE3845B8DB80BB04E39 /* XCLocalSwiftPackageReference "Modules/Load" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Modules/Load;
@@ -558,6 +572,10 @@
 		301A3E94296B452B88885B6A /* GPU */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = GPU;
+		};
+		34AF6225C015525B6EC01595 /* Brightness */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = Brightness;
 		};
 		39E2405910DB5F3E7B81476F /* Net */ = {
 			isa = XCSwiftPackageProductDependency;

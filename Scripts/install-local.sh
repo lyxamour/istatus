@@ -28,7 +28,31 @@ cleanup() {
     if [ ! -e "$backup" ]; then rm -rf -- "$stage"; fi
 }
 trap cleanup EXIT
- ditto "$app" "$stage/istatus.app"
+ditto "$app" "$stage/istatus.app"
+identity=${ISTATUS_INSTALL_SIGN_IDENTITY:-}
+requirement=
+# 普通重装沿用已安装版本的证书。签名失败时保留旧版本及其授权。
+if [ -z "$identity" ] && [ -d "$target" ]; then
+    signature=$(codesign --display --verbose=2 "$target" 2>&1)
+    if ! grep -qx 'Signature=adhoc' <<< "$signature"; then
+        codesign --display --extract-certificates="$stage/cert-" "$target"
+        identity=$(shasum -a 1 "$stage/cert-0" | cut -d ' ' -f 1 | tr '[:lower:]' '[:upper:]')
+        requirement=$(codesign --display --requirements - "$target" | sed -n 's/^designated => //p')
+        if [ -z "$identity" ] || [ -z "$requirement" ]; then
+            echo '无法读取已安装版本的签名身份，已取消重装。' >&2
+            exit 1
+        fi
+    fi
+fi
+if [ -n "$identity" ]; then
+    codesign --force --timestamp=none --sign "$identity" "$stage/istatus.app"
+    codesign --verify --deep --strict "$stage/istatus.app"
+    if [ -n "$requirement" ]; then
+        codesign --verify --test-requirement="=$requirement" "$stage/istatus.app"
+    fi
+else
+    echo '本地构建使用临时签名。可在安装时设置 ISTATUS_INSTALL_SIGN_IDENTITY，避免重装后反复授权。' >&2
+fi
 xattr -w "$marker" istatus "$stage/istatus.app"
 if [ -e "$target" ]; then mv "$target" "$backup"; fi
 mv "$stage/istatus.app" "$target"

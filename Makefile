@@ -25,9 +25,13 @@ test:
 		fi; \
 	done
 
+# 固定签名身份（钥匙串证书 SHA-1）：ad-hoc 签名每次构建哈希都变，TCC 授权随之作废；
+# 固定身份让重装后的应用被认成同一个，辅助功能与输入监听授权只需授一次。
+SIGN_IDENTITY ?= 129594A2A4D1FF795BC501F877D812E0FAFB4CD8
+
 install:
 	@"$(BUILD_SCRIPT)" "$(BUILD_DIR)"
-	@"$(CURDIR)/Scripts/install-local.sh" "$(BUILD_DIR)/DerivedData/Build/Products/Release/istatus.app" "$(INSTALL_DIR)"
+	ISTATUS_INSTALL_SIGN_IDENTITY="$(SIGN_IDENTITY)" "$(CURDIR)/Scripts/install-local.sh" "$(BUILD_DIR)/DerivedData/Build/Products/Release/istatus.app" "$(INSTALL_DIR)"
 
 clean:
 	rm -rf -- "$(CURDIR)/build/release" "$(CURDIR)/.scratch/build" "$(CURDIR)/IstatusCore/.build" $(foreach module,$(MODULES),"$(CURDIR)/Modules/$(module)/.build")

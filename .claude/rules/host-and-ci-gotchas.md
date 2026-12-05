@@ -24,6 +24,7 @@ xcodebuild test -project istatus.xcodeproj -scheme istatus -configuration Debug 
 - If it reports `requires user authentication`, a background run fails with EXIT=65 `Timed out while enabling automation mode.`; retrying does not help. Hand the command to the user to run with `!` in the prompt box.
 - The installed `/Applications/istatus.app` shares bundle id `com.istatus.app` with the test build; a running copy skews status-item counts and steals clicks. It relaunches on its own between runs (2026-12-01: quit pid 11386, 40 min later pid 90286 was running and 3 UI tests failed). Check `pgrep -fl /Applications/istatus.app` before **every** UI run, so ask for authorization to quit it before each run and reopen once at the end; a quit-once grant was not enough.
 - Settings-editing UI tests launch through `StatusBarUITests::launchApp`, which passes the DEBUG-only `-istatus.defaultsSuite` / `-istatus.uitest.menubarConfig` seam; why `-menubar.config` and absolute-path suites fail is commented at `IstatusCore/Sources/IstatusCore/AppSettings.swift::shared`. Runs leave `~/Library/Preferences/com.istatus.app.uitest.plist`.
+- SwiftUI views with `opacity(0)` (coverflow far-cards) drop out of the accessibility tree: `XCUIElement` queries for their text fail even though the view is on screen (found 2026-12-05 with the theme-picker far-card sample assertions). Assert only visible cards, or drive the assertion through the model seam instead of querying a hidden view.
 
 ## Status-item popover behavior
 
@@ -37,6 +38,18 @@ Popover close bugs (outside click, app switch, close-then-reopen) appear only wh
 ## Gamma tables reset when the setting process exits
 
 `CGSetDisplayTransferByTable` dims system-wide (a child process reads the dimmed table), but WindowServer restores the default table as soon as the process that set it exits (verified 2026-12-05, macOS 27.2). A one-shot CLI cannot leave a display dimmed; only a long-lived process (istatus itself) can hold a gamma dim. Also: the "query table length first" form `CGGetDisplayTransferByTable(display, 0, nil, nil, nil, &count)` fails on this OS — pass a fixed capacity (tables are 1024 entries) instead. Implementation: `Modules/Brightness/Sources/Brightness/GammaBridge.swift`.
+
+## Unit-test coverage
+
+`make test` has no coverage wiring; measure per package with SwiftPM (recipe verified 2026-12-05 on Modules/Brightness; same shape for IstatusCore):
+
+```sh
+swift test --package-path Modules/Brightness --enable-code-coverage
+xcrun llvm-cov report Modules/Brightness/.build/debug/BrightnessTests.xctest/Contents/MacOS/BrightnessTests \
+  -instr-profile=Modules/Brightness/.build/debug/codecov/default.profdata Modules/Brightness/Sources
+```
+
+Expectation (user-set 2026-12-05): when whole-machine/UI testing is waived, unit-testable code targets ≥95% line coverage in the isolated test run. Hardware-bound paths (DDC/DisplayServices calls, GammaBridge CG calls) are exempt; cover the pure math around them instead.
 
 ## gitnexus index
 

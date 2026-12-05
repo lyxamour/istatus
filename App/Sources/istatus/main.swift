@@ -417,12 +417,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // 每次打开子卡片收起；先按不滚动排版量自然高度，超出屏幕可见高度才改为分区滚动 + 固定高度
         combinedModel.itemID = menuItem.id
         combinedModel.card = CombinedCard(entries: menuItem.dropdown)
-        let natural = NSHostingController(rootView: CombinedPanel(model: combinedModel)).view.fittingSize.height
+        // 波次 1：合并卡片改 AppKit 手绘面板（无 SwiftUI 树）；preferredContentSize 变化由 NSPopover 跟随，
+        // 等价原 hosting.sizingOptions = .preferredContentSize（DropdownPanelController.viewDidLayout 维护）
+        let naturalPanel = DropdownPanelController(model: combinedModel)
+        let natural = naturalPanel.view.fittingSize.height
         let limit = CombinedCard.maxHeight(visibleScreenHeight: Double(sender.window?.screen?.visibleFrame.height ?? .greatestFiniteMagnitude))
-        let hosting = NSHostingController(rootView: CombinedPanel(model: combinedModel, maxHeight: natural > limit ? limit : nil))
-        hosting.sizingOptions = .preferredContentSize // 打开期间分区增减或内容变高时跟随
-        popover.contentViewController = hosting
-        popover.contentSize = hosting.view.fittingSize
+        let panelController = natural > limit ? DropdownPanelController(model: combinedModel, maxHeight: limit) : naturalPanel
+        popover.contentViewController = panelController
+        popover.contentSize = panelController.view.fittingSize
         popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
         cancelHover() // 该项已弹出：悬浮计时作废，不重复弹
         scheduler.setPopoverOpen(true)

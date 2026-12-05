@@ -1422,7 +1422,11 @@ private final class BrightnessSlider: NSSlider {
 
     init(value: Double, change: @escaping (Double, Bool) -> Void) {
         self.change = change
-        super.init(value: value, minValue: 0, maxValue: 1, target: nil, action: nil)
+        // super.init(value:...) 会被编译器解析成类工厂选择器 sliderWithValue:…，运行时发实例崩溃；frame 初始化再设属性
+        super.init(frame: .zero)
+        minValue = 0
+        maxValue = 1
+        doubleValue = value
         isContinuous = true
         target = self
         action = #selector(valueChanged)

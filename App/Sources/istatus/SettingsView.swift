@@ -754,11 +754,20 @@ enum SettingsWindowOpener {
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
             w.contentMinSize = NSSize(width: 700, height: 432)
+            // 关闭即释放 SwiftUI 树（设置窗是全应用最大的界面树，启动即弹、常驻会一直占内存），下次 open 重建
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: w, queue: .main) { note in
+                (note.object as? NSWindow)?.contentView = nil
+            }
+            w.isReleasedWhenClosed = false
+            w.center()
+            window = w
+        }
+        if window?.contentView == nil {
             // hosting view 默认按 SwiftUI 理想宽度布局，Form 会撑到窗口外；
             // 四边钉住 contentView 才能让 SwiftUI 拿到真实窗口宽度。
             let host = NSHostingView(rootView: SettingsView())
             host.translatesAutoresizingMaskIntoConstraints = false
-            w.contentView = host
+            window?.contentView = host
             if let content = host.superview {
                 NSLayoutConstraint.activate([
                     host.leadingAnchor.constraint(equalTo: content.leadingAnchor),
@@ -767,9 +776,6 @@ enum SettingsWindowOpener {
                     host.bottomAnchor.constraint(equalTo: content.bottomAnchor),
                 ])
             }
-            w.isReleasedWhenClosed = false
-            w.center()
-            window = w
         }
         syncAppearance()
         NSApp.activate(ignoringOtherApps: true)

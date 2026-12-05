@@ -22,6 +22,10 @@ Before adding or moving localized strings, editing `L10n.swift` or `IstatusCore`
 
 Before adding a field to or changing a field's type in `menubar.config` (or any persisted config JSON), migrating legacy config values, or debugging a "settings reset to defaults" report, read `.claude/rules/config-compat-gotchas.md`.
 
+### App build and parallel lanes
+
+Before adding, renaming, or deleting App source files, running `xcodebuild` against `istatus.xcodeproj`, fixing a `type-check in reasonable time` error, or diagnosing a package test failure while parallel agents share the working tree, read `.claude/rules/build-gotchas.md`.
+
 ### Domain docs
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.

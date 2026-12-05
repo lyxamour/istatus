@@ -51,6 +51,16 @@ xcrun llvm-cov report Modules/Brightness/.build/debug/BrightnessTests.xctest/Con
 
 Expectation (user-set 2026-12-05): when whole-machine/UI testing is waived, unit-testable code targets ≥95% line coverage in the isolated test run. Hardware-bound paths (DDC/DisplayServices calls, GammaBridge CG calls) are exempt; cover the pure math around them instead.
 
+## A piped `git push` hides its result
+
+Piping `git push` through `tail`/`head` loses the exit code in the pipe, so a failed push can read as success (2026-12-05). Judge a push by the outer exit code only:
+
+```sh
+git push origin master > push.log 2>&1; echo EXIT=$?
+```
+
+Output text alone is not success evidence; `EXIT=0` is (confirm the remote head with `git ls-remote origin master` when it matters).
+
 ## gitnexus index
 
 `.gitnexus/meta.json` `lastCommit` lags `HEAD` (2026-12-01: index at `de2a538`, HEAD `24e00a5`). Swift types added since are missing: `impact` returned `Target 'CombinedCard' not found`. Compare `lastCommit` with `git rev-parse HEAD`; when they differ, run `gitnexus analyze` or confirm callers with `grep -rn <Symbol> App IstatusCore Modules`.

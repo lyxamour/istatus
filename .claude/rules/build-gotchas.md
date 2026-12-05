@@ -14,6 +14,10 @@ Deeply nested closures inside a large `body` can push the type checker past its 
 
 After new IstatusCore source files are added, `build/debug/DerivedData` can keep serving the old module product, so the new file never compiles and the old symbols are still reported. Clear the DerivedData once when a build behaves as if the new file is absent (wave3, 2026-12-05).
 
+## Candidate file names in plans may not exist
+
+App-layer plans, specs, and dispatch prompts sometimes name source files that were never created (issue-close round, 2026-12-05: 4 candidate filenames absent; the logic actually lives in `App/Sources/istatus/main.swift` / `MenuBarPage.swift`). Before dispatching work or auditing against a file list, `ls App/Sources/istatus/` and anchor each item to a real file — App logic concentrates in a handful of large files, not one file per feature.
+
 ## In a parallel-lane session, a test failure may belong to another lane
 
 Lanes share the working tree (worktrees are not used in this repo), so `swift test` on one lane's package also compiles other lanes' in-flight edits. A `type 'X' has no member 'Y'` failure can be another lane's half-finished symbol migration, not your change: laneA's Load/CPU and laneB's MenuBarPage.swift:936 both hit the in-flight removal of `ProbeTarget.defaultTargets` (2026-12-05). Before diagnosing your own diff, check `git status` / `git diff` on the failing file and the symbol's source; if another lane owns the edit, wait for that lane to land and rerun. A symbol migration that crosses packages should complete within one lane or one wave, not straddle them.

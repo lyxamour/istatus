@@ -12,7 +12,7 @@ The five canonical triage roles; label strings in `docs/agents/triage-labels.md`
 
 ### Host, UI tests, CI
 
-Before changing host state to make a test pass, writing tests that use `UserDefaults` suites, running UI tests, measuring unit-test coverage, verifying status-item popover behavior, trusting gitnexus results, judging a failed CI run, or editing `.github/workflows/`, read `.claude/rules/host-and-ci-gotchas.md`.
+Before changing host state to make a test pass, writing tests that use `UserDefaults` suites, running UI tests, measuring unit-test coverage, verifying status-item popover behavior, trusting gitnexus results, judging a failed CI run, verifying that a push landed, or editing `.github/workflows/`, read `.claude/rules/host-and-ci-gotchas.md`.
 
 ### Localization
 
@@ -24,7 +24,7 @@ Before adding a field to or changing a field's type in `menubar.config` (or any 
 
 ### App build and parallel lanes
 
-Before adding, renaming, or deleting App source files, running `xcodebuild` against `istatus.xcodeproj`, fixing a `type-check in reasonable time` error, or diagnosing a package test failure while parallel agents share the working tree, read `.claude/rules/build-gotchas.md`.
+Before adding, renaming, or deleting App source files, running `xcodebuild` against `istatus.xcodeproj`, fixing a `type-check in reasonable time` error, diagnosing a package test failure while parallel agents share the working tree, or dispatching/auditing work against a list of App source files, read `.claude/rules/build-gotchas.md`.
 
 ### Domain docs
 

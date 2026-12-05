@@ -1,15 +1,15 @@
 import Foundation
 
-/// 设置窗口页面：菜单栏（#50，默认页）、通用、调度；模块页与「合并」页已由 #51 移除。
+/// 设置窗口页面：菜单栏（#50，默认页）、用量提示与调度（合并页）、主题；模块页与「合并」页已由 #51 移除。
 public enum SettingsPage: Hashable, CaseIterable {
     case menuBar
-    case general, schedule
+    case usage, theme
 
     public var title: String {
         switch self {
         case .menuBar: return "菜单栏"
-        case .general: return "通用"
-        case .schedule: return "调度"
+        case .usage: return "用量提示与调度"
+        case .theme: return "主题"
         }
     }
 }

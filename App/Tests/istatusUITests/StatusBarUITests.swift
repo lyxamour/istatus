@@ -155,7 +155,7 @@ final class StatusBarUITests: XCTestCase {
         let open = app.menuItems["设置…（⌘,）"]
         XCTAssertTrue(open.waitForExistence(timeout: 5), "更多菜单应有设置入口")
         open.click()
-        for page in ["menubar", "general", "schedule"] {
+        for page in ["menubar", "usage", "theme"] {
             XCTAssertTrue(app.buttons["settings.page.\(page)"].waitForExistence(timeout: 5), "设置侧栏缺少 \(page) 页")
         }
         XCTAssertTrue(element(app, "menubar.strip").waitForExistence(timeout: 5), "设置窗口应打开在菜单栏页")
@@ -166,8 +166,8 @@ final class StatusBarUITests: XCTestCase {
     // R52：通用页每张主题卡下方都有完整样例（菜单栏各处 + 下拉面板各处）；只读断言，不点卡片（主题写在用户默认库）
     func testEveryThemeCardShowsFullSample() {
         let app = launchApp(items: Self.cpuOnly, openSettings: true)
-        let general = app.buttons["settings.page.general"]
-        XCTAssertTrue(general.waitForExistence(timeout: 10), "设置侧栏应有通用页")
+        let general = app.buttons["settings.page.theme"]
+        XCTAssertTrue(general.waitForExistence(timeout: 10), "设置侧栏应有主题页")
         general.click()
         let parts = ["menubar", "label", "low", "medium", "high", "netDown", "netUp", "sparkline", "bar", "icon", "probe",
                      "panel", "panel.text", "panel.secondary", "panel.curve"]

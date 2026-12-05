@@ -718,20 +718,27 @@ struct PopoverRoot: View {
             PanelFooter()
         }
         .cardChrome(isLight: themeMgr.palette.isLight)
+        // 语义色（.primary / .secondary）随主题深浅，不随系统（固定浅色主题 + 深色系统时白字不可读）
+        .environment(\.colorScheme, themeMgr.palette.isLight ? .light : .dark)
     }
 }
 
-// 系统 popover 材质（R62：全部主题的面板都用它，不再用主题底色）
+// 系统 popover 材质（R62：全部主题的面板都用它，不再用主题底色）；材质深浅随主题（用户拍板：主题纳入面板容器）
 struct PopoverMaterial: NSViewRepresentable {
+    let dark: Bool
+
     func makeNSView(context: Context) -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .popover
         view.blendingMode = .behindWindow
         view.state = .active
+        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         return view
     }
 
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {
+        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    }
 }
 
 extension AppSettings.Module {
@@ -752,10 +759,19 @@ extension AppSettings.Module {
 
 extension View {
     // 卡片外壳：300 宽、内边距 8、系统 popover 材质（R62）；浅色面板外圈 18% 黑（q3：单独、合并都用）
-    func cardChrome(isLight: Bool) -> some View {
+    // solid: 设置窗口预览用实色底（popover 材质在普通窗口透出桌面，与设计稿平色不一致）；色值取材质平色实测（深 #2E3137 / 浅 #EFEFEF）
+    func cardChrome(isLight: Bool, solid: Bool = false) -> some View {
         padding(PanelMetrics.cardPadding)
             .frame(width: CombinedPanel.width, alignment: .topLeading)
-            .background(PopoverMaterial())
+            .background {
+                if solid {
+                    // 实色容器：主题条底（卡片色向正文混 8%），比内部 PanelBlock 的卡片色浅一档
+                    RoundedRectangle(cornerRadius: PanelMetrics.cardCornerRadius)
+                        .fill(Palette.wash)
+                } else {
+                    PopoverMaterial(dark: !isLight)
+                }
+            }
             .overlay {
                 if isLight {
                     RoundedRectangle(cornerRadius: PanelMetrics.cardCornerRadius)
@@ -816,6 +832,7 @@ struct CombinedPanel: View {
         }
         .frame(height: maxHeight.map { CGFloat($0 - 2 * PanelMetrics.cardPadding) })
         .cardChrome(isLight: themeMgr.palette.isLight)
+        .environment(\.colorScheme, themeMgr.palette.isLight ? .light : .dark)
         .coordinateSpace(name: Self.space)
         .onPreferenceChange(SectionTopsKey.self) { tops in
             model.sectionTops = tops
@@ -1432,7 +1449,10 @@ final class ThemeManager: ObservableObject {
 
     private func refresh() {
         let new = Self.current
-        if new != palette { palette = new }
+        if new != palette {
+            palette = new
+            SettingsWindowOpener.syncAppearance()
+        }
     }
 }
 

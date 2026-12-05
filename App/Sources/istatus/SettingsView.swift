@@ -19,25 +19,38 @@ extension NSColor {
     }
 }
 
-// 设置窗口（consumer 设计稿）：顶部「菜单栏 / 通用 / 调度」分段标签 + 行卡片页，默认打开菜单栏页。
-// 跟随系统深浅；@AppStorage 与 AppSettings 写同一批 UserDefaults key，改即生效（AppDelegate 观察默认库变化）。
+// 设置窗口（consumer 设计稿）：顶部「菜单栏 / 用量提示与调度 / 主题」分段标签 + 行卡片页，默认打开菜单栏页。
+// 整窗纳入主题：结构色从 ThemeManager 面板色板派生，主题或系统深浅切换即时换色；
+// @AppStorage 与 AppSettings 写同一批 UserDefaults key，改即生效（AppDelegate 观察默认库变化）。
 
-/// 设计稿色板（深 / 浅两套），用动态 NSColor 随窗口外观切换。
+/// 设计稿色板：结构色随当前主题（ThemeManager 面板色板）派生，设置窗口与下拉内容一致换色；
+/// adaptive(_:_:) 仍是「深 / 浅固定值跟随系统」，供与主题无关的字面色使用。
 enum Palette {
+    private static var pal: ThemePalette { ThemeManager.shared.palette }
     static func adaptive(_ dark: NSColor, _ light: NSColor) -> Color {
         Color(nsColor: NSColor(name: nil) { $0.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light })
     }
     static func adaptive(_ dark: UInt32, _ light: UInt32) -> Color { adaptive(NSColor(hex: dark), NSColor(hex: light)) }
 
-    static let text = adaptive(0xeef3ff, 0x20293a)
-    static let sub = adaptive(0xb3c1da, 0x52617b)
-    static let line = adaptive(0x3c4a61, 0xe2e7f0)
-    static let card = adaptive(0x222d40, 0xffffff)
-    static let wash = adaptive(0x293b5b, 0xedf3ff)
-    static let accent = adaptive(0xa9c6ff, 0x2858bd)
-    static let hover = adaptive(0x2c3950, 0xf3f6fc)
-    // 窗口背景：浅色用系统 windowBackground，深色 #10151F（稿 [data-theme=dark] body）
-    static let background = adaptive(NSColor(hex: 0x10151f), .windowBackgroundColor)
+    static var text: Color { Color(hexValue: pal.text) }
+    static var sub: Color { Color(hexValue: pal.secondary) }
+    // line 高字节是 alpha（稿 rgba 描边），取色后补透明度
+    static var line: Color { Color(hexValue: pal.line).opacity(Double(pal.line >> 24) / 255) }
+    static var card: Color { Color(hexValue: pal.block) }
+    // 页签条与悬停底从卡片色向正文色混合，保持「条底比卡片浅一档」的层级关系
+    static var wash: Color { Color(hexValue: mix(pal.block, pal.text, 0.08)) }
+    static var hover: Color { Color(hexValue: mix(pal.block, pal.text, 0.12)) }
+    static var accent: Color { Color(hexValue: pal.accent) }
+    static var background: Color { Color(hexValue: pal.background) }
+
+    /// RGB 各通道向 other 线性插值 t（0–1）。
+    private static func mix(_ base: UInt32, _ other: UInt32, _ t: Double) -> UInt32 {
+        func channel(_ shift: UInt32) -> UInt32 {
+            let a = Double((base >> shift) & 0xff), b = Double((other >> shift) & 0xff)
+            return UInt32((a + (b - a) * t).rounded())
+        }
+        return channel(16) << 16 | channel(8) << 8 | channel(0)
+    }
 }
 
 /// 设计稿字号：页标题 20、分组标题 14 semibold、行文字 13、注释 12。
@@ -56,22 +69,25 @@ enum Spacing {
 
 struct SettingsView: View {
     @State private var page: SettingsPage = .menuBar
+    @ObservedObject private var themeMgr = ThemeManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        // .id 随主题色板换值：整棵子树按新色板重建（Palette 静态取色需要重建才生效）
         VStack(spacing: 0) {
             tabs
             Group {
                 switch page {
                 case .menuBar: MenuBarPage()
-                case .general: GeneralPage()
-                case .schedule: SchedulePage()
+                case .usage: UsageSchedulePage()
+                case .theme: ThemePage()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             // 页签切换：150ms 交叉淡入（降低动态时直切）
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: page)
         }
+        .id(themeMgr.palette)
         .frame(minWidth: 700, maxWidth: .infinity, minHeight: 432, maxHeight: .infinity)
         .font(Fonts.sentence)
         .foregroundStyle(Palette.text)
@@ -129,8 +145,8 @@ extension SettingsPage {
     var identifier: String {
         switch self {
         case .menuBar: return "menubar"
-        case .general: return "general"
-        case .schedule: return "schedule"
+        case .usage: return "usage"
+        case .theme: return "theme"
         }
     }
 }
@@ -270,39 +286,18 @@ struct PopUp: NSViewRepresentable {
     }
 }
 
-// MARK: - 通用页（主题 / 托盘节流与阈值）
+// MARK: - 主题页（外观样例）
 
-struct GeneralPage: View {
-    @AppStorage("tray.interval") private var trayInterval = 15
+struct ThemePage: View {
     @AppStorage("appearance.theme") private var theme = AppSettings.ThemeChoice.system.rawValue
-    @AppStorage("appearance.warning") private var warning = 50
-    @AppStorage("appearance.critical") private var critical = 80
-    @AppStorage("appearance.netDown.warning") private var downWarning = 10
-    @AppStorage("appearance.netDown.critical") private var downCritical = 50
-    @AppStorage("appearance.netUp.warning") private var upWarning = 2
-    @AppStorage("appearance.netUp.critical") private var upCritical = 10
-    @AppStorage("appearance.latency.warning") private var latencyWarning = 100
-    @AppStorage("appearance.latency.critical") private var latencyCritical = 300
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.betweenGroups) {
-                pageTitle("通用")
+                pageTitle("主题")
                 groupCard("外观", hint: "点卡片选择", rowSpacing: 12) { themeCards }
-                note("每张卡下方是该主题的样例：菜单栏（文案、低 / 中 / 高三档读数、下行 / 上行网速、曲线、柱、图标、拨测状态点）与下拉面板（底色、正文、次要文字、曲线）。「跟随系统」随系统深浅：深色 One Dark；浅色时面板用系统浅色、托盘用高对比亮色线。")
-                groupCard("用量提示") {
-                    numberRow("托盘重绘节流", value: $trayInterval, unit: "秒", range: 1...3600)
-                    thresholdRow("", $warning, $critical, unit: "%", max: 100)
-                    thresholdRow("下行", $downWarning, $downCritical, unit: "MB/s", max: 10_000)
-                    thresholdRow("上行", $upWarning, $upCritical, unit: "MB/s", max: 10_000)
-                    thresholdRow("延迟", $latencyWarning, $latencyCritical, unit: "ms", max: 10_000)
-                }
-                note("""
-                    负载三档（低绿、中黄、高红，取主题色板）作用于菜单栏读数与曲线 / 柱 / 图标、面板大数字、网速、拨测与进度条；\
-                    展示块设了颜色时低档用块色，中、高档仍为黄、红。用量默认 50% · 80%（超过红色起点才红）；\
-                    网速按方向分设，默认下行 10 · 50 MB/s、上行 2 · 10 MB/s（十进制）；延迟默认 100 · 300 ms，拨测失败恒红、超时恒黄。
-                    """)
+                note("每张卡下方是该主题的样例：菜单栏（文案、低 / 中 / 高三档读数、下行 / 上行网速、曲线、柱、图标、拨测状态点）与下拉面板（底色、正文、次要文字、曲线）。「跟随系统」随系统深浅：深色 One Dark；浅色时面板用系统浅色、托盘用高对比亮色线。设置窗口本身也随所选主题换色。")
             }
             .padding(EdgeInsets(top: 8, leading: 28, bottom: 28, trailing: 28))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -348,6 +343,73 @@ struct GeneralPage: View {
         .onTapGesture { theme = choice.rawValue }
     }
 
+}
+
+// MARK: - 用量提示与调度页（合并页）
+
+struct UsageSchedulePage: View {
+    @AppStorage("tray.interval") private var trayInterval = 15
+    @AppStorage("appearance.warning") private var warning = 50
+    @AppStorage("appearance.critical") private var critical = 80
+    @AppStorage("appearance.netDown.warning") private var downWarning = 10
+    @AppStorage("appearance.netDown.critical") private var downCritical = 50
+    @AppStorage("appearance.netUp.warning") private var upWarning = 2
+    @AppStorage("appearance.netUp.critical") private var upCritical = 10
+    @AppStorage("appearance.latency.warning") private var latencyWarning = 100
+    @AppStorage("appearance.latency.critical") private var latencyCritical = 300
+    @AppStorage("sampling.rateOverride") private var rateOverride = ""
+    @AppStorage("popover.curveWindow") private var curveWindow = 60
+    @AppStorage("sampling.normal") private var normalInterval = 5
+    @AppStorage("sampling.network") private var networkInterval = 3
+    @AppStorage("sampling.idleAC") private var idleAC = 15
+    @AppStorage("sampling.idleBattery") private var idleBattery = 30
+    @AppStorage("sampling.idleThreshold") private var idleThreshold = 300
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.betweenGroups) {
+                pageTitle("用量提示与调度")
+                groupCard("用量提示") {
+                    numberRow("托盘重绘节流", value: $trayInterval, unit: "秒", range: 1...3600)
+                    thresholdRow("", $warning, $critical, unit: "%", max: 100)
+                    thresholdRow("下行", $downWarning, $downCritical, unit: "MB/s", max: 10_000)
+                    thresholdRow("上行", $upWarning, $upCritical, unit: "MB/s", max: 10_000)
+                    thresholdRow("延迟", $latencyWarning, $latencyCritical, unit: "ms", max: 10_000)
+                }
+                note("""
+                    负载三档（低绿、中黄、高红，取主题色板）作用于菜单栏读数与曲线 / 柱 / 图标、面板大数字、网速、拨测与进度条；\
+                    展示块设了颜色时低档用块色，中、高档仍为黄、红。用量默认 50% · 80%（超过红色起点才红）；\
+                    网速按方向分设，默认下行 10 · 50 MB/s、上行 2 · 10 MB/s（十进制）；延迟默认 100 · 300 ms，拨测失败恒红、超时恒黄。
+                    """)
+                groupCard("采样策略") {
+                    settingRow("采样倍率") {
+                        token(["自适应", "固定 ×1", "固定 ×5", "固定 ×10"], values: ["", "1", "5", "10"], selection: $rateOverride)
+                            .accessibilityLabel("采样倍率")
+                    }
+                    numberRow("常规采样间隔", value: $normalInterval, unit: "秒", range: 1...600)
+                    numberRow("网速采样间隔", value: $networkInterval, unit: "秒", range: 1...600)
+                }
+                note("网速独立按设定间隔采样，默认 3 秒。其他模块自适应时常规、省电或电池使用常规间隔；面板打开期间固定快档 1s/10s。")
+                groupCard("空闲采样") {
+                    numberRow("无输入进入空闲", value: $idleThreshold, unit: "秒", range: 10...86400)
+                    numberRow("插电采样间隔", value: $idleAC, unit: "秒", range: 1...3600)
+                    numberRow("电池采样间隔", value: $idleBattery, unit: "秒", range: 1...3600)
+                }
+                note("空闲档优先于固定倍率。默认常规 5 秒、插电空闲 15 秒、电池空闲 30 秒，空闲阈值 300 秒。")
+                groupCard("面板曲线") {
+                    settingRow("显示窗口") {
+                        token(["60 秒", "5 分钟"], values: [60, 300], selection: $curveWindow)
+                            .accessibilityLabel("面板曲线显示窗口")
+                    }
+                }
+                note("5 分钟窗口的曲线渲染在后续版本提供，当前仍按 60 秒绘制。")
+            }
+            .padding(EdgeInsets(top: 8, leading: 28, bottom: 28, trailing: 28))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Palette.background)
+    }
+
     // 一对黄 / 红起点：改黄色起点时把红色起点推到黄 + 1 以上（同 AppSettings 读端夹取）
     private func thresholdRow(_ name: String, _ low: Binding<Int>, _ high: Binding<Int>, unit: String, max: Int) -> some View {
         settingRow(name.isEmpty ? "负载阈值（黄 / 红）" : "\(name)阈值（黄 / 红）") {
@@ -363,6 +425,14 @@ struct GeneralPage: View {
                 Text(unit).font(Fonts.note).foregroundStyle(Palette.sub)
             }
         }
+    }
+
+    private func token<Value: Equatable>(_ titles: [String], values: [Value], selection: Binding<Value>) -> some View {
+        PopUp(items: titles.map { ($0, nil) }, selection: Binding(
+            get: { values.firstIndex(of: selection.wrappedValue) ?? 0 },
+            set: { selection.wrappedValue = values[$0] }
+        ))
+        .fixedSize()
     }
 }
 
@@ -496,59 +566,6 @@ private struct SampleCurve: View {
     }
 }
 
-// MARK: - 调度页
-
-struct SchedulePage: View {
-    @AppStorage("sampling.rateOverride") private var rateOverride = ""
-    @AppStorage("popover.curveWindow") private var curveWindow = 60
-    @AppStorage("sampling.normal") private var normalInterval = 5
-    @AppStorage("sampling.network") private var networkInterval = 3
-    @AppStorage("sampling.idleAC") private var idleAC = 15
-    @AppStorage("sampling.idleBattery") private var idleBattery = 30
-    @AppStorage("sampling.idleThreshold") private var idleThreshold = 300
-
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.betweenGroups) {
-                pageTitle("调度")
-                groupCard("采样策略") {
-                    settingRow("采样倍率") {
-                        token(["自适应", "固定 ×1", "固定 ×5", "固定 ×10"], values: ["", "1", "5", "10"], selection: $rateOverride)
-                            .accessibilityLabel("采样倍率")
-                    }
-                    numberRow("常规采样间隔", value: $normalInterval, unit: "秒", range: 1...600)
-                    numberRow("网速采样间隔", value: $networkInterval, unit: "秒", range: 1...600)
-                }
-                note("网速独立按设定间隔采样，默认 3 秒。其他模块自适应时常规、省电或电池使用常规间隔；面板打开期间固定快档 1s/10s。")
-                groupCard("空闲采样") {
-                    numberRow("无输入进入空闲", value: $idleThreshold, unit: "秒", range: 10...86400)
-                    numberRow("插电采样间隔", value: $idleAC, unit: "秒", range: 1...3600)
-                    numberRow("电池采样间隔", value: $idleBattery, unit: "秒", range: 1...3600)
-                }
-                note("空闲档优先于固定倍率。默认常规 5 秒、插电空闲 15 秒、电池空闲 30 秒，空闲阈值 300 秒。")
-                groupCard("面板曲线") {
-                    settingRow("显示窗口") {
-                        token(["60 秒", "5 分钟"], values: [60, 300], selection: $curveWindow)
-                            .accessibilityLabel("面板曲线显示窗口")
-                    }
-                }
-                note("5 分钟窗口的曲线渲染在后续版本提供，当前仍按 60 秒绘制。")
-            }
-            .padding(EdgeInsets(top: 8, leading: 28, bottom: 28, trailing: 28))
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(Palette.background)
-    }
-
-    private func token<Value: Equatable>(_ titles: [String], values: [Value], selection: Binding<Value>) -> some View {
-        PopUp(items: titles.map { ($0, nil) }, selection: Binding(
-            get: { values.firstIndex(of: selection.wrappedValue) ?? 0 },
-            set: { selection.wrappedValue = values[$0] }
-        ))
-        .fixedSize()
-    }
-}
-
 // 单例设置窗口（LSUIElement app 无菜单栏 Settings 场景，用 NSWindow 承载 SwiftUI 视图）。
 enum SettingsWindowOpener {
     private static var window: NSWindow?
@@ -582,7 +599,14 @@ enum SettingsWindowOpener {
             w.center()
             window = w
         }
+        syncAppearance()
         NSApp.activate(ignoringOtherApps: true)
         window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// 窗口外观随主题深浅：滑块、次级文字、菜单等系统语义色跟着主题走（跟随系统主题时即随系统）。
+    /// ThemeManager.refresh 在主题或系统深浅变化时调用。
+    static func syncAppearance() {
+        window?.appearance = NSAppearance(named: ThemeManager.shared.palette.isLight ? .aqua : .darkAqua)
     }
 }

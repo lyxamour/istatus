@@ -40,7 +40,7 @@ struct MenuBarPage: View {
     @State private var reorder: Reorder?
     @State private var dragCount = 0
     @State private var editingEntry: UUID?
-    @Environment(\.colorScheme) private var colorScheme
+    // 预览深浅不再看系统 colorScheme：统一取当前主题深浅（previewDark），固定主题下预览才与实际一致
 
     /// 拖动中的实时排序预览：拖动期间按预览次序显示，松手才写配置。
     enum Reorder: Equatable {
@@ -121,8 +121,9 @@ struct MenuBarPage: View {
         }
         .padding(.horizontal, 10)
         .frame(maxWidth: .infinity, minHeight: 30)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .controlBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color(nsColor: .separatorColor), lineWidth: 0.5))
+        // 假菜单栏条：同 ThemeSample 用托盘条底，随主题深浅而不是系统控件色
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(hexValue: ModuleColor.trayBackground(dark: previewDark, combined: false))))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Palette.line, lineWidth: 0.5))
         // 落在项之间的空隙也按预览提交
         .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: {}, commit: commitReorder))
         .accessibilityElement(children: .contain)
@@ -163,10 +164,13 @@ struct MenuBarPage: View {
         .accessibilityIdentifier("menubar.item.\(index)")
     }
 
+    /// 预览的深浅 = 当前主题的深浅（固定主题不随系统，预览才与实际菜单栏一致）。
+    private var previewDark: Bool { !ThemeManager.shared.palette.isLight }
+
     private func blockChip(_ block: DisplayBlock, item: MenuBarItem, itemIndex: Int, blockIndex: Int) -> some View {
         // 取色同菜单栏 TrayItemView：示例读数带负载档，按托盘色板与 TrayTint 规则着色（预览 = 实际）
         let settings = AppSettings.shared
-        let palette = settings.theme.trayPalette(darkAppearance: colorScheme == .dark)
+        let palette = settings.theme.trayPalette(darkAppearance: previewDark)
         let editing = editingBlock == block.id
         return Button {
             selectedItem = item.id
@@ -364,7 +368,7 @@ struct MenuBarPage: View {
                 .accessibilityIdentifier("menubar.dropdown.add")
                 .padding(.vertical, 3)
             }
-            .cardChrome(isLight: ThemeManager.shared.palette.isLight)
+            .cardChrome(isLight: ThemeManager.shared.palette.isLight, solid: true)
             .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: {}, commit: commitReorder))
             .accessibilityElement(children: .contain)
             .accessibilityLabel("下拉菜单")
@@ -429,7 +433,13 @@ struct MenuBarPage: View {
                         selectedItem = nil
                         model.edit { $0.removeItem(id: item.id) }
                     }
+                    .buttonStyle(.plain)
+                    .font(Fonts.sentence)
                     .foregroundStyle(.red)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    // 实色胶囊：主题红低透明度打底（深浅两态都可读，系统 bordered 胶囊透出桌面会发浊）
+                    .background(Capsule().fill(Color(hexValue: ThemeManager.shared.palette.red).opacity(0.16)))
                     .accessibilityIdentifier("menubar.selected.remove")
                 }
                 Text("在上方菜单栏预览中直接点击展示块编辑。").font(Fonts.note).foregroundStyle(Palette.sub)

@@ -63,10 +63,10 @@ struct MenuBarPage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
-                pageTitle("菜单栏").padding(.bottom, 6)
-                note("点菜单栏中的项选中它，点项内的展示块弹出设置；拖动菜单栏项、展示块排序；点 + 添加。下方下拉预览点底部 + 添加内容、点条目编辑、拖动排序。")
+                pageTitle(L10n.str("菜单栏")).padding(.bottom, 6)
+                note(L10n.str("点菜单栏中的项选中它，点项内的展示块弹出设置；拖动菜单栏项、展示块排序；点 + 添加。下方下拉预览点底部 + 添加内容、点条目编辑、拖动排序。"))
                     .padding(.bottom, 12)
-                settingRow("展示块间距") {
+                settingRow(L10n.str("展示块间距")) {
                     Stepper(value: Binding(get: { config.blockGap }, set: { value in model.edit { $0.blockGap = value } }),
                             in: 0...20, step: 1) {
                         Text("\(Int(config.blockGap)) pt").monospacedDigit()
@@ -82,7 +82,7 @@ struct MenuBarPage: View {
                         itemCard(config.items[index], index: index)
                     }
                 } else {
-                    Text("菜单栏上还没有 istatus 的项。点预览条右侧的 + 选择一个指标添加。")
+                    Text(L10n.str("菜单栏上还没有 istatus 的项。点预览条右侧的 + 选择一个指标添加。"))
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("menubar.empty")
                 }
@@ -103,7 +103,7 @@ struct MenuBarPage: View {
             ForEach(Array(shownItems.enumerated()), id: \.element.id) { index, item in
                 itemChip(item, index: index)
             }
-            MetricMenu(help: "添加菜单栏项") { metric in
+            MetricMenu(help: L10n.str("添加菜单栏项")) { metric in
                 var id: UUID?
                 model.edit { id = $0.addItem(metric: metric) }
                 selectedItem = id
@@ -127,7 +127,7 @@ struct MenuBarPage: View {
         // 落在项之间的空隙也按预览提交
         .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: {}, commit: commitReorder))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("菜单栏预览")
+        .accessibilityLabel(L10n.str("菜单栏预览"))
         .accessibilityIdentifier("menubar.strip")
     }
 
@@ -137,7 +137,7 @@ struct MenuBarPage: View {
             ForEach(Array(shownBlocks(item).enumerated()), id: \.element.id) { j, block in
                 blockChip(block, item: item, itemIndex: index, blockIndex: j)
             }
-            MetricMenu(help: "添加展示块") { metric in
+            MetricMenu(help: L10n.str("添加展示块")) { metric in
                 selectedItem = item.id
                 model.edit { $0.addBlock(metric: metric, to: item.id) }
             } label: {
@@ -160,7 +160,7 @@ struct MenuBarPage: View {
         }
         .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: { hover(item: item.id, block: nil) }, commit: commitReorder))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("菜单栏项 \(index + 1)")
+        .accessibilityLabel(L10n.str("菜单栏项 %1$lld", index + 1))
         .accessibilityIdentifier("menubar.item.\(index)")
     }
 
@@ -241,8 +241,8 @@ struct MenuBarPage: View {
                 model.edit { $0.removeBlock(id: block.id, from: item.id) }
             })
         }
-        .help("点按编辑\(block.metric.title)，拖动排序")
-        .accessibilityLabel("\(block.metric.title) 展示块")
+        .help(L10n.str("点按编辑%1$@，拖动排序", block.metric.title))
+        .accessibilityLabel(L10n.str("%1$@ 展示块", block.metric.title))
         .accessibilityValue(block.form.title)
         .accessibilityIdentifier("menubar.item.\(itemIndex).block.\(blockIndex)")
     }
@@ -326,7 +326,7 @@ struct MenuBarPage: View {
 
     private func dropdownEditor(_ item: MenuBarItem, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            groupLabel("菜单栏项 \(index + 1) · 下拉菜单")
+            groupLabel(L10n.str("菜单栏项 %1$lld · 下拉菜单", index + 1))
             VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
                 ForEach(Array(CombinedCard(entries: shownEntries(item)).rows.enumerated()), id: \.offset) { _, row in
                     HStack(alignment: .top, spacing: PanelMetrics.blockSpacing) {
@@ -338,7 +338,7 @@ struct MenuBarPage: View {
                     }
                 }
                 if item.dropdown.isEmpty {
-                    Text("下拉没有内容。点下方 + 添加。").foregroundStyle(.secondary).padding(8)
+                    Text(L10n.str("下拉没有内容。点下方 + 添加。")).foregroundStyle(.secondary).padding(8)
                 }
                 Menu {
                     ForEach(DropdownSection.addGroups, id: \.self) { group in
@@ -363,15 +363,15 @@ struct MenuBarPage: View {
                 .menuStyle(.button)
                 .buttonStyle(.plain)
                 .menuIndicator(.hidden)
-                .help("添加下拉内容")
-                .accessibilityLabel("添加下拉内容")
+                .help(L10n.str("添加下拉内容"))
+                .accessibilityLabel(L10n.str("添加下拉内容"))
                 .accessibilityIdentifier("menubar.dropdown.add")
                 .padding(.vertical, 3)
             }
             .cardChrome(isLight: ThemeManager.shared.palette.isLight, solid: true)
             .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: {}, commit: commitReorder))
             .accessibilityElement(children: .contain)
-            .accessibilityLabel("下拉菜单")
+            .accessibilityLabel(L10n.str("下拉菜单"))
             .accessibilityIdentifier("menubar.dropdown")
         }
     }
@@ -407,7 +407,7 @@ struct MenuBarPage: View {
                 model.edit { $0.removeEntry(id: entry.id, from: item.id) }
             })
         }
-        .help("点按编辑\(entry.section.title)，拖动排序")
+        .help(L10n.str("点按编辑%1$@，拖动排序", entry.section.title))
         .accessibilityLabel(entry.section.title)
         .accessibilityValue(entry.section.forms.isEmpty ? "" : entry.form.title)
         .accessibilityIdentifier("menubar.dropdown.entry.\(index)")
@@ -417,19 +417,19 @@ struct MenuBarPage: View {
 
     private func itemCard(_ item: MenuBarItem, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            groupLabel("选中的菜单栏项")
+            groupLabel(L10n.str("选中的菜单栏项"))
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
-                    Text("菜单栏项 \(index + 1)").font(Fonts.group)
+                    Text(L10n.str("菜单栏项 %1$lld", index + 1)).font(Fonts.group)
                     Spacer(minLength: 8)
-                    Text("\(item.blocks.count) 个展示块").font(Fonts.note).foregroundStyle(Palette.sub)
-                    MetricMenu(help: "添加展示块") { metric in
+                    Text(L10n.str("%1$lld 个展示块", item.blocks.count)).font(Fonts.note).foregroundStyle(Palette.sub)
+                    MetricMenu(help: L10n.str("添加展示块")) { metric in
                         model.edit { $0.addBlock(metric: metric, to: item.id) }
                     } label: {
-                        Label("展示块", systemImage: "plus")
+                        Label(L10n.str("展示块"), systemImage: "plus")
                     }
                     .accessibilityIdentifier("menubar.selected.addBlock")
-                    Button("移除项", role: .destructive) {
+                    Button(L10n.str("移除项"), role: .destructive) {
                         selectedItem = nil
                         model.edit { $0.removeItem(id: item.id) }
                     }
@@ -442,7 +442,7 @@ struct MenuBarPage: View {
                     .background(Capsule().fill(Color(hexValue: ThemeManager.shared.palette.red).opacity(0.16)))
                     .accessibilityIdentifier("menubar.selected.remove")
                 }
-                Text("在上方菜单栏预览中直接点击展示块编辑。").font(Fonts.note).foregroundStyle(Palette.sub)
+                Text(L10n.str("在上方菜单栏预览中直接点击展示块编辑。")).font(Fonts.note).foregroundStyle(Palette.sub)
             }
             .padding(12)
             .background(RoundedRectangle(cornerRadius: 14).fill(Palette.wash))
@@ -464,7 +464,7 @@ private struct MetricMenu<Label: View>: View {
             ForEach(AppSettings.Module.allCases, id: \.self) { module in
                 Section(module.displayName) {
                     ForEach(Metric.allCases.filter { $0.module == module }, id: \.self) { metric in
-                        Button(metric.name) { pick(metric) }
+                        Button(L10n.str(metric.name)) { pick(metric) }
                     }
                 }
             }
@@ -485,62 +485,62 @@ struct BlockEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(block.metric.name).font(.system(size: 13, weight: .semibold))
+            Text(L10n.str(block.metric.name)).font(.system(size: 13, weight: .semibold))
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
-                    rowLabel("指标")
-                    Picker("指标", selection: binding(\.metric)) {
+                    rowLabel(L10n.str("指标"))
+                    Picker(L10n.str("指标"), selection: binding(\.metric)) {
                         ForEach(Metric.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .labelsHidden()
                     .accessibilityIdentifier("menubar.block.metric")
                 }
                 GridRow {
-                    rowLabel("形式")
+                    rowLabel(L10n.str("形式"))
                     // 形式多达 7 种，分段控件放不下，用弹出菜单；只列指标能画的形式
-                    Picker("形式", selection: binding(\.form)) {
+                    Picker(L10n.str("形式"), selection: binding(\.form)) {
                         ForEach(block.metric.forms, id: \.self) { Text($0.title).tag($0) }
                     }
                     .labelsHidden()
                     .accessibilityIdentifier("menubar.block.form")
                 }
                 GridRow {
-                    rowLabel("颜色")
+                    rowLabel(L10n.str("颜色"))
                     HStack(spacing: 8) {
-                        swatch(nil, name: "跟随主题", index: 0)
+                        swatch(nil, name: L10n.str("跟随主题"), index: 0)
                         ForEach(Array(moduleColorPresets.enumerated()), id: \.offset) { i, preset in
                             swatch(preset.0, name: preset.1, index: i + 1)
                         }
                     }
                 }
                 GridRow {
-                    rowLabel("文案")
-                    TextField("文案", text: binding(\.label)).textFieldStyle(.roundedBorder).labelsHidden()
+                    rowLabel(L10n.str("文案"))
+                    TextField(L10n.str("文案"), text: binding(\.label)).textFieldStyle(.roundedBorder).labelsHidden()
                         .accessibilityIdentifier("menubar.block.label")
                 }
                 GridRow {
-                    rowLabel("宽度")
+                    rowLabel(L10n.str("宽度"))
                     slider(\.width, range: DisplayBlock.widthRange, id: "menubar.block.width",
-                           text: block.width == 0 ? "自动" : "\(block.width) pt")
+                           text: block.width == 0 ? L10n.str("自动") : "\(block.width) pt")
                 }
                 GridRow {
-                    rowLabel("行数")
-                    Picker("行数", selection: binding(\.lines)) {
+                    rowLabel(L10n.str("行数"))
+                    Picker(L10n.str("行数"), selection: binding(\.lines)) {
                         ForEach(BlockLines.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented).labelsHidden()
                     .accessibilityIdentifier("menubar.block.lines")
                 }
                 GridRow {
-                    rowLabel("对齐")
-                    Picker("对齐", selection: binding(\.alignment)) {
+                    rowLabel(L10n.str("对齐"))
+                    Picker(L10n.str("对齐"), selection: binding(\.alignment)) {
                         ForEach(BlockAlignment.allCases, id: \.self) { Text($0.title).tag($0) }
                     }
                     .pickerStyle(.segmented).labelsHidden()
                     .accessibilityIdentifier("menubar.block.alignment")
                 }
                 GridRow {
-                    rowLabel("字号")
+                    rowLabel(L10n.str("字号"))
                     slider(\.fontSize, range: DisplayBlock.fontSizeRange(block.lines), id: "menubar.block.fontSize", text: "\(block.fontSize) pt")
                 }
                 if block.probe != nil { probeRows }
@@ -554,12 +554,12 @@ struct BlockEditor: View {
                     }
                 }
             }
-            Text("字号上限：一行 \(DisplayBlock.fontSizeRange(.one).upperBound) pt、两行 \(DisplayBlock.fontSizeRange(.two).upperBound) pt，须放进 24 px 菜单栏；对齐只作用于两行文字；固定宽度过窄会截断文字。")
+            Text(L10n.str("字号上限：一行 %1$lld pt、两行 %2$lld pt，须放进 24 px 菜单栏；对齐只作用于两行文字；固定宽度过窄会截断文字。", DisplayBlock.fontSizeRange(.one).upperBound, DisplayBlock.fontSizeRange(.two).upperBound))
                 .font(.system(size: 11)).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
-                Button("移除展示块", role: .destructive, action: remove)
+                Button(L10n.str("移除展示块"), role: .destructive, action: remove)
                     .foregroundStyle(.red)
                     .accessibilityIdentifier("menubar.block.remove")
             }
@@ -611,8 +611,8 @@ struct BlockEditor: View {
             .overlay(Circle().strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 2))
         }
         .buttonStyle(.plain)
-        .help(name)
-        .accessibilityLabel(name)
+        .help(L10n.str(name))
+        .accessibilityLabel(L10n.str(name))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier("menubar.block.color.\(index)")
     }
@@ -626,8 +626,8 @@ struct ProbeTargetRows: View {
 
     var body: some View {
         GridRow {
-            rowLabel("协议")
-            Picker("协议", selection: Binding(get: { target.proto }, set: { proto in
+            rowLabel(L10n.str("协议"))
+            Picker(L10n.str("协议"), selection: Binding(get: { target.proto }, set: { proto in
                 update { $0.proto = proto; $0.port = nil } // 切协议回落默认端口
             })) {
                 ForEach(ProbeProtocol.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -644,24 +644,24 @@ struct ProbeTargetRows: View {
             }
         } else {
             GridRow {
-                rowLabel("地址")
-                TextField("主机名或 IP", text: Binding(get: { target.host }, set: { host in update { $0.host = host } }))
+                rowLabel(L10n.str("地址"))
+                TextField(L10n.str("主机名或 IP"), text: Binding(get: { target.host }, set: { host in update { $0.host = host } }))
                     .textFieldStyle(.roundedBorder).labelsHidden()
                     .accessibilityIdentifier("\(idPrefix).host")
             }
         }
         GridRow {
-            rowLabel("数值")
+            rowLabel(L10n.str("数值"))
             HStack(spacing: 6) {
                 if let defaultPort = target.proto.defaultPort {
-                    number("端口", value: target.port ?? defaultPort, range: 1...65535, id: "\(idPrefix).port") { port in
+                    number(L10n.str("端口"), value: target.port ?? defaultPort, range: 1...65535, id: "\(idPrefix).port") { port in
                         update { $0.port = port == defaultPort ? nil : port }
                     }
                 }
-                number("间隔(秒)", value: target.intervalSeconds, range: 1...3600, id: "\(idPrefix).interval") { v in
+                number(L10n.str("间隔(秒)"), value: target.intervalSeconds, range: 1...3600, id: "\(idPrefix).interval") { v in
                     update { $0.intervalSeconds = v }
                 }
-                number("超时(秒)", value: target.timeoutSeconds, range: 1...60, id: "\(idPrefix).timeout") { v in
+                number(L10n.str("超时(秒)"), value: target.timeoutSeconds, range: 1...60, id: "\(idPrefix).timeout") { v in
                     update { $0.timeoutSeconds = v }
                 }
             }
@@ -693,37 +693,37 @@ struct ClockRows: View {
 
     var body: some View {
         GridRow {
-            rowLabel("显示")
+            rowLabel(L10n.str("显示"))
             HStack(spacing: 8) {
-                toggle("时:分", \.showTime, "time")
-                toggle("秒", \.showSeconds, "seconds")
-                toggle("日期", \.showDate, "date")
-                toggle("星期", \.showWeekday, "weekday")
+                toggle(L10n.str("时:分"), \.showTime, "time")
+                toggle(L10n.str("秒"), \.showSeconds, "seconds")
+                toggle(L10n.str("日期"), \.showDate, "date")
+                toggle(L10n.str("星期"), \.showWeekday, "weekday")
             }
         }
         GridRow {
-            rowLabel("小时制")
-            Picker("小时制", selection: Binding(get: { clock.hourCycle }, set: { v in update { $0.hourCycle = v } })) {
-                Text("跟随系统").tag(HourCycle.system)
-                Text("24 小时").tag(HourCycle.h24)
-                Text("12 小时").tag(HourCycle.h12)
+            rowLabel(L10n.str("小时制"))
+            Picker(L10n.str("小时制"), selection: Binding(get: { clock.hourCycle }, set: { v in update { $0.hourCycle = v } })) {
+                Text(L10n.str("跟随系统")).tag(HourCycle.system)
+                Text(L10n.str("24 小时")).tag(HourCycle.h24)
+                Text(L10n.str("12 小时")).tag(HourCycle.h12)
             }
             .pickerStyle(.segmented).labelsHidden()
             .accessibilityIdentifier("\(idPrefix).hourCycle")
         }
         GridRow {
-            rowLabel("国家")
-            SearchList(query: $countryQuery, prompt: "搜索国家", id: "\(idPrefix).country",
+            rowLabel(L10n.str("国家"))
+            SearchList(query: $countryQuery, prompt: L10n.str("搜索国家"), id: "\(idPrefix).country",
                        options: [nil] + ClockSettings.countries.filter { ClockSettings.matches(country: $0, query: countryQuery) },
                        selected: clock.country,
-                       title: { $0.map(ClockSettings.countryLabel) ?? "不选国家" }) { code in update { $0.select(country: code) } }
+                       title: { $0.map(ClockSettings.countryLabel) ?? L10n.str("不选国家") }) { code in update { $0.select(country: code) } }
         }
         GridRow {
-            rowLabel("时区")
-            SearchList(query: $zoneQuery, prompt: "搜索城市", id: "\(idPrefix).zone",
+            rowLabel(L10n.str("时区"))
+            SearchList(query: $zoneQuery, prompt: L10n.str("搜索城市"), id: "\(idPrefix).zone",
                        options: [nil] + ClockSettings.zones(country: clock.country).filter { ClockSettings.matches(zone: $0, query: zoneQuery) },
                        selected: clock.timeZone,
-                       title: { $0.map { "\(ClockSettings.cityName($0)) · \($0)" } ?? "本地时区（\(TimeZone.current.identifier)）" }) { zone in
+                       title: { $0.map { "\(ClockSettings.cityName($0)) · \($0)" } ?? L10n.str("本地时区（%1$@）", TimeZone.current.identifier) }) { zone in
                 update { $0.timeZone = zone }
             }
         }
@@ -795,19 +795,19 @@ struct EntryEditor: View {
             Text(entry.section.title).font(.system(size: 13, weight: .semibold))
             Grid(alignment: .leading, horizontalSpacing: 10, verticalSpacing: 10) {
                 GridRow {
-                    rowLabel("宽度")
-                    Picker("宽度", selection: Binding(get: { entry.columns ?? 0 }, set: { value in update { $0.columns = value == 0 ? nil : value } })) {
-                        Text("自动").tag(0)
-                        Text("1 列").tag(1)
-                        Text("2 列").tag(2)
+                    rowLabel(L10n.str("宽度"))
+                    Picker(L10n.str("宽度"), selection: Binding(get: { entry.columns ?? 0 }, set: { value in update { $0.columns = value == 0 ? nil : value } })) {
+                        Text(L10n.str("自动")).tag(0)
+                        Text(L10n.str("1 列")).tag(1)
+                        Text(L10n.str("2 列")).tag(2)
                     }
                     .pickerStyle(.segmented).labelsHidden()
                     .accessibilityIdentifier("menubar.entry.columns")
                 }
                 if entry.section == .brightness {
                     GridRow {
-                        rowLabel("一直常亮")
-                        Toggle("显示开关", isOn: Binding(
+                        rowLabel(L10n.str("一直常亮"))
+                        Toggle(L10n.str("显示开关"), isOn: Binding(
                             get: { entry.showKeepAwake ?? true },
                             set: { visible in update { $0.showKeepAwake = visible ? nil : false } }
                         ))
@@ -816,9 +816,9 @@ struct EntryEditor: View {
                 }
                 if !entry.section.forms.isEmpty {
                     GridRow {
-                        rowLabel("形式")
+                        rowLabel(L10n.str("形式"))
                         // 只列该内容能画的形式（无历史不给曲线类，无百分比不给进度条 / 环形）
-                        Picker("形式", selection: Binding(get: { entry.form }, set: { v in update { $0.form = v } })) {
+                        Picker(L10n.str("形式"), selection: Binding(get: { entry.form }, set: { v in update { $0.form = v } })) {
                             ForEach(entry.section.forms, id: \.self) { Text($0.title).tag($0) }
                         }
                         .labelsHidden()
@@ -827,11 +827,11 @@ struct EntryEditor: View {
                 }
                 if entry.form.needsHistory, !entry.section.forms.isEmpty {
                     GridRow {
-                        rowLabel("曲线")
-                        Picker("曲线时间窗", selection: Binding(get: { entry.curveWindow ?? 0 }, set: { v in update { $0.curveWindow = v == 0 ? nil : v } })) {
-                            Text("跟随全局").tag(0)
-                            Text("60 秒").tag(60)
-                            Text("5 分钟").tag(300)
+                        rowLabel(L10n.str("曲线"))
+                        Picker(L10n.str("曲线时间窗"), selection: Binding(get: { entry.curveWindow ?? 0 }, set: { v in update { $0.curveWindow = v == 0 ? nil : v } })) {
+                            Text(L10n.str("跟随全局")).tag(0)
+                            Text(L10n.str("60 秒")).tag(60)
+                            Text(L10n.str("5 分钟")).tag(300)
                         }
                         .pickerStyle(.segmented).labelsHidden()
                         .accessibilityIdentifier("menubar.entry.curveWindow")
@@ -839,12 +839,12 @@ struct EntryEditor: View {
                 }
                 if entry.section == .diskSpace {
                     GridRow {
-                        rowLabel("卷")
-                        Picker("卷", selection: Binding(get: { entry.volume ?? "" }, set: { v in update { $0.volume = v.isEmpty || v == "/" ? nil : v } })) {
-                            Text("启动卷").tag("")
+                        rowLabel(L10n.str("卷"))
+                        Picker(L10n.str("卷"), selection: Binding(get: { entry.volume ?? "" }, set: { v in update { $0.volume = v.isEmpty || v == "/" ? nil : v } })) {
+                            Text(L10n.str("启动卷")).tag("")
                             ForEach(DiskCapacity.volumes().filter { $0.path != "/" }, id: \.path) { Text($0.name).tag($0.path) }
                             if let volume = entry.volume, !DiskCapacity.volumes().contains(where: { $0.path == volume }) {
-                                Text("\(volume)（未挂载）").tag(volume)
+                                Text(L10n.str("%1$@（未挂载）", volume)).tag(volume)
                             }
                         }
                         .labelsHidden()
@@ -853,12 +853,12 @@ struct EntryEditor: View {
                 }
                 if entry.section == .netRate {
                     GridRow {
-                        rowLabel("接口")
-                        Picker("接口", selection: Binding(get: { entry.interface ?? "" }, set: { v in update { $0.interface = v.isEmpty ? nil : v } })) {
-                            Text("全部接口").tag("")
+                        rowLabel(L10n.str("接口"))
+                        Picker(L10n.str("接口"), selection: Binding(get: { entry.interface ?? "" }, set: { v in update { $0.interface = v.isEmpty ? nil : v } })) {
+                            Text(L10n.str("全部接口")).tag("")
                             ForEach(NetAggregator.interfaceNames(), id: \.self) { Text($0).tag($0) }
                             if let name = entry.interface, !NetAggregator.interfaceNames().contains(name) {
-                                Text("\(name)（不存在）").tag(name)
+                                Text(L10n.str("%1$@（不存在）", name)).tag(name)
                             }
                         }
                         .labelsHidden()
@@ -867,8 +867,8 @@ struct EntryEditor: View {
                 }
                 if let clock = entry.clock {
                     GridRow {
-                        rowLabel("文案")
-                        TextField("文案", text: Binding(get: { entry.label }, set: { v in update { $0.label = v } }))
+                        rowLabel(L10n.str("文案"))
+                        TextField(L10n.str("文案"), text: Binding(get: { entry.label }, set: { v in update { $0.label = v } }))
                             .textFieldStyle(.roundedBorder).labelsHidden()
                             .accessibilityIdentifier("menubar.entry.clock.label")
                     }
@@ -882,10 +882,10 @@ struct EntryEditor: View {
                 }
                 if entry.section == .cpuCores {
                     GridRow {
-                        rowLabel("样式")
-                        Picker("每核样式", selection: Binding(get: { entry.coreStyle }, set: { v in update { $0.coreStyle = v } })) {
-                            Text("柱").tag(CoreStyle.bars)
-                            Text("数字").tag(CoreStyle.numbers)
+                        rowLabel(L10n.str("样式"))
+                        Picker(L10n.str("每核样式"), selection: Binding(get: { entry.coreStyle }, set: { v in update { $0.coreStyle = v } })) {
+                            Text(L10n.str("柱")).tag(CoreStyle.bars)
+                            Text(L10n.str("数字")).tag(CoreStyle.numbers)
                         }
                         .pickerStyle(.segmented).labelsHidden()
                         .accessibilityIdentifier("menubar.entry.coreStyle")
@@ -895,7 +895,7 @@ struct EntryEditor: View {
             if entry.section == .probeList { probeTargets }
             HStack {
                 Spacer()
-                Button("移除", role: .destructive, action: remove)
+                Button(L10n.str("移除"), role: .destructive, action: remove)
                     .foregroundStyle(.red)
                     .accessibilityIdentifier("menubar.entry.remove")
             }
@@ -909,9 +909,9 @@ struct EntryEditor: View {
         ForEach(Array(entry.probeTargets.enumerated()), id: \.element.id) { i, target in
             VStack(alignment: .leading, spacing: 6) {
                 HStack {
-                    Text("目标 \(i + 1)").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(L10n.str("目标 %1$lld", i + 1)).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
                     Spacer()
-                    Button("删除") { update { $0.probeTargets.removeAll { $0.id == target.id } } }
+                    Button(L10n.str("删除")) { update { $0.probeTargets.removeAll { $0.id == target.id } } }
                         .controlSize(.small)
                         .accessibilityIdentifier("menubar.entry.probe.\(i).remove")
                 }
@@ -928,7 +928,7 @@ struct EntryEditor: View {
         Button {
             update { $0.probeTargets.append(ProbeTarget(host: ProbeTarget.defaultTargets[0].host)) }
         } label: {
-            Label("添加目标", systemImage: "plus")
+            Label(L10n.str("添加目标"), systemImage: "plus")
         }
         .accessibilityIdentifier("menubar.entry.probe.add")
     }
@@ -958,17 +958,17 @@ extension Metric {
     /// 指标名（菜单、浮层标题）。
     var name: String {
         switch self {
-        case .cpuUsage, .gpuUsage: return "使用率"
-        case .memUsage: return "内存占用"
-        case .memPressure: return "内存压力"
-        case .diskUsage: return "容量占用"
-        case .diskIO: return "读写"
-        case .netDown: return "下行"
-        case .netUp: return "上行"
-        case .netBoth: return "上下行"
-        case .loadOne: return "1 分钟负载"
-        case .probeRTT: return "延迟"
-        case .clockTime: return "当前时间"
+        case .cpuUsage, .gpuUsage: return L10n.str("使用率")
+        case .memUsage: return L10n.str("内存占用")
+        case .memPressure: return L10n.str("内存压力")
+        case .diskUsage: return L10n.str("容量占用")
+        case .diskIO: return L10n.str("读写")
+        case .netDown: return L10n.str("下行")
+        case .netUp: return L10n.str("上行")
+        case .netBoth: return L10n.str("上下行")
+        case .loadOne: return L10n.str("1 分钟负载")
+        case .probeRTT: return L10n.str("延迟")
+        case .clockTime: return L10n.str("当前时间")
         }
     }
 
@@ -981,7 +981,7 @@ extension Metric {
         case .cpuUsage: return "23%"
         case .gpuUsage: return "8%"
         case .memUsage: return "61%"
-        case .memPressure: return "正常"
+        case .memPressure: return L10n.str("正常")
         case .diskUsage: return "48%"
         case .diskIO: return "1.2M"
         case .netDown: return "↓2.4M"
@@ -1032,21 +1032,21 @@ extension DropdownSection {
     /// 下拉预览的示例行（设置页不接实时数据，同原型 secBody）。
     var sampleRow: String {
         switch self {
-        case .cpuOverview: return "用户 15% · 系统 8% · 空闲 77%"
-        case .cpuCores: return "8 核"
+        case .cpuOverview: return L10n.str("用户 15% · 系统 8% · 空闲 77%")
+        case .cpuCores: return L10n.str("8 核")
         case .cpuProcesses: return "Xcode 31% · Safari 12% · WindowServer 6%"
-        case .gpuOverview: return "渲染 8% · 显存 1.2 GB"
-        case .memOverview: return "已用 19.5 / 32 GB · 压力 正常"
+        case .gpuOverview: return L10n.str("渲染 8% · 显存 1.2 GB")
+        case .memOverview: return L10n.str("已用 19.5 / 32 GB · 压力 正常")
         case .memProcesses: return "Xcode 4.1 GB · Chrome 2.3 GB · Slack 0.9 GB"
         case .diskSpace: return "Macintosh HD 470 / 1000 GB"
-        case .diskIO: return "读 12 MB/s · 写 3 MB/s"
+        case .diskIO: return L10n.str("读 12 MB/s · 写 3 MB/s")
         case .netRate: return "↑ 120 KB/s · ↓ 2.4 MB/s"
         case .netInterfaces: return "Wi-Fi 192.168.1.23 · utun3 10.8.0.2"
         case .loadAverage: return "1.82 · 1.64 · 1.40"
         case .probeList: return "1.1.1.1 icmp 18 ms · git.corp tcp:22 42 ms"
-        case .clockTime: return "12/02 周三 14:03:27"
-        case .brightness: return "内建显示器 75% · 综合亮度 72%"
-        case .keepAwake: return "一直常亮"
+        case .clockTime: return L10n.str("12/02 周三 14:03:27")
+        case .brightness: return L10n.str("内建显示器 75% · 综合亮度 72%")
+        case .keepAwake: return L10n.str("一直常亮")
         }
     }
 }
@@ -1059,7 +1059,7 @@ extension DropdownEntry {
         case .netRate: return interface.map { "\($0) ↑ 120 KB/s · ↓ 2.4 MB/s" } ?? section.sampleRow
         case .cpuCores where coreStyle == .numbers: return "P0 40% · P1 12% · P2 65% · E3 8%"
         case .probeList:
-            return probeTargets.isEmpty ? "没有目标" : probeTargets.map { "\($0.displayAddress) \($0.proto.displayName)" }.joined(separator: " · ")
+            return probeTargets.isEmpty ? L10n.str("没有目标") : probeTargets.map { "\($0.displayAddress) \($0.proto.displayName)" }.joined(separator: " · ")
         default: return section.sampleRow
         }
     }
@@ -1068,13 +1068,13 @@ extension DropdownEntry {
 extension BlockForm {
     var title: String {
         switch self {
-        case .text: return "文字"
-        case .sparkline: return "曲线"
-        case .column: return "柱状图"
-        case .area: return "面积图"
-        case .bar: return "进度条"
-        case .ring: return "环形"
-        case .icon: return "图标"
+        case .text: return L10n.str("文字")
+        case .sparkline: return L10n.str("曲线")
+        case .column: return L10n.str("柱状图")
+        case .area: return L10n.str("面积图")
+        case .bar: return L10n.str("进度条")
+        case .ring: return L10n.str("环形")
+        case .icon: return L10n.str("图标")
         }
     }
 }
@@ -1121,15 +1121,15 @@ extension DropdownSection {
 }
 
 extension BlockLines {
-    var title: String { self == .one ? "一行" : "两行" }
+    var title: String { self == .one ? L10n.str("一行") : L10n.str("两行") }
 }
 
 extension BlockAlignment {
     var title: String {
         switch self {
-        case .leading: return "左对齐"
-        case .center: return "居中"
-        case .trailing: return "右对齐"
+        case .leading: return L10n.str("左对齐")
+        case .center: return L10n.str("居中")
+        case .trailing: return L10n.str("右对齐")
         }
     }
 

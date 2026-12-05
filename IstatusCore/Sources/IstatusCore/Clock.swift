@@ -38,10 +38,10 @@ public struct ClockSettings: Codable, Equatable {
         !(DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: .autoupdatingCurrent) ?? "H").contains("a")
     }
 
-    /// 显示文字：日期 MM/dd、星期（周三）、时间（时:分[:秒]，12 小时制带上午 / 下午），按此顺序空格分隔；全不选时显示时:分。
+    /// 显示文字：日期 MM/dd、星期、时间（时:分[:秒]，12 小时制带上午 / 下午），按此顺序空格分隔；全不选时显示时:分。
     public func text(at date: Date, systemUses24Hour: Bool = ClockSettings.systemUses24Hour) -> String {
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_Hans")
+        formatter.locale = Locale(identifier: L10n.language.localeIdentifier)
         formatter.timeZone = zone
         let h24 = hourCycle == .h24 || (hourCycle == .system && systemUses24Hour)
         let clock = (h24 ? "HH:mm" : "ah:mm") + (showSeconds ? ":ss" : "")
@@ -54,7 +54,7 @@ public struct ClockSettings: Codable, Equatable {
         MetricReading(parts: [TraySnapshot.TextPart(text(at: date))])
     }
 
-    /// 自动文案：选了国家 = 旗帜 + 中文国名；否则所选时区的中文城市名；本地时区为空。
+    /// 自动文案：选了国家 = 旗帜 + 国名；否则所选时区的城市名；本地时区为空。
     public var autoLabel: String {
         if let country { return ClockSettings.countryLabel(country) }
         guard let timeZone else { return "" }
@@ -76,17 +76,18 @@ public struct ClockSettings: Codable, Equatable {
     }
 
     public static func countryName(_ country: String) -> String {
-        Locale(identifier: "zh_Hans").localizedString(forRegionCode: country) ?? country
+        Locale(identifier: L10n.language.localeIdentifier).localizedString(forRegionCode: country) ?? country
     }
 
     public static func countryLabel(_ country: String) -> String { "\(flag(country)) \(countryName(country))" }
 
-    /// 时区的中文城市名（ICU 代表城市 VVV）；Etc/UTC 等没有城市的时区用标识末段。
+    /// 时区的城市名（ICU 代表城市 VVV）；Etc/UTC 等没有城市的时区用标识末段。
+    /// 「未知地点」是 ICU zh locale 对无城市时区的输出（comparison token，非展示文本）。
     public static func cityName(_ identifier: String) -> String {
         let fallback = (identifier.split(separator: "/").last.map(String.init) ?? identifier).replacingOccurrences(of: "_", with: " ")
         guard let zone = TimeZone(identifier: identifier) else { return fallback }
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "zh_Hans")
+        formatter.locale = Locale(identifier: L10n.language.localeIdentifier)
         formatter.timeZone = zone
         formatter.dateFormat = "VVV"
         let city = formatter.string(from: Date())
@@ -106,9 +107,9 @@ public struct ClockSettings: Codable, Equatable {
         return map
     }
 
-    /// 预置国家列表：zone.tab 中出现的全部国家 / 地区，按中文名（拼音）排序。
+    /// 预置国家列表：zone.tab 中出现的全部国家 / 地区，按当前语言的国名排序。
     public static let countries: [String] = countryZones.keys.sorted {
-        countryName($0).compare(countryName($1), locale: Locale(identifier: "zh_Hans")) == .orderedAscending
+        countryName($0).compare(countryName($1), locale: Locale(identifier: L10n.language.localeIdentifier)) == .orderedAscending
     }
 
     /// 可选时区：选了国家时只列该国时区，否则列系统全部时区。
@@ -116,7 +117,7 @@ public struct ClockSettings: Codable, Equatable {
         country.flatMap { countryZones[$0] } ?? TimeZone.knownTimeZoneIdentifiers
     }
 
-    /// 搜索：关键字为空全部保留；否则不区分大小写匹配标识、中文城市名（时区）或代码、中文国名（国家）。
+    /// 搜索：关键字为空全部保留；否则不区分大小写匹配标识、城市名（时区）或代码、国名（国家）。
     public static func matches(zone identifier: String, query: String) -> Bool {
         let q = query.trimmingCharacters(in: .whitespaces)
         return q.isEmpty || identifier.replacingOccurrences(of: "_", with: " ").localizedCaseInsensitiveContains(q)

@@ -74,6 +74,12 @@ public final class AppSettings {
         set { defaults.set(newValue.rawValue, forKey: "appearance.theme") }
     }
 
+    /// 界面语言：默认 system（首次启动按系统首选语言解析）；变更经 AppDelegate 的默认库观察回调触发 L10n.sync。
+    public var language: AppLanguage {
+        get { AppLanguage(rawValue: defaults.string(forKey: "general.language") ?? "") ?? .system }
+        set { defaults.set(newValue.rawValue, forKey: "general.language") }
+    }
+
     private func positive(_ key: String, fallback: Int) -> Int {
         let value = defaults.integer(forKey: key)
         return value > 0 ? value : fallback

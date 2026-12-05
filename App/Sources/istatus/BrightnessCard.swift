@@ -27,7 +27,7 @@ struct BrightnessCard: View {
                 Button(title) { keys.requestAuthorization() }
                     .buttonStyle(.plain)
                     .font(.system(size: PanelMetrics.rowFontSize))
-                    .help("开启这项权限后，亮度键可跟随鼠标所在的屏幕")
+                    .help(L10n.str("开启这项权限后，亮度键可跟随鼠标所在的屏幕"))
             }
             if showKeepAwake {
                 Divider()
@@ -38,7 +38,7 @@ struct BrightnessCard: View {
 
     private var brightnessControls: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Label("屏幕亮度", systemImage: "sun.max")
+            Label(L10n.str("屏幕亮度"), systemImage: "sun.max")
                 .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
                 .foregroundStyle(.secondary)
             if let combined = store.combinedPercentage() {
@@ -51,7 +51,7 @@ struct BrightnessCard: View {
                     }
                 }
                 Divider()
-                BrightnessSlider(title: "综合亮度", value: combined / 100) { value, finished in
+                BrightnessSlider(title: L10n.str("综合亮度"), value: combined / 100) { value, finished in
                     guard !preview else { return }
                     let captured = baseline ?? store.displays
                     store.setCombined(combinedPercentage: value * 100, baseline: captured, includeDDC: finished)
@@ -59,13 +59,13 @@ struct BrightnessCard: View {
                     combinedDraft = finished ? nil : value
                 }
                 if store.displays.contains(where: { store.autoBrightnessDisabledByUs.contains($0.uuid) }) {
-                    Button("恢复自动亮度") { if !preview { store.reenableAutoBrightness() } }
+                    Button(L10n.str("恢复自动亮度")) { if !preview { store.reenableAutoBrightness() } }
                         .buttonStyle(.plain)
                         .font(.system(size: PanelMetrics.headerFontSize))
-                        .help("自动亮度已关闭，点按恢复")
+                        .help(L10n.str("自动亮度已关闭，点按恢复"))
                 }
             } else {
-                Text(store.isProbing ? "正在识别显示器…" : "未发现可调亮度的显示器")
+                Text(store.isProbing ? L10n.str("正在识别显示器…") : L10n.str("未发现可调亮度的显示器"))
                     .font(.system(size: PanelMetrics.rowFontSize))
                     .foregroundStyle(.secondary)
             }

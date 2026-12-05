@@ -70,6 +70,7 @@ enum Spacing {
 struct SettingsView: View {
     @State private var page: SettingsPage = .menuBar
     @ObservedObject private var themeMgr = ThemeManager.shared
+    @AppStorage("general.language") private var languageRaw = AppLanguage.system.rawValue
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -81,13 +82,15 @@ struct SettingsView: View {
                 case .menuBar: MenuBarPage()
                 case .usage: UsageSchedulePage()
                 case .theme: ThemePage()
+                case .general: GeneralPage()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             // 页签切换：150ms 交叉淡入（降低动态时直切）
             .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: page)
         }
-        .id(themeMgr.palette)
+        // .id 随语言设置换值：整棵子树按新语言重建（文案在 body 里查 L10n 表）
+        .id(languageRaw)
         .frame(minWidth: 700, maxWidth: .infinity, minHeight: 432, maxHeight: .infinity)
         .font(Fonts.sentence)
         .foregroundStyle(Palette.text)
@@ -147,6 +150,7 @@ extension SettingsPage {
         case .menuBar: return "menubar"
         case .usage: return "usage"
         case .theme: return "theme"
+        case .general: return "general"
         }
     }
 }
@@ -302,10 +306,10 @@ struct ThemePage: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            pageTitle("主题")
+            pageTitle(L10n.str("主题"))
             coverflow
             footer
-            note("左右滑动翻看主题，中间卡片即当前生效主题，整个设置窗口跟随换色。每张卡片是该主题的样例：菜单栏（文案、低 / 中 / 高三档读数、下行 / 上行网速、曲线、柱、图标、拨测状态点）与下拉面板（底色、正文、次要文字、曲线）。「跟随系统」随系统深浅：深色 One Dark；浅色时面板用系统浅色、托盘用高对比亮色线。")
+            note(L10n.str("左右滑动翻看主题，中间卡片即当前生效主题，整个设置窗口跟随换色。每张卡片是该主题的样例：菜单栏（文案、低 / 中 / 高三档读数、下行 / 上行网速、曲线、柱、图标、拨测状态点）与下拉面板（底色、正文、次要文字、曲线）。「跟随系统」随系统深浅：深色 One Dark；浅色时面板用系统浅色、托盘用高对比亮色线。"))
         }
         .padding(EdgeInsets(top: 8, leading: 28, bottom: 24, trailing: 28))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -385,7 +389,7 @@ struct ThemePage: View {
             .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Palette.accent : line, lineWidth: selected ? 2 : 1))
             .overlay(alignment: .topLeading) {
                 if selected {
-                    Text("生效中")
+                    Text(L10n.str("生效中"))
                         .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 9).padding(.vertical, 4)
                         .background(Capsule().fill(Palette.accent))
@@ -459,7 +463,7 @@ struct ThemePage: View {
     /// 圆点按族分组的间隔用；族归属是展示层概念，不进 IstatusCore
     private func family(of choice: AppSettings.ThemeChoice) -> String {
         switch choice {
-        case .system, .systemLight, .systemDark, .light, .highContrastDark: return "系统"
+        case .system, .systemLight, .systemDark, .light, .highContrastDark: return L10n.str("系统")
         case .dark, .oneLight: return "One"
         case .nord, .nordSnow: return "Nord"
         case .solarizedDark, .solarizedLight: return "Solarized"
@@ -501,41 +505,41 @@ struct UsageSchedulePage: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: Spacing.betweenGroups) {
-                pageTitle("用量提示与调度")
-                groupCard("用量提示") {
-                    numberRow("托盘重绘节流", value: $trayInterval, unit: "秒", range: 1...3600)
+                pageTitle(L10n.str("用量提示与调度"))
+                groupCard(L10n.str("用量提示")) {
+                    numberRow(L10n.str("托盘重绘节流"), value: $trayInterval, unit: L10n.str("秒"), range: 1...3600)
                     thresholdRow("", $warning, $critical, unit: "%", max: 100)
-                    thresholdRow("下行", $downWarning, $downCritical, unit: "MB/s", max: 10_000)
-                    thresholdRow("上行", $upWarning, $upCritical, unit: "MB/s", max: 10_000)
-                    thresholdRow("延迟", $latencyWarning, $latencyCritical, unit: "ms", max: 10_000)
+                    thresholdRow(L10n.str("下行"), $downWarning, $downCritical, unit: "MB/s", max: 10_000)
+                    thresholdRow(L10n.str("上行"), $upWarning, $upCritical, unit: "MB/s", max: 10_000)
+                    thresholdRow(L10n.str("延迟"), $latencyWarning, $latencyCritical, unit: "ms", max: 10_000)
                 }
-                note("""
+                note(L10n.str("""
                     负载三档（低绿、中黄、高红，取主题色板）作用于菜单栏读数与曲线 / 柱 / 图标、面板大数字、网速、拨测与进度条；\
                     展示块设了颜色时低档用块色，中、高档仍为黄、红。用量默认 50% · 80%（超过红色起点才红）；\
                     网速按方向分设，默认下行 10 · 50 MB/s、上行 2 · 10 MB/s（十进制）；延迟默认 100 · 300 ms，拨测失败恒红、超时恒黄。
-                    """)
-                groupCard("采样策略") {
-                    settingRow("采样倍率") {
-                        token(["自适应", "固定 ×1", "固定 ×5", "固定 ×10"], values: ["", "1", "5", "10"], selection: $rateOverride)
-                            .accessibilityLabel("采样倍率")
+                    """))
+                groupCard(L10n.str("采样策略")) {
+                    settingRow(L10n.str("采样倍率")) {
+                        token([L10n.str("自适应"), L10n.str("固定 ×1"), L10n.str("固定 ×5"), L10n.str("固定 ×10")], values: ["", "1", "5", "10"], selection: $rateOverride)
+                            .accessibilityLabel(L10n.str("采样倍率"))
                     }
-                    numberRow("常规采样间隔", value: $normalInterval, unit: "秒", range: 1...600)
-                    numberRow("网速采样间隔", value: $networkInterval, unit: "秒", range: 1...600)
+                    numberRow(L10n.str("常规采样间隔"), value: $normalInterval, unit: L10n.str("秒"), range: 1...600)
+                    numberRow(L10n.str("网速采样间隔"), value: $networkInterval, unit: L10n.str("秒"), range: 1...600)
                 }
-                note("网速独立按设定间隔采样，默认 3 秒。其他模块自适应时常规、省电或电池使用常规间隔；面板打开期间固定快档 1s/10s。")
-                groupCard("空闲采样") {
-                    numberRow("无输入进入空闲", value: $idleThreshold, unit: "秒", range: 10...86400)
-                    numberRow("插电采样间隔", value: $idleAC, unit: "秒", range: 1...3600)
-                    numberRow("电池采样间隔", value: $idleBattery, unit: "秒", range: 1...3600)
+                note(L10n.str("网速独立按设定间隔采样，默认 3 秒。其他模块自适应时常规、省电或电池使用常规间隔；面板打开期间固定快档 1s/10s。"))
+                groupCard(L10n.str("空闲采样")) {
+                    numberRow(L10n.str("无输入进入空闲"), value: $idleThreshold, unit: L10n.str("秒"), range: 10...86400)
+                    numberRow(L10n.str("插电采样间隔"), value: $idleAC, unit: L10n.str("秒"), range: 1...3600)
+                    numberRow(L10n.str("电池采样间隔"), value: $idleBattery, unit: L10n.str("秒"), range: 1...3600)
                 }
-                note("空闲档优先于固定倍率。默认常规 5 秒、插电空闲 15 秒、电池空闲 30 秒，空闲阈值 300 秒。")
-                groupCard("面板曲线") {
-                    settingRow("显示窗口") {
-                        token(["60 秒", "5 分钟"], values: [60, 300], selection: $curveWindow)
-                            .accessibilityLabel("面板曲线显示窗口")
+                note(L10n.str("空闲档优先于固定倍率。默认常规 5 秒、插电空闲 15 秒、电池空闲 30 秒，空闲阈值 300 秒。"))
+                groupCard(L10n.str("面板曲线")) {
+                    settingRow(L10n.str("显示窗口")) {
+                        token([L10n.str("60 秒"), L10n.str("5 分钟")], values: [60, 300], selection: $curveWindow)
+                            .accessibilityLabel(L10n.str("面板曲线显示窗口"))
                     }
                 }
-                note("5 分钟窗口的曲线渲染在后续版本提供，当前仍按 60 秒绘制。")
+                note(L10n.str("5 分钟窗口的曲线渲染在后续版本提供，当前仍按 60 秒绘制。"))
             }
             .padding(EdgeInsets(top: 8, leading: 28, bottom: 28, trailing: 28))
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -545,16 +549,16 @@ struct UsageSchedulePage: View {
 
     // 一对黄 / 红起点：改黄色起点时把红色起点推到黄 + 1 以上（同 AppSettings 读端夹取）
     private func thresholdRow(_ name: String, _ low: Binding<Int>, _ high: Binding<Int>, unit: String, max: Int) -> some View {
-        settingRow(name.isEmpty ? "负载阈值（黄 / 红）" : "\(name)阈值（黄 / 红）") {
+        settingRow(name.isEmpty ? L10n.str("负载阈值（黄 / 红）") : L10n.str("%1$@阈值（黄 / 红）", name)) {
             HStack(spacing: 6) {
                 NumberBox(value: Binding(get: { low.wrappedValue }, set: {
                     low.wrappedValue = $0
                     if high.wrappedValue < $0 + 1 { high.wrappedValue = $0 + 1 }
                 }), range: 1...(max - 1))
-                .accessibilityLabel("\(name)黄色起点")
+                .accessibilityLabel(L10n.str("%1$@黄色起点", name))
                 Text("/").foregroundStyle(Palette.sub)
                 NumberBox(value: high, range: min(low.wrappedValue + 1, max)...max)
-                    .accessibilityLabel("\(name)红色起点")
+                    .accessibilityLabel(L10n.str("%1$@红色起点", name))
                 Text(unit).font(Fonts.note).foregroundStyle(Palette.sub)
             }
         }
@@ -565,6 +569,41 @@ struct UsageSchedulePage: View {
             get: { values.firstIndex(of: selection.wrappedValue) ?? 0 },
             set: { selection.wrappedValue = values[$0] }
         ))
+        .fixedSize()
+    }
+}
+
+// MARK: - 通用页（界面语言）
+
+struct GeneralPage: View {
+    @AppStorage("general.language") private var language = AppLanguage.system.rawValue
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: Spacing.betweenGroups) {
+                pageTitle(L10n.str("通用"))
+                groupCard(L10n.str("语言")) {
+                    settingRow(L10n.str("界面语言")) {
+                        languagePicker
+                            .accessibilityLabel(L10n.str("界面语言"))
+                    }
+                }
+                note(L10n.str("「跟随系统」按 macOS 首选语言显示。切换后菜单栏、下拉面板与设置窗口立即生效，无需重启。"))
+            }
+            .padding(EdgeInsets(top: 8, leading: 28, bottom: 28, trailing: 28))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .background(Palette.background)
+    }
+
+    private var languagePicker: some View {
+        PopUp(
+            items: AppLanguage.allCases.map { (L10n.str($0.nativeName), nil) },
+            selection: Binding(
+                get: { AppLanguage.allCases.firstIndex(where: { $0.rawValue == language }) ?? 0 },
+                set: { language = AppLanguage.allCases[$0].rawValue }
+            )
+        )
         .fixedSize()
     }
 }
@@ -616,18 +655,18 @@ private struct ThemeSample: View {
                 .accessibilityIdentifier("\(id).sample.label")
             HStack(spacing: 4) {
                 SampleCurve(color: graphic(low.parts[0].level)).frame(width: 30, height: 14)
-                    .accessibilityElement().accessibilityLabel("曲线").accessibilityIdentifier("\(id).sample.sparkline")
+                    .accessibilityElement().accessibilityLabel(L10n.str("曲线")).accessibilityIdentifier("\(id).sample.sparkline")
                 percent(low).accessibilityIdentifier("\(id).sample.low")
             }
             HStack(spacing: 4) {
                 Capsule().fill(graphic(medium.parts[0].level, fallback: \.foreground, minimum: ModuleColor.trayTextMinimum))
                     .frame(width: 18, height: 2)
-                    .accessibilityElement().accessibilityLabel("柱").accessibilityIdentifier("\(id).sample.bar")
+                    .accessibilityElement().accessibilityLabel(L10n.str("柱")).accessibilityIdentifier("\(id).sample.bar")
                 percent(medium).accessibilityIdentifier("\(id).sample.medium")
             }
             HStack(spacing: 4) {
                 Image(systemName: "cpu").font(.system(size: 13, weight: .semibold)).foregroundStyle(graphic(high.parts[0].level))
-                    .accessibilityLabel("图标").accessibilityIdentifier("\(id).sample.icon")
+                    .accessibilityLabel(L10n.str("图标")).accessibilityIdentifier("\(id).sample.icon")
                 percent(high).accessibilityIdentifier("\(id).sample.high")
             }
             // parts: ↓ / number / unit, spacer, ↑ / number / unit (MetricReading.netRate)
@@ -658,12 +697,12 @@ private struct ThemeSample: View {
         let line = Color(hexValue: panel.line).opacity(Double(panel.line >> 24) / 255)
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("正文 23%").foregroundStyle(Color(hexValue: panel.text)).accessibilityIdentifier("\(id).sample.panel.text")
-                Text("次要文字").font(.system(size: 10)).foregroundStyle(Color(hexValue: panel.secondary))
+                Text(L10n.str("正文 23%")).foregroundStyle(Color(hexValue: panel.text)).accessibilityIdentifier("\(id).sample.panel.text")
+                Text(L10n.str("次要文字")).font(.system(size: 10)).foregroundStyle(Color(hexValue: panel.secondary))
                     .accessibilityIdentifier("\(id).sample.panel.secondary")
             }
             SampleCurve(color: Color(hexValue: panel.accent)).frame(width: 80, height: 22)
-                .accessibilityElement().accessibilityLabel("面板曲线").accessibilityIdentifier("\(id).sample.panel.curve")
+                .accessibilityElement().accessibilityLabel(L10n.str("面板曲线")).accessibilityIdentifier("\(id).sample.panel.curve")
             Spacer(minLength: 0)
         }
         .font(.system(size: 11))
@@ -711,7 +750,7 @@ enum SettingsWindowOpener {
                 backing: .buffered,
                 defer: false
             )
-            w.title = "istatus 设置"
+            w.title = L10n.str("istatus 设置")
             w.titleVisibility = .hidden
             w.titlebarAppearsTransparent = true
             w.contentMinSize = NSSize(width: 700, height: 432)

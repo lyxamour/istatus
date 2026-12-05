@@ -33,7 +33,7 @@ enum MetricReadings {
                             thresholds: thresholds)
         case .memPressure:
             guard let level = memoryPressureLevel() else { return nil }
-            let (text, fraction) = level >= 4 ? ("严重", 1.0) : level >= 2 ? ("警告", 0.66) : ("正常", 0.33)
+            let (text, fraction) = level >= 4 ? (L10n.str("严重"), 1.0) : level >= 2 ? (L10n.str("警告"), 0.66) : (L10n.str("正常"), 0.33)
             return MetricReading(parts: [TraySnapshot.TextPart(text, level: .memoryPressure(level))], fraction: fraction)
         case .diskUsage:
             guard let capacity = Shared.diskStore.capacity else { return nil }
@@ -70,9 +70,9 @@ enum TraySnapshots {
     // 拨测汇总：任一失败(红3)/任一超时(黄2)/全部正常显示最大延迟(1，按延迟阈值判档)/无读数(灰0)
     static func probeSummary(_ statuses: [ProbeStatus]) -> (text: String, statusCode: Int, latency: Double?) {
         if statuses.contains(where: { if case .failure = $0 { return true }; return false }) {
-            return ("失败", 3, nil)
+            return (L10n.str("失败"), 3, nil)
         } else if statuses.contains(where: { if case .timeout = $0 { return true }; return false }) {
-            return ("超时", 2, nil)
+            return (L10n.str("超时"), 2, nil)
         } else if let maxLatency = statuses.compactMap({ if case .normal(let ms) = $0 { return ms }; return nil }).max() {
             return (String(format: "%.0fms", maxLatency), 1, maxLatency)
         }

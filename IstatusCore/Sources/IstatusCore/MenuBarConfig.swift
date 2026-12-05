@@ -68,7 +68,7 @@ public enum Metric: String, Codable, CaseIterable {
         case .cpuUsage: return "CPU"
         case .gpuUsage: return "GPU"
         case .memUsage: return "MEM"
-        case .memPressure: return "压力"
+        case .memPressure: return L10n.str("压力")
         case .diskUsage: return "SSD"
         case .diskIO: return "IO"
         case .netDown: return "↓"
@@ -120,26 +120,26 @@ public enum DropdownSection: String, Codable, CaseIterable {
     /// 下拉分区标题（同设置原型 menu-settings.html）。
     public var title: String {
         switch self {
-        case .cpuOverview: return "CPU 概览"
-        case .cpuCores: return "CPU 每核"
-        case .cpuProcesses: return "CPU 进程排行"
+        case .cpuOverview: return L10n.str("CPU 概览")
+        case .cpuCores: return L10n.str("CPU 每核")
+        case .cpuProcesses: return L10n.str("CPU 进程排行")
         case .gpuOverview: return "GPU"
-        case .memOverview: return "内存"
-        case .memProcesses: return "内存 进程排行"
-        case .diskSpace: return "磁盘 容量"
-        case .diskIO: return "磁盘 读写"
-        case .netRate: return "网络"
-        case .netInterfaces: return "网络 接口"
-        case .loadAverage: return "负载"
-        case .probeList: return "拨测"
-        case .clockTime: return "时间"
-        case .brightness: return "屏幕亮度"
-        case .keepAwake: return "一直常亮"
+        case .memOverview: return L10n.str("内存")
+        case .memProcesses: return L10n.str("内存 进程排行")
+        case .diskSpace: return L10n.str("磁盘 容量")
+        case .diskIO: return L10n.str("磁盘 读写")
+        case .netRate: return L10n.str("网络")
+        case .netInterfaces: return L10n.str("网络 接口")
+        case .loadAverage: return L10n.str("负载")
+        case .probeList: return L10n.str("拨测")
+        case .clockTime: return L10n.str("时间")
+        case .brightness: return L10n.str("屏幕亮度")
+        case .keepAwake: return L10n.str("一直常亮")
         }
     }
 
     /// 「+」添加菜单的分组名（按模块分组，亮度和常亮归「屏幕」组）。
-    public var addGroup: String { module?.displayName ?? "屏幕" }
+    public var addGroup: String { module?.displayName ?? L10n.str("屏幕") }
 
     public static var addGroups: [String] {
         allCases.filter(\.isAddable).map(\.addGroup).reduce(into: []) { groups, group in

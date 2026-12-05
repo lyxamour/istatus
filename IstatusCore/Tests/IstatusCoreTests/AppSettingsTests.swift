@@ -12,6 +12,7 @@ final class AppSettingsTests: XCTestCase {
     }
 
     override func tearDown() {
+        L10n.sync(.zhHans)  // tierHint 断言按中文原文
         if !suiteName.isEmpty {
             UserDefaults.standard.removePersistentDomain(forName: suiteName)
             // 套件名是临时目录下的绝对路径，plist 写在 <suiteName>.plist 而不进 ~/Library/Preferences：

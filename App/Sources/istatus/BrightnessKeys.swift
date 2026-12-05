@@ -3,6 +3,7 @@ import ApplicationServices
 import Brightness
 import Combine
 import IOKit.hidsystem
+import IstatusCore
 
 @MainActor
 final class BrightnessKeys: ObservableObject {
@@ -11,8 +12,8 @@ final class BrightnessKeys: ObservableObject {
 
         var authorizationTitle: String? {
             switch self {
-            case .accessibility: return "允许辅助功能…"
-            case .inputMonitoring: return "允许输入监控…"
+            case .accessibility: return L10n.str("允许辅助功能…")
+            case .inputMonitoring: return L10n.str("允许输入监控…")
             case .unavailable, .active: return nil
             }
         }

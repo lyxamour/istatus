@@ -54,11 +54,11 @@ public final class Scheduler {
     }
     /// 档位提示文案：快档 / 空闲档 / 省电档 / 常规档；固定倍率覆盖时显示 ×N。
     public var tierHint: String {
-        if fast { return "快档 1s/10s" }
-        if idle { return "空闲档 ×\(power == .ac ? idleACInterval : idleBatteryInterval)" }
-        if let rateOverride { return "慢档 ×\(rateOverride)" }
-        if lowPower || power == .battery { return "省电档 ×\(normalInterval)" }
-        return "常规档 ×\(normalInterval)"
+        if fast { return L10n.str("快档 1s/10s") }
+        if idle { return L10n.str("空闲档 ×%lld", power == .ac ? idleACInterval : idleBatteryInterval) }
+        if let rateOverride { return L10n.str("慢档 ×%lld", rateOverride) }
+        if lowPower || power == .battery { return L10n.str("省电档 ×%lld", normalInterval) }
+        return L10n.str("常规档 ×%lld", normalInterval)
     }
     public func setPower(_ power: Power) {
         guard power != self.power else { return }

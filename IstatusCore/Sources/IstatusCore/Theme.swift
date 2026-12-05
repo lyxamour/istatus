@@ -282,29 +282,29 @@ extension ThemePalette {
 extension AppSettings.ThemeChoice {
     public var displayName: String {
         switch self {
-        case .system: return "跟随系统"
+        case .system: return L10n.str("跟随系统")
         case .dark: return "One Dark"
         case .oneLight: return "One Light"
-        case .systemLight: return "系统浅色"
-        case .systemDark: return "系统深色"
-        case .light: return "高对比亮色"
-        case .highContrastDark: return "高对比深色"
+        case .systemLight: return L10n.str("系统浅色")
+        case .systemDark: return L10n.str("系统深色")
+        case .light: return L10n.str("高对比亮色")
+        case .highContrastDark: return L10n.str("高对比深色")
         case .nord: return "Nord Polar Night"
         case .nordSnow: return "Nord Snow Storm"
-        case .solarizedDark: return "Solarized 深色"
-        case .solarizedLight: return "Solarized 浅色"
-        case .gruvboxDark: return "Gruvbox 深色"
-        case .gruvboxLight: return "Gruvbox 浅色"
-        case .githubDark: return "GitHub 深色"
-        case .githubLight: return "GitHub 浅色"
+        case .solarizedDark: return L10n.str("Solarized 深色")
+        case .solarizedLight: return L10n.str("Solarized 浅色")
+        case .gruvboxDark: return L10n.str("Gruvbox 深色")
+        case .gruvboxLight: return L10n.str("Gruvbox 浅色")
+        case .githubDark: return L10n.str("GitHub 深色")
+        case .githubLight: return L10n.str("GitHub 浅色")
         case .catppuccinMocha: return "Catppuccin Mocha"
         case .catppuccinLatte: return "Catppuccin Latte"
         case .tokyoNight: return "Tokyo Night"
         case .tokyoNightDay: return "Tokyo Night Day"
         case .rosePine: return "Rosé Pine"
         case .rosePineDawn: return "Rosé Pine Dawn"
-        case .everforestDark: return "Everforest 深色"
-        case .everforestLight: return "Everforest 浅色"
+        case .everforestDark: return L10n.str("Everforest 深色")
+        case .everforestLight: return L10n.str("Everforest 浅色")
         case .kanagawaWave: return "Kanagawa Wave"
         case .kanagawaLotus: return "Kanagawa Lotus"
         case .dracula: return "Dracula"

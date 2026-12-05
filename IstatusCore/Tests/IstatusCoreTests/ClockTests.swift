@@ -1,10 +1,20 @@
 import XCTest
 @testable import IstatusCore
 
-/// R58：当前时间展示块 / 下拉条目——显示部分、小时制、时区、国家（旗帜 + 中文名文案）。
+/// R58：当前时间展示块 / 下拉条目——显示部分、小时制、时区、国家（旗帜 + 国名文案）。
 final class ClockTests: XCTestCase {
     // 2026-12-02（周三）14:03:27 UTC
     private let date = Date(timeIntervalSince1970: 1_796_220_207)
+
+    override func setUp() {
+        L10n.sync(.zhHans)  // Clock 的 locale 跟随 L10n.language，断言按中文 ICU 输出
+        super.setUp()
+    }
+
+    override func tearDown() {
+        L10n.sync(.zhHans)
+        super.tearDown()
+    }
 
     private func settings(_ edit: (inout ClockSettings) -> Void) -> ClockSettings {
         var clock = ClockSettings()

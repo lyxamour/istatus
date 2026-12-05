@@ -4,6 +4,11 @@ import XCTest
 final class MenuBarConfigTests: XCTestCase {
     private var suiteName: String = ""
 
+    override func setUp() {
+        L10n.sync(.zhHans)  // addGroup 等标题断言按中文原文
+        super.setUp()
+    }
+
     private func makeSettings() -> AppSettings {
         suiteName = NSTemporaryDirectory() + "test-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

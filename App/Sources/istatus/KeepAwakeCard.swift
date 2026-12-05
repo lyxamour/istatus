@@ -61,7 +61,7 @@ struct KeepAwakeCard: View {
     }
 
     private var title: some View {
-        Label("一直常亮", systemImage: "sun.max.fill")
+        Label(L10n.str("一直常亮"), systemImage: "sun.max.fill")
             .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
             .foregroundStyle(store.mode == .off ? Color.secondary : Color.accentColor)
     }
@@ -73,34 +73,34 @@ struct KeepAwakeCard: View {
                 let seconds = max(0, Int(ceil(deadline.timeIntervalSince(context.date))))
                 Text(Duration.seconds(seconds).formatted(.time(pattern: .hourMinuteSecond)))
                     .monospacedDigit()
-                    .accessibilityLabel("剩余时间 \(Duration.seconds(seconds).formatted())")
+                    .accessibilityLabel(L10n.str("剩余时间 %1$@", Duration.seconds(seconds).formatted()))
             }
         } else {
-            Text(store.mode == .off ? "关" : store.deadline == nil ? "不限时" : "限时")
+            Text(store.mode == .off ? L10n.str("关") : store.deadline == nil ? L10n.str("不限时") : L10n.str("限时"))
                 .foregroundStyle(.secondary)
         }
     }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Picker("常亮模式", selection: Binding(get: { store.mode }, set: { store.setMode($0) })) {
-                Text("关").tag(KeepAwakeStore.Mode.off)
-                Text("仅屏幕").tag(KeepAwakeStore.Mode.display)
-                Text("屏幕+系统").tag(KeepAwakeStore.Mode.displayAndSystem)
+            Picker(L10n.str("常亮模式"), selection: Binding(get: { store.mode }, set: { store.setMode($0) })) {
+                Text(L10n.str("关")).tag(KeepAwakeStore.Mode.off)
+                Text(L10n.str("仅屏幕")).tag(KeepAwakeStore.Mode.display)
+                Text(L10n.str("屏幕+系统")).tag(KeepAwakeStore.Mode.displayAndSystem)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
             .accessibilityIdentifier("keepAwake.mode")
 
             HStack {
-                Text("时长")
+                Text(L10n.str("时长"))
                 Spacer(minLength: 2)
                 Menu(durationTitle) {
                     ForEach(Self.presets, id: \.1) { preset in
-                        Button(preset.0) { selectDuration(preset.1) }
+                        Button(L10n.str(preset.0)) { selectDuration(preset.1) }
                     }
-                    Button("不限时") { selectDuration(nil) }
-                    Button("自定义…") { editingDuration = true }
+                    Button(L10n.str("不限时")) { selectDuration(nil) }
+                    Button(L10n.str("自定义…")) { editingDuration = true }
                 }
                 .fixedSize()
                 .accessibilityIdentifier("keepAwake.duration")
@@ -108,32 +108,32 @@ struct KeepAwakeCard: View {
 
             if editingDuration {
                 HStack(spacing: 4) {
-                    TextField("时长", text: $customAmount)
+                    TextField(L10n.str("时长"), text: $customAmount)
                         .onSubmit { applyCustomDuration() }
-                    Picker("单位", selection: $customUnit) {
-                        ForEach(Unit.allCases) { Text($0.rawValue).tag($0) }
+                    Picker(L10n.str("单位"), selection: $customUnit) {
+                        ForEach(Unit.allCases) { Text(L10n.str($0.rawValue)).tag($0) }
                     }
                     .labelsHidden()
                     .fixedSize()
-                    Button("应用") { applyCustomDuration() }
+                    Button(L10n.str("应用")) { applyCustomDuration() }
                         .disabled(customSeconds == nil)
                     Button { editingDuration = false } label: {
                         Image(systemName: "xmark")
                     }
-                    .accessibilityLabel("取消自定义时长")
+                    .accessibilityLabel(L10n.str("取消自定义时长"))
                 }
             }
 
             if store.didFail {
-                Text("无法更改常亮设置")
+                Text(L10n.str("无法更改常亮设置"))
                     .foregroundStyle(.secondary)
             }
         }
     }
 
     private var durationTitle: String {
-        guard let duration = store.duration else { return "不限时" }
-        if let preset = Self.presets.first(where: { $0.1 == duration }) { return preset.0 }
+        guard let duration = store.duration else { return L10n.str("不限时") }
+        if let preset = Self.presets.first(where: { $0.1 == duration }) { return L10n.str(preset.0) }
         return Duration.seconds(duration).formatted(.units(allowed: [.days, .hours, .minutes, .seconds], maximumUnitCount: 2))
     }
 

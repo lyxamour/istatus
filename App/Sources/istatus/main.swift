@@ -96,6 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        L10n.sync(AppSettings.shared.language)
         Shared.keepAwakeStore.restore()
         Shared.brightnessKeys.start()
         applySettings()
@@ -110,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             // 增删状态项时 AppKit 清 / 写自动保存位置会同步发回本通知；进行中重入 applySettings
             // 会再次增删状态项，形成自持循环（r209：双块项 + 设置窗口主线程 100% 卡死，见 sample）
             guard let self, !self.isRefreshing else { return }
+            L10n.sync(AppSettings.shared.language)
             self.applySettings()
         }
 
@@ -589,7 +591,7 @@ struct PanelFooter: View {
             Text(monitor.hint)
             Spacer()
             if kebab { PanelKebab() } else {
-                Text("曲线 \(curveWindowLabel(curveWindow))")
+                Text(L10n.str("曲线 %1$@", curveWindowLabel(curveWindow)))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(Theme.secondary.opacity(0.12), in: Capsule())
@@ -608,16 +610,16 @@ struct PanelKebab: View {
 
     var body: some View {
         Menu {
-            Picker("曲线窗口", selection: $curveWindow) {
-                Text("60 秒").tag(60)
-                Text("5 分钟").tag(300)
+            Picker(L10n.str("曲线窗口"), selection: $curveWindow) {
+                Text(L10n.str("60 秒")).tag(60)
+                Text(L10n.str("5 分钟")).tag(300)
             }
             .pickerStyle(.inline)
             Divider()
-            Button("设置…（⌘,）") { SettingsWindowOpener.open() }
+            Button(L10n.str("设置…（⌘,）")) { SettingsWindowOpener.open() }
             #if canImport(Sparkle)
             if AppUpdater.isAvailable {
-                Button("检查更新…") { AppUpdater.checkForUpdates() }
+                Button(L10n.str("检查更新…")) { AppUpdater.checkForUpdates() }
             }
             #endif
         } label: {
@@ -629,8 +631,8 @@ struct PanelKebab: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .frame(width: 18, height: 20)
-        .help("更多")
-        .accessibilityLabel("更多")
+        .help(L10n.str("更多"))
+        .accessibilityLabel(L10n.str("更多"))
         .accessibilityIdentifier("panel.more")
     }
 }
@@ -696,7 +698,7 @@ func panelEmptyState(_ title: String, detail: String) -> some View {
     VStack(spacing: 6) {
         Text(title).font(.system(size: PanelMetrics.rowFontSize, weight: .medium)).foregroundStyle(Theme.text)
         Text(detail).font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
-        Button("打开设置") { SettingsWindowOpener.open() }
+        Button(L10n.str("打开设置")) { SettingsWindowOpener.open() }
             .buttonStyle(.borderless)
             .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
             .padding(.horizontal, 9)
@@ -845,7 +847,7 @@ struct CombinedPanel: View {
             if model.card.entries.isEmpty {
                 // 空 dropdown 仍弹出下拉：点击有反馈，底行 ⋮（设置 / 退出）照常可用
                 PanelBlock {
-                    panelEmptyState("此菜单栏项的下拉没有内容", detail: "在设置中添加下拉内容。")
+                    panelEmptyState(L10n.str("此菜单栏项的下拉没有内容"), detail: L10n.str("在设置中添加下拉内容。"))
                 }
             }
             // R62 D2 两列网格：相邻半宽条目并排一行，落单半宽 / 整宽条目占满一行（CombinedCard.rows）
@@ -906,34 +908,34 @@ struct CombinedPanel: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("打开\(module.displayName)完整卡片")
+            .help(L10n.str("打开%1$@完整卡片", module.displayName))
             .accessibilityLabel(section.title)
             .accessibilityIdentifier("combined.section.\(section.rawValue)")
             Spacer(minLength: 2)
             if section == .probeList {
                 Menu {
-                    Button("配置目标…") { editingProbe = entry.id }
-                    Button("立即拨测") { probe.probeImmediately(targets: entry.probeTargets) }
+                    Button(L10n.str("配置目标…")) { editingProbe = entry.id }
+                    Button(L10n.str("立即拨测")) { probe.probeImmediately(targets: entry.probeTargets) }
                         .disabled(entry.probeTargets.isEmpty)
                 } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("拨测操作").accessibilityLabel("拨测操作")
+                .help(L10n.str("拨测操作")).accessibilityLabel(L10n.str("拨测操作"))
                 .popover(isPresented: Binding(get: { editingProbe == entry.id }, set: { if !$0 { editingProbe = nil } })) {
                     probeEditor(entry.id)
                 }
             } else if entry.form.needsHistory && !section.forms.isEmpty {
                 Menu {
-                    Picker("曲线窗口", selection: Binding(
+                    Picker(L10n.str("曲线窗口"), selection: Binding(
                         get: { entry.curveWindow ?? 0 },
                         set: { value in updateEntry(entry.id) { $0.curveWindow = value == 0 ? nil : value } }
                     )) {
-                        Text("跟随全局（\(curveWindowLabel(curveWindow))）").tag(0)
-                        Text("60 秒").tag(60)
-                        Text("5 分钟").tag(300)
+                        Text(L10n.str("跟随全局（%1$@）", curveWindowLabel(curveWindow))).tag(0)
+                        Text(L10n.str("60 秒")).tag(60)
+                        Text(L10n.str("5 分钟")).tag(300)
                     }
                 } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("曲线窗口").accessibilityLabel("曲线窗口")
+                .help(L10n.str("曲线窗口")).accessibilityLabel(L10n.str("曲线窗口"))
             }
         }
         .frame(minHeight: 20)
@@ -990,7 +992,7 @@ struct CombinedPanel: View {
         case .cpuOverview:
             if let total = cpu.sample?.total {
                 EntryGraphic(form: entry.form, series: [cpu.series(window: window).map { ($0.date, $0.percent) }], domain: 0...100, percent: total)
-                if entry.form == .text { panelRow("使用率", "\(Int(total.rounded()))%", valueColor: usageTint(total).color) }
+                if entry.form == .text { panelRow(L10n.str("使用率"), "\(Int(total.rounded()))%", valueColor: usageTint(total).color) }
             } else { sampling }
         case .cpuCores:
             if let sample = cpu.sample {
@@ -998,7 +1000,7 @@ struct CombinedPanel: View {
             } else { sampling }
         case .cpuProcesses, .memProcesses:
             // shortcut: 还没有进程排行数据源，分区只占位；接上数据源时换成排行
-            Text("暂无数据").font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
+            Text(L10n.str("暂无数据")).font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
         case .netInterfaces:
             interfaceRows
         case .memOverview:
@@ -1006,43 +1008,43 @@ struct CombinedPanel: View {
                 let total = Double(max(sample.totalBytes, 1))
                 EntryGraphic(form: entry.form, series: [ram.series(window: window).map { ($0.date, Double($0.usedBytes) / total * 100) }],
                              domain: 0...100, percent: ramPercent(sample))
-                panelRow("应用 · 联动 · 已压缩", "\(gb(sample.usage.application)) · \(gb(sample.usage.wired)) · \(gb(sample.usage.compressed)) GB")
+                panelRow(L10n.str("应用 · 联动 · 已压缩"), "\(gb(sample.usage.application)) · \(gb(sample.usage.wired)) · \(gb(sample.usage.compressed)) GB")
             } else { sampling }
         case .gpuOverview:
             if let utilization = gpu.metrics?.utilizationPercent {
                 EntryGraphic(form: entry.form, series: [gpu.series(window: window).map { ($0.date, $0.utilization) }], domain: 0...100, percent: utilization)
-                if entry.form == .text { panelRow("使用率", "\(Int(utilization.rounded()))%", valueColor: usageTint(utilization).color) }
-                if let memory = gpu.metrics?.memoryBytes { panelRow("显存估算", String(format: "%.2f GB", MemoryUsage.gigabytes(memory))) }
+                if entry.form == .text { panelRow(L10n.str("使用率"), "\(Int(utilization.rounded()))%", valueColor: usageTint(utilization).color) }
+                if let memory = gpu.metrics?.memoryBytes { panelRow(L10n.str("显存估算"), String(format: "%.2f GB", MemoryUsage.gigabytes(memory))) }
             } else { sampling }
         case .loadAverage:
             if let sample = load.sample {
                 EntryGraphic(form: entry.form, series: [load.series(window: window).map { ($0.date, $0.load1) }])
-                panelRow("1 · 5 · 15 分钟", String(format: "%.2f · %.2f · %.2f", sample.averages.load1, sample.averages.load5, sample.averages.load15))
+                panelRow(L10n.str("1 · 5 · 15 分钟"), String(format: "%.2f · %.2f · %.2f", sample.averages.load1, sample.averages.load5, sample.averages.load15))
             } else { sampling }
         case .netRate:
             if let rate = entry.interface.map({ net.interfaceSamples[$0] }) ?? net.sample {
                 let up = netTint(rate, up: true), down = netTint(rate, up: false)
-                if let name = entry.interface { panelRow("接口", name) }
+                if let name = entry.interface { panelRow(L10n.str("接口"), name) }
                 if entry.interface == nil { interfaceRows } // 汇总条目带接口明细；单接口条目不重复
                 // 曲线形式图例同线型：上行虚线、下行实线
                 let line = entry.form == .sparkline
                 HStack(alignment: .top, spacing: 0) {
-                    rateColumn(networkRate(rate.upBytesPerSecond), up, "上行 ↑", valueColor: up, legend: line ? .dashed : .dot)
-                    rateColumn(networkRate(rate.downBytesPerSecond), down, "下行 ↓", valueColor: down, legend: line ? .solid : .dot)
+                    rateColumn(networkRate(rate.upBytesPerSecond), up, L10n.str("上行 ↑"), valueColor: up, legend: line ? .dashed : .dot)
+                    rateColumn(networkRate(rate.downBytesPerSecond), down, L10n.str("下行 ↓"), valueColor: down, legend: line ? .solid : .dot)
                 }
                 let series = net.series(window: window, interface: entry.interface)
                 EntryGraphic(form: entry.form, series: [series.map { ($0.date, $0.up) }, series.map { ($0.date, $0.down) }], colors: [up, down])
             } else { sampling }
         case .diskSpace:
             if let capacity = capacity(entry) {
-                if let volume = entry.volume { panelRow("卷", volume) }
+                if let volume = entry.volume { panelRow(L10n.str("卷"), volume) }
                 EntryGraphic(form: entry.form, percent: capacity.usagePercent)
-                panelRow("已用 \(String(format: "%.0f", capacity.usagePercent))%", "可用 \(gb(capacity.availableBytes)) GB")
+                panelRow(L10n.str("已用 %1$@%%", String(format: "%.0f", capacity.usagePercent)), L10n.str("可用 %1$@ GB", gb(capacity.availableBytes)))
             } else { sampling }
         case .diskIO:
             if let rate = disk.rate {
                 EntryGraphic(form: entry.form, series: [disk.series(window: window).map { ($0.date, $0.read + $0.write) }])
-                panelRow("读 · 写", String(format: "%.1f · %.1f MB/s", rate.readBytesPerSecond / 1_000_000, rate.writeBytesPerSecond / 1_000_000))
+                panelRow(L10n.str("读 · 写"), String(format: "%.1f · %.1f MB/s", rate.readBytesPerSecond / 1_000_000, rate.writeBytesPerSecond / 1_000_000))
             } else { sampling }
         case .probeList:
             ForEach(Array(entry.probeTargets.enumerated()), id: \.offset) { _, target in
@@ -1067,7 +1069,7 @@ struct CombinedPanel: View {
                 .foregroundStyle(Theme.text)
             }
             if entry.probeTargets.isEmpty {
-                panelEmptyState("没有拨测目标", detail: "在设置中添加目标，查看连接状态。")
+                panelEmptyState(L10n.str("没有拨测目标"), detail: L10n.str("在设置中添加目标，查看连接状态。"))
             }
         case .clockTime:
             ClockEntryRow(entry: entry)
@@ -1085,7 +1087,7 @@ struct CombinedPanel: View {
         probe.status(for: target)
     }
 
-    private var sampling: some View { Text("采样中…").foregroundStyle(Theme.secondary) }
+    private var sampling: some View { Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary) }
 
     // R62：网络接口明细——每个活动接口一行（名称 … 右对齐上下行速率，完整单位）；最多 3 行，按上下行合计降序
     private var interfaceRows: some View {
@@ -1108,8 +1110,8 @@ struct CombinedPanel: View {
     private func probeText(_ status: ProbeStatus?) -> String {
         switch status {
         case .normal(let ms): return String(format: "%.0f ms", ms)
-        case .timeout: return "超时"
-        case .failure: return "失败"
+        case .timeout: return L10n.str("超时")
+        case .failure: return L10n.str("失败")
         case nil: return "—"
         }
     }
@@ -1363,23 +1365,23 @@ struct ProbePanel: View {
     // 列出全部拨测展示块的目标（去重后，即正在探测的集合，#49）
     var body: some View {
         PanelBlock {
-            blockHeader("拨测") {
-                Text("\(store.targets.count) 个目标")
+            blockHeader(L10n.str("拨测")) {
+                Text(L10n.str("%1$lld 个目标", store.targets.count))
                     .font(.system(size: PanelMetrics.headerFontSize))
                     .foregroundStyle(Theme.secondary)
                 Menu {
-                    Button("在设置中配置目标…") { SettingsWindowOpener.open() }
-                    Button("立即拨测") { store.probeImmediately(targets: store.targets) }
+                    Button(L10n.str("在设置中配置目标…")) { SettingsWindowOpener.open() }
+                    Button(L10n.str("立即拨测")) { store.probeImmediately(targets: store.targets) }
                         .disabled(store.targets.isEmpty)
                 } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help("拨测操作").accessibilityLabel("拨测操作")
+                .help(L10n.str("拨测操作")).accessibilityLabel(L10n.str("拨测操作"))
             }
             ForEach(store.targets) { target in
                 probeRow(target)
             }
             if store.targets.isEmpty {
-                panelEmptyState("没有拨测目标", detail: "在设置中添加拨测展示块。")
+                panelEmptyState(L10n.str("没有拨测目标"), detail: L10n.str("在设置中添加拨测展示块。"))
             }
         }
     }
@@ -1408,8 +1410,8 @@ struct ProbePanel: View {
         let base: String
         switch status {
         case .normal(let ms): base = String(format: "%.0f ms", ms)
-        case .timeout: base = "超时"
-        case .failure(let reason): base = "失败（\(reason)）"
+        case .timeout: base = L10n.str("超时")
+        case .failure(let reason): base = L10n.str("失败（%1$@）", reason)
         case nil: base = "—"
         }
         // 成功率：有样本才显示，无样本不加后缀
@@ -1496,7 +1498,7 @@ private enum Theme {
 
 // 曲线窗口档位标签（60 秒 / 5 分钟），面板底部 caption 与切换控件共用。
 func curveWindowLabel(_ window: Int) -> String {
-    window == 60 ? "60 秒" : "5 分钟"
+    window == 60 ? L10n.str("60 秒") : L10n.str("5 分钟")
 }
 
 // 轻量曲线：Canvas 自绘折线 + 首序列填充（替代 SwiftUI Charts，省掉 Charts 框架常驻内存）。
@@ -1575,11 +1577,11 @@ struct CPUPanel: View {
                     )
                     if let sample = store.sample {
                         Divider().overlay(Theme.line)
-                        blockHeader("每核使用率")
+                        blockHeader(L10n.str("每核使用率"))
                         coreBars(sample)
                     }
                 } else {
-                    Text("采样中…").foregroundStyle(Theme.secondary)
+                    Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
                 }
             }
         }
@@ -1606,8 +1608,8 @@ func coreBars(_ sample: CPUSample) -> some View {
             .frame(maxWidth: .infinity)
         }
     }
-    panelRow("\(sample.cores.count) 个核心",
-             "最高 \(Int((sample.cores.map(\.percent).max() ?? 0).rounded()))%")
+    panelRow(L10n.str("%1$lld 个核心", sample.cores.count),
+             L10n.str("最高 %1$lld%%", Int((sample.cores.map(\.percent).max() ?? 0).rounded())))
 }
 
 // 下拉「CPU 每核」条目的数字样式：每核一格「核名 占用%」，按占比着色
@@ -1639,7 +1641,7 @@ struct RAMPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
             PanelBlock {
-                blockHeader("内存", kebab: true) {
+                blockHeader(L10n.str("内存"), kebab: true) {
                     if let sample = store.sample {
                         bigNumber("\(gb(sample.usage.used)) GB", usageTint(ratio(sample)).color)
                     }
@@ -1649,13 +1651,13 @@ struct RAMPanel: View {
                     HStack(spacing: 12) {
                         UsageRing(percent: ratio(sample)).frame(width: 44)
                         VStack(alignment: .leading, spacing: 4) {
-                            panelRow("应用内存", "\(gb(sample.usage.application)) GB")
-                            panelRow("联动内存", "\(gb(sample.usage.wired)) GB")
-                            panelRow("已压缩", "\(gb(sample.usage.compressed)) GB")
-                            panelRow("总内存", "\(String(format: "%.0f", total)) GB")
+                            panelRow(L10n.str("应用内存"), "\(gb(sample.usage.application)) GB")
+                            panelRow(L10n.str("联动内存"), "\(gb(sample.usage.wired)) GB")
+                            panelRow(L10n.str("已压缩"), "\(gb(sample.usage.compressed)) GB")
+                            panelRow(L10n.str("总内存"), "\(String(format: "%.0f", total)) GB")
                         }
                     }
-                    blockHeader("历史")
+                    blockHeader(L10n.str("历史"))
                     CurveCanvas(
                         series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, MemoryUsage.gigabytes($0.usedBytes)) }],
                         colors: [Theme.accent],
@@ -1663,7 +1665,7 @@ struct RAMPanel: View {
                         domain: 0...max(total, 1)
                     )
                 } else {
-                    Text("采样中…").foregroundStyle(Theme.secondary)
+                    Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
                 }
             }
         }
@@ -1685,13 +1687,13 @@ struct NetPanel: View {
     @AppStorage("popover.curveWindow") private var curveWindow = 60
     var body: some View {
         PanelBlock {
-            blockHeader("网络", kebab: true)
+            blockHeader(L10n.str("网络"), kebab: true)
             if let rate = store.sample {
                 // 稿 `.two`：上行 / 下行两列大数字 + 图例；颜色按各自方向的网速阈值判档
                 let upColor = netTint(rate, up: true), downColor = netTint(rate, up: false)
                 HStack(alignment: .top, spacing: 0) {
-                    rateColumn(networkRate(rate.upBytesPerSecond), upColor, "上行 ↑", valueColor: upColor)
-                    rateColumn(networkRate(rate.downBytesPerSecond), downColor, "下行 ↓", valueColor: downColor)
+                    rateColumn(networkRate(rate.upBytesPerSecond), upColor, L10n.str("上行 ↑"), valueColor: upColor)
+                    rateColumn(networkRate(rate.downBytesPerSecond), downColor, L10n.str("下行 ↓"), valueColor: downColor)
                 }
                 CurveCanvas(
                     series: [
@@ -1701,7 +1703,7 @@ struct NetPanel: View {
                     colors: [upColor, downColor]
                 )
             } else {
-                Text("采样中…").foregroundStyle(Theme.secondary)
+                Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
             }
         }
     }
@@ -1746,7 +1748,7 @@ struct LoadPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
             PanelBlock {
-                blockHeader("负载", kebab: true) {
+                blockHeader(L10n.str("负载"), kebab: true) {
                     if let sample = store.sample {
                         bigNumber(String(format: "%.2f", sample.averages.load1), usageTint(sample.usagePercent).color)
                     }
@@ -1754,18 +1756,18 @@ struct LoadPanel: View {
                 if let sample = store.sample {
                     let tint = usageTint(sample.usagePercent).color
                     HStack(spacing: 4) {
-                        rateColumn(String(format: "%.2f", sample.averages.load1), tint, "1 分钟")
-                        rateColumn(String(format: "%.2f", sample.averages.load5), tint, "5 分钟")
-                        rateColumn(String(format: "%.2f", sample.averages.load15), tint, "15 分钟")
+                        rateColumn(String(format: "%.2f", sample.averages.load1), tint, L10n.str("1 分钟"))
+                        rateColumn(String(format: "%.2f", sample.averages.load5), tint, L10n.str("5 分钟"))
+                        rateColumn(String(format: "%.2f", sample.averages.load15), tint, L10n.str("15 分钟"))
                     }
-                    panelRow("\(sample.cores) 核 · 比例", "\(Int(sample.usagePercent.rounded()))%", valueColor: tint)
+                    panelRow(L10n.str("%1$lld 核 · 比例", sample.cores), "\(Int(sample.usagePercent.rounded()))%", valueColor: tint)
                     CurveCanvas(
                         series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.load1) }],
                         colors: [Theme.accent],
                         fillFirst: true
                     )
                 } else {
-                    Text("采样中…").foregroundStyle(Theme.secondary)
+                    Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
                 }
             }
         }
@@ -1783,7 +1785,7 @@ struct DiskPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
             PanelBlock {
-                blockHeader("磁盘", kebab: true) {
+                blockHeader(L10n.str("磁盘"), kebab: true) {
                     if let capacity = store.capacity {
                         bigNumber("\(gb(capacity.usedBytes)) GB", usageTint(capacity.usagePercent).color)
                     }
@@ -1791,19 +1793,21 @@ struct DiskPanel: View {
                 if let capacity = store.capacity {
                     let percent = capacity.usagePercent
                     usageBar(percent)
-                    Text("已用 \(String(format: "%.0f", percent))% · 可用 \(gb(capacity.availableBytes)) GB / 总 \(String(format: "%.0f", MemoryUsage.gigabytes(capacity.totalBytes))) GB")
+                    Text(L10n.str("已用 %1$@%% · 可用 %2$@ GB / 总 %3$@ GB",
+                                  String(format: "%.0f", percent), gb(capacity.availableBytes),
+                                  String(format: "%.0f", MemoryUsage.gigabytes(capacity.totalBytes))))
                         .font(.system(size: PanelMetrics.headerFontSize))
                         .foregroundStyle(Theme.secondary)
                 } else {
-                    Text("采样中…").foregroundStyle(Theme.secondary)
+                    Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
                 }
             }
             if store.capacity != nil, let rate = store.rate {
                 PanelBlock {
                     // 十进制 MB/s
                     HStack(alignment: .top, spacing: 0) {
-                        rateColumn(String(format: "%.1f MB/s", rate.readBytesPerSecond / 1_000_000), readColor, "读取")
-                        rateColumn(String(format: "%.1f MB/s", rate.writeBytesPerSecond / 1_000_000), writeColor, "写入")
+                        rateColumn(String(format: "%.1f MB/s", rate.readBytesPerSecond / 1_000_000), readColor, L10n.str("读取"))
+                        rateColumn(String(format: "%.1f MB/s", rate.writeBytesPerSecond / 1_000_000), writeColor, L10n.str("写入"))
                     }
                     if !store.history.isEmpty {
                         CurveCanvas(
@@ -1832,7 +1836,7 @@ struct GPUPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
             PanelBlock {
-                blockHeader("GPU", kebab: true) {
+                blockHeader(L10n.str("GPU"), kebab: true) {
                     if let utilization = store.metrics?.utilizationPercent {
                         bigNumber("\(Int(utilization.rounded()))%", usageTint(utilization).color)
                     }
@@ -1845,13 +1849,13 @@ struct GPUPanel: View {
                         domain: 0...100
                     )
                 } else {
-                    Text("采样中…").foregroundStyle(Theme.secondary)
+                    Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
                 }
             }
             if let memory = store.metrics?.memoryBytes {
                 PanelBlock {
-                    panelRow("显存估算", String(format: "%.2f GB", MemoryUsage.gigabytes(memory)))
-                    Text("Apple Silicon GPU 占用系统内存近似值")
+                    panelRow(L10n.str("显存估算"), String(format: "%.2f GB", MemoryUsage.gigabytes(memory)))
+                    Text(L10n.str("Apple Silicon GPU 占用系统内存近似值"))
                         .font(.system(size: PanelMetrics.headerFontSize))
                         .foregroundStyle(Theme.secondary)
                 }

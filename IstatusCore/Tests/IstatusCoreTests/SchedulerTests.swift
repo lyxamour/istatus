@@ -2,6 +2,16 @@ import XCTest
 @testable import IstatusCore
 
 final class SchedulerTests: XCTestCase {
+    override func setUp() {
+        L10n.sync(.zhHans)  // tierHint 断言按中文原文
+        super.setUp()
+    }
+
+    override func tearDown() {
+        L10n.sync(.zhHans)
+        super.tearDown()
+    }
+
     func testNetworkIntervalIsIndependent() {
         let scheduler = Scheduler()
         var network = 0, throughput = 0

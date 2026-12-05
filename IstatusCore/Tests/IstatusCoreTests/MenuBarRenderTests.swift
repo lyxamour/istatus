@@ -384,4 +384,74 @@ final class MenuBarLevelColorTests: XCTestCase {
                            readingLevels(reading.parts), "\(metric)")
         }
     }
+
+    // MARK: 堆积柱槽桶化（stackedColumns，网络下拉）
+
+    // 超窗样本钳进最旧槽不丢弃；未来时间戳（时钟偏差）按最新槽；槽内后写覆盖 = 取最新样本；
+    // 上下行共用刻度取窗内槽合计较大者；全空窗口刻度为 0
+    func testStackedColumnsClampFutureAndSharedScale() {
+        let now = Date(timeIntervalSinceReferenceDate: 750_000_000)
+        let up: [(Date, Double)] = [
+            (now.addingTimeInterval(-120), 5),  // 超窗（窗 60s）→ 钳进最旧槽
+            (now.addingTimeInterval(-10.5), 2), // slot 49
+            (now.addingTimeInterval(-0.5), 3),  // 最新槽（slot 59）
+            (now.addingTimeInterval(9), 4),     // 未来 → 最新槽，覆盖 3
+        ]
+        let down: [(Date, Double)] = [(now.addingTimeInterval(-10.5), 7)]
+        let result = MenuBarRender.stackedColumns(interfaces: [("en0", up, down)], window: 60, now: now, slots: 60)
+        let ups = result.slotValues.up[0], downs = result.slotValues.down[0]
+        XCTAssertEqual(ups[0], 5)
+        XCTAssertEqual(ups[49], 2)
+        XCTAssertEqual(ups[59], 4)
+        XCTAssertEqual(downs[49], 7)
+        XCTAssertNil(downs[59])
+        XCTAssertEqual(result.scale, 7) // 槽 49 下行 7 > 上行 2，刻度取较大者
+        XCTAssertEqual(MenuBarRender.stackedColumns(interfaces: [("en0", [], [])], window: 60, now: now, slots: 60).scale, 0)
+    }
+
+    // 网卡配色：同接口名稳定（进程重启不变），结果落在色板内，色板 8 色
+    func testInterfaceColorStableAndInPalette() {
+        XCTAssertEqual(MenuBarRender.stackedPalette.count, 8)
+        for name in ["en0", "en1", "utun3", "bridge0", ""] {
+            let color = MenuBarRender.interfaceColor(name)
+            XCTAssertEqual(MenuBarRender.interfaceColor(name), color, name)
+            XCTAssertTrue(MenuBarRender.stackedPalette.contains(color), name)
+        }
+    }
+
+    // 快照等价：原 Canvas 闭包内联逻辑（抄自 DropdownPanel StackedColumnsCanvas 旧实现）与核心函数同输入同输出
+    func testStackedColumnsMatchesLegacyClosureLogic() {
+        func legacy(_ interfaces: [(name: String, up: [(Date, Double)], down: [(Date, Double)])],
+                    window: TimeInterval, now: Date, slots: Int) -> (up: [[Double?]], down: [[Double?]], scale: Double) {
+            func bucket(_ points: [(Date, Double)]) -> [Double?] {
+                var buckets: [Double?] = .init(repeating: nil, count: slots)
+                for (date, value) in points {
+                    let age = max(0, now.timeIntervalSince(date))
+                    let index = slots - 1 - min(Int(age / (window / TimeInterval(slots))), slots - 1)
+                    buckets[index] = value
+                }
+                return buckets
+            }
+            let ups = interfaces.map { bucket($0.up) }
+            let downs = interfaces.map { bucket($0.down) }
+            let totals = (0..<slots).map { s in max(ups.compactMap { $0[s] }.reduce(0, +), downs.compactMap { $0[s] }.reduce(0, +)) }
+            return (ups, downs, totals.max() ?? 0)
+        }
+        // 确定性输入：多网卡、超窗 / 未来 / 同槽多样本（后写覆盖）/ 空序列混合，槽数含边界 1
+        let now = Date(timeIntervalSinceReferenceDate: 750_000_000)
+        var en0Up: [(Date, Double)] = (0..<80).map { (now.addingTimeInterval(TimeInterval(-$0) * 1.3), Double($0 % 7) + 0.5) }
+        en0Up.append((now.addingTimeInterval(-200), 9))
+        en0Up.append((now.addingTimeInterval(5), 0.25))
+        let en0Down: [(Date, Double)] = (0..<55).map { (now.addingTimeInterval(TimeInterval(-$0)), Double($0 % 5) * 2) }
+        let utunUp: [(Date, Double)] = [(now.addingTimeInterval(-10), 1.5), (now.addingTimeInterval(-10), 2.5)]
+        let interfaces: [(name: String, up: [(Date, Double)], down: [(Date, Double)])] =
+            [("en0", en0Up, en0Down), ("utun3", utunUp, []), ("lo0", [], [])]
+        for slots in [1, 7, 60] {
+            let got = MenuBarRender.stackedColumns(interfaces: interfaces, window: 60, now: now, slots: slots)
+            let want = legacy(interfaces, window: 60, now: now, slots: slots)
+            XCTAssertEqual(got.slotValues.up, want.up, "slots \(slots)")
+            XCTAssertEqual(got.slotValues.down, want.down, "slots \(slots)")
+            XCTAssertEqual(got.scale, want.scale, "slots \(slots)")
+        }
+    }
 }

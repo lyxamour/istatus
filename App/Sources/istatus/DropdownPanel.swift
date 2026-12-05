@@ -372,7 +372,7 @@ struct ClockEntryRow: View {
         TimelineView(.periodic(from: .clockEpoch, by: 1)) { context in
             HStack {
                 // nil 文案 = 跟随默认（旗帜 + 国名 / 城市名，随语言实时变化）；空串 = 不显示
-                let label = entry.label ?? (entry.clock?.autoLabel() ?? "")
+                let label = ClockSettings.displayLabel(entry.label, clock: entry.clock)
                 if !label.isEmpty {
                     Text(label)
                         .font(.system(size: PanelMetrics.rowFontSize))
@@ -576,14 +576,6 @@ struct StackedColumnsCanvas: View {
     let window: TimeInterval
     var height: CGFloat = 44
 
-    /// 网卡色板（色相互异的固定 8 色）；颜色按接口名的稳定哈希分配，进程重启不变。
-    private static let palette: [Color] = [0x61afef, 0x98c379, 0xe5c07b, 0xc678dd, 0x56b6c2, 0xe06c75, 0xd19a66, 0x61d345].map { Color(hexValue: $0) }
-    static func color(for name: String) -> Color {
-        var hash: UInt64 = 5381
-        for byte in name.utf8 { hash = hash &* 33 &+ UInt64(byte) }
-        return palette[Int(hash % UInt64(palette.count))]
-    }
-
     var body: some View {
         Canvas { context, size in
             let mid = size.height / 2
@@ -591,25 +583,9 @@ struct StackedColumnsCanvas: View {
             context.fill(Path(CGRect(x: 0, y: mid - 0.5, width: size.width, height: 1)), with: .color(Theme.secondary))
             guard !interfaces.isEmpty, window > 0 else { return }
             let slots = 60
-            let slotDuration = window / TimeInterval(slots)
-            let now = Date()
-            // 按时间槽桶化（槽内取最后一个样本），返回每槽各网卡的值（nil = 该槽无样本）；
-            // 超窗样本钳进最旧槽不丢弃（index 取 min 钳位），未来时间戳（时钟偏差）按最新槽算
-            func bucket(_ points: [(Date, Double)]) -> [Double?] {
-                var slots_: [Double?] = .init(repeating: nil, count: slots)
-                for (date, value) in points {
-                    let age = max(0, now.timeIntervalSince(date))
-                    let index = slots - 1 - min(Int(age / slotDuration), slots - 1)
-                    slots_[index] = value  // 样本按时间升序，后写覆盖 = 槽内最新
-                }
-                return slots_
-            }
-            let ups = interfaces.map { bucket($0.up) }
-            let downs = interfaces.map { bucket($0.down) }
-            // 上下行共用一个刻度（窗口内槽合计较大者），保证两半可比
-            let totals = (0..<slots).map { s in max(ups.compactMap { $0[s] }.reduce(0, +), downs.compactMap { $0[s] }.reduce(0, +)) }
-            let scale = totals.max() ?? 0
+            let (slotValues, scale) = MenuBarRender.stackedColumns(interfaces: interfaces, window: window, now: Date(), slots: slots)
             guard scale > 0 else { return }
+            let (ups, downs) = (slotValues.up, slotValues.down)
             let slot = size.width / CGFloat(slots)
             for s in 0..<slots {
                 let x = size.width - CGFloat(slots - s) * slot
@@ -617,7 +593,7 @@ struct StackedColumnsCanvas: View {
                 var upY = mid
                 var downY = mid
                 for i in 0..<interfaces.count {
-                    let color = Self.color(for: interfaces[i].name)
+                    let color = Color(hexValue: MenuBarRender.interfaceColor(interfaces[i].name))
                     if let v = ups[i][s] {
                         let h = max(0.5, CGFloat(v / scale) * mid)
                         upY -= h
@@ -668,12 +644,12 @@ func usageBar(_ percent: Double) -> some View {
     .frame(height: 8)
 }
 
-// 稿 `.crow .cv`：17 细体数值 + 12 次色单位（原 CombinedPanel 私有方法，提升为文件级）。
+// 稿 `.crow .cv`：24 细体数值（同 bigNumber 设计稿 token）+ 12 次色单位（原 CombinedPanel 私有方法，提升为文件级）。
 private func bigValue(_ number: String, _ unit: String? = nil, _ color: Color? = nil) -> some View {
     (Text(number).foregroundColor(color ?? Theme.text)
         + Text(unit ?? "").font(.system(size: PanelMetrics.headerFontSize)).foregroundColor(Theme.secondary))
-        .font(.system(size: 24, weight: .light).monospacedDigit())
-        .tracking(-0.24)
+        .font(.system(size: PanelMetrics.bigNumberFontSize, weight: .light).monospacedDigit())
+        .tracking(PanelMetrics.bigNumberTracking)
         .lineLimit(1)
         .minimumScaleFactor(0.7)
 }

@@ -107,6 +107,16 @@ final class ClockTests: XCTestCase {
         XCTAssertEqual(config.items[0].dropdown[1].label, "自定义")
     }
 
+    // displayLabel 三态（单源规则）：nil 跟随默认 autoLabel、空串不显示、自定义优先
+    func testDisplayLabelThreeStates() {
+        var clock = ClockSettings()
+        clock.country = "JP"
+        XCTAssertEqual(ClockSettings.displayLabel(nil, clock: clock), clock.autoLabel())
+        XCTAssertEqual(ClockSettings.displayLabel("", clock: clock), "")
+        XCTAssertEqual(ClockSettings.displayLabel("自定义", clock: clock), "自定义")
+        XCTAssertEqual(ClockSettings.displayLabel(nil, clock: nil), "")
+    }
+
     // 旧配置把自动文案写实了：解码迁移成 nil（跟随默认），自定义文案保留
     func testDecodeLegacyDefaultLabels() throws {
         let blockID = UUID().uuidString, entryID = UUID().uuidString, customID = UUID().uuidString

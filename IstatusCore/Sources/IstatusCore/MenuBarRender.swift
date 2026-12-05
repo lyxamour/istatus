@@ -49,7 +49,9 @@ public enum MenuBarRender {
     /// 无读数时显示文案 + 「—」。网络上下行两行：第一行上行、第二行下行，不显示文案。
     public static func model(for block: DisplayBlock, reading: MetricReading?) -> BlockModel {
         // nil 文案 = 跟随默认（时间块为旗帜 + 国名 / 城市名），随语言实时变化；空串 = 不显示
-        let label = block.label ?? (block.metric == .clockTime ? block.clock?.autoLabel() ?? "" : block.metric.defaultLabel)
+        let label = block.metric == .clockTime
+            ? ClockSettings.displayLabel(block.label, clock: block.clock)
+            : block.label ?? block.metric.defaultLabel
         let snapshot = reading.map { raw in
             var reading = raw
             // 自动宽度的左对齐双行不预留数字位，避免补位变成块间空白。
@@ -177,6 +179,40 @@ public enum MenuBarRender {
         let rows = (0..<n).map { i in series.map { max(0, $0[$0.count - n + i]) } }
         let scale = ceiling ?? rows.map { $0.reduce(0, +) }.max() ?? 0
         return rows.map { row in row.map { scale > 0 ? min($0 / scale, 1) : 0 } }
+    }
+
+    /// 堆积柱网卡色板（色相互异的固定 8 色，One Dark 系）；App 层自行映射到 SwiftUI Color。
+    public static let stackedPalette: [UInt32] = [0x61afef, 0x98c379, 0xe5c07b, 0xc678dd, 0x56b6c2, 0xe06c75, 0xd19a66, 0x61d345]
+
+    /// 网卡配色：按接口名的稳定哈希（DJB）取色板，进程重启不变。
+    public static func interfaceColor(_ name: String) -> UInt32 {
+        var hash: UInt64 = 5381
+        for byte in name.utf8 { hash = hash &* 33 &+ UInt64(byte) }
+        return stackedPalette[Int(hash % UInt64(stackedPalette.count))]
+    }
+
+    /// 堆积柱槽桶化（网络下拉）：把各网卡上下行时间序列按时间桶进 slots 个槽（槽内取最后一个样本），
+    /// 超窗样本钳进最旧槽不丢弃（min 钳位），未来时间戳（时钟偏差）按最新槽算；上下行共用一个刻度
+    /// （窗内槽合计较大者），保证两半可比。返回每槽各网卡的值（nil = 该槽无样本）与刻度。
+    /// 需要 `window > 0`。
+    public static func stackedColumns(interfaces: [(name: String, up: [(Date, Double)], down: [(Date, Double)])],
+                                      window: TimeInterval, now: Date, slots: Int)
+        -> (slotValues: (up: [[Double?]], down: [[Double?]]), scale: Double) {
+        // 按时间槽桶化；样本按时间升序，后写覆盖 = 槽内最新
+        func bucket(_ points: [(Date, Double)]) -> [Double?] {
+            var buckets: [Double?] = .init(repeating: nil, count: slots)
+            let slotDuration = window / TimeInterval(slots)
+            for (date, value) in points {
+                let age = max(0, now.timeIntervalSince(date))
+                let index = slots - 1 - min(Int(age / slotDuration), slots - 1)
+                buckets[index] = value
+            }
+            return buckets
+        }
+        let ups = interfaces.map { bucket($0.up) }
+        let downs = interfaces.map { bucket($0.down) }
+        let totals = (0..<slots).map { s in max(ups.compactMap { $0[s] }.reduce(0, +), downs.compactMap { $0[s] }.reduce(0, +)) }
+        return ((ups, downs), totals.max() ?? 0)
     }
 }
 

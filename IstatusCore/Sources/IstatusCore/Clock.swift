@@ -64,6 +64,11 @@ public struct ClockSettings: Codable, Equatable {
     /// 简体中文下的自动文案：旧配置把自动文案写实了，迁移时按它识别「没改过」的文案。
     public var zhAutoLabel: String { autoLabel(locale: Locale(identifier: "zh_Hans")) }
 
+    /// 时钟文案规则单源（展示块与下拉条目共用）：显式文案优先；nil = 跟随默认（autoLabel，本地时区为空），空串 = 不显示。
+    public static func displayLabel(_ label: String?, clock: ClockSettings?) -> String {
+        label ?? (clock?.autoLabel() ?? "")
+    }
+
     // MARK: 目录
 
     public static func flag(_ country: String) -> String {

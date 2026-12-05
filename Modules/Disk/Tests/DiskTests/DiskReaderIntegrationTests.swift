@@ -15,7 +15,7 @@ final class DiskReaderIntegrationTests: XCTestCase {
     }
 
     func testEnumeratesBlockStorageDrivers() throws {
-        let counters = try DiskReader.driveCounters()
+        let counters = try DiskReader().driveCounters()
         XCTAssertFalse(counters.isEmpty)
         for entry in counters {
             XCTAssertNotEqual(entry.id, 0)
@@ -26,7 +26,7 @@ final class DiskReaderIntegrationTests: XCTestCase {
     /// 去重生效（≤ 原始数）；有累计字节的驱动 ≤ NVMe 盘数（本机实测另有全零的
     /// 非 NVMe 块驱动，见 research/disk-io，故不能拿全量驱动数对 NVMe 数）。
     func testDedupedDriveCountWithinNVMeLimit() throws {
-        let counters = try DiskReader.driveCounters()
+        let counters = try DiskReader().driveCounters()
         let dedupedIDs = Set(counters.map(\.id))
         XCTAssertLessThanOrEqual(dedupedIDs.count, counters.count)
         guard let nvmeCount = Self.nvmeDriveCount(), nvmeCount > 0 else { return }

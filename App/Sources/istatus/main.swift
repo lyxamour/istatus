@@ -509,10 +509,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let panel = flyoutPanel else { return }
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
-        // 关闭即释放 SwiftUI 树（NSHostingController + AttributeGraph 占常驻内存大头），下次打开重建
-        flyoutHosting = nil
-        flyoutSizeObservation = nil
-        panel.contentView = nil
     }
 
     // 点在子卡片里不算点到弹窗外，合并卡片不随之关闭（判定在 DropdownLifecycle）
@@ -556,15 +552,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         removeOutsideObservers()
         if (notification.object as? NSPopover) === combinedPopover { closeFlyout() }
         scheduler.setPopoverOpen(false)
-    }
-
-    // 关闭后释放内容 SwiftUI 树（下次打开重建）；异步避开关闭动画期间换内容
-    func popoverDidClose(_ notification: Notification) {
-        guard (notification.object as? NSPopover) === combinedPopover else { return }
-        DispatchQueue.main.async { [weak self] in
-            guard let self, let popover = self.combinedPopover, !popover.isShown else { return }
-            popover.contentViewController = nil
-        }
     }
 }
 

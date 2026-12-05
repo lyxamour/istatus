@@ -14,11 +14,8 @@ private let bytesWrittenKey = "Bytes (Write)"
 
 public final class DiskReader {
     private var previous: (counters: DiskCounters, at: TimeInterval)?
-    // 驱动枚举迭代器常驻（IOIteratorReset 复位重走），省每次采样重建匹配器与迭代器；结果为空（迭代器失效/盘全拔）时释放重建
-    private var iterator: io_iterator_t = 0
 
     public init() {}
-    deinit { if iterator != 0 { IOObjectRelease(iterator) } }
 
     /// 根卷容量（口径见 DiskCapacity.of(volume:)）。
     public static func rootCapacity() -> DiskCapacity? {
@@ -26,16 +23,12 @@ public final class DiskReader {
     }
 
     /// 枚举 IOBlockStorageDriver 驱动，读取累计读写字节；驱动去重聚合在 DiskAggregator。
-    public func driveCounters() throws -> [DriveCounters] {
-        if iterator == 0 {
-            var fresh: io_iterator_t = 0
-            guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(blockStorageDriverClass), &fresh) == KERN_SUCCESS else {
-                throw DiskReaderError.ioKit(KERN_FAILURE)
-            }
-            iterator = fresh
-        } else {
-            IOIteratorReset(iterator)
+    public static func driveCounters() throws -> [DriveCounters] {
+        var iterator: io_iterator_t = 0
+        guard IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching(blockStorageDriverClass), &iterator) == KERN_SUCCESS else {
+            throw DiskReaderError.ioKit(KERN_FAILURE)
         }
+        defer { IOObjectRelease(iterator) }
         var result: [DriveCounters] = []
         while case let service = IOIteratorNext(iterator), service != 0 {
             defer { IOObjectRelease(service) }
@@ -48,16 +41,12 @@ public final class DiskReader {
             let write = (stats[bytesWrittenKey] as? NSNumber)?.uint64Value ?? 0
             result.append(DriveCounters(id: id, readBytes: read, writeBytes: write))
         }
-        if result.isEmpty, iterator != 0 {
-            IOObjectRelease(iterator)
-            iterator = 0
-        }
         return result
     }
 
     /// 两次采样差分得速率；首次采样建立基线返回 nil，计数器回退（盘更换/回绕）丢弃返回 nil。
     public func read() throws -> DiskRate? {
-        let counters = DiskAggregator.aggregate(try driveCounters())
+        let counters = DiskAggregator.aggregate(try Self.driveCounters())
         let now = Double(DispatchTime.now().uptimeNanoseconds) / 1e9
         defer { previous = (counters, now) }
         guard let previous else { return nil }

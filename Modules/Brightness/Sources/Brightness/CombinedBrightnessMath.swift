@@ -29,6 +29,14 @@ public enum CombinedBrightnessMath {
         return min(max(displayCurrentFraction * ratio, 0), 1)
     }
 
+    /// DDC 最低档以下的软件调光系数：fraction < floor 时按 (fraction/floor)² 压暗整屏 gamma，
+    /// 0 → 全黑画面（DDC 0x10 只是背光最低档，仍有几十尼特，压不出近黑）。
+    public static func softwareDimFactor(fraction: Double, floor: Double) -> Double {
+        guard fraction.isFinite, floor > 0, fraction < floor else { return 1 }
+        let t = min(max(fraction / floor, 0), 1)
+        return t * t
+    }
+
     /// 反推：从某屏当前百分比与 maxNits 得回它在总控滑条上的等效位置（0–100）。
     /// 用在把「参考屏」当前状态显示为总控初值时（当前值 = refFraction × refMaxNits）。
     public static func combinedPercentage(fraction: Double, displayMaxNits: Double, referenceMaxNits: Double) -> Double {

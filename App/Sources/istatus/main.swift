@@ -184,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         Shared.brightnessKeys.stop()
+        Shared.brightnessStore.restoreSoftwareDim()
         Shared.keepAwakeStore.releaseForTermination()
     }
 

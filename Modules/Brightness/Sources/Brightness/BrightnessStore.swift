@@ -11,6 +11,8 @@ public final class BrightnessStore: ObservableObject {
         let display: BrightnessDisplay
         let write: (Double) -> Double?
         var setAutomatic: ((Bool) -> Bool)?
+        /// 软件调光系数（0–1，仅 DDC 屏）：压到硬件最低档以下用 gamma 表，见 GammaBridge。
+        var setGamma: ((Double) -> Bool)?
     }
 
     private struct PendingWrite {
@@ -36,6 +38,11 @@ public final class BrightnessStore: ObservableObject {
     private var fadeTasks: [UUID: Task<Void, Never>] = [:]
     private var probeRequested = false
     private var stepsDuringProbe: [(displayID: UInt32, delta: Double)] = []
+    /// 已生效的软件调光系数，用于去重与应用退出时恢复。
+    private var gammaApplied: [UUID: Double] = [:]
+
+    /// 硬件最低档以下的调光区间下界（该比例以下叠加 gamma 压暗）。
+    static let softwareDimFloor = 0.1
 
     public convenience init() {
         self.init(defaults: .standard, discover: BrightnessDiscovery.endpoints)
@@ -85,6 +92,12 @@ public final class BrightnessStore: ObservableObject {
             fresh.append(display)
         }
         displays = fresh
+        // 应用重启后按缓存值恢复调光状态（DDC 屏 fraction < floor 时画面应为压暗态）。
+        // fraction 读 displays：endpoints 存的是发现时原值，缓存覆盖只落在 displays 上。
+        for display in displays {
+            guard let endpoint = endpoints[display.uuid] else { continue }
+            applyGamma(display.uuid, endpoint, fraction: display.fraction)
+        }
     }
 
     /// 内建屏可连续写入。外接屏滑块应在松手时调用。
@@ -199,6 +212,24 @@ public final class BrightnessStore: ObservableObject {
         return targets
     }
 
+    /// 按 fraction 计算并去重应用软件调光。gamma 写入快，直接在主线程执行。
+    private func applyGamma(_ id: UUID, _ endpoint: Endpoint, fraction: Double) {
+        guard endpoint.display.route == .ddc, let setGamma = endpoint.setGamma else { return }
+        let factor = CombinedBrightnessMath.softwareDimFactor(fraction: fraction, floor: Self.softwareDimFloor)
+        guard gammaApplied[id] != factor else { return }
+        if setGamma(factor) {
+            gammaApplied[id] = factor
+        }
+    }
+
+    /// 应用退出时恢复压暗过的屏的默认 gamma（DDC 亮度值保留，重启后按缓存恢复调光）。
+    public func restoreSoftwareDim() {
+        for (uuid, endpoint) in endpoints where gammaApplied[uuid] != nil {
+            _ = endpoint.setGamma?(1)
+            gammaApplied[uuid] = nil
+        }
+    }
+
     /// 只恢复本应用关掉的自动亮度。写入失败时保留恢复入口。
     public func reenableAutoBrightness() {
         guard !isProbing else { return }
@@ -238,6 +269,8 @@ public final class BrightnessStore: ObservableObject {
                 self?.finishWrite(id, route: endpoint.display.route, confirmed: confirmed)
             }
         }
+        // 调光系数跟随每次实际写入（含渐变中间值），与 DDC 写入同序。
+        applyGamma(id, endpoint, fraction: target)
     }
 
     private func finishWrite(_ id: UUID, route: BrightnessDisplay.Route, confirmed: Double?) {
@@ -250,7 +283,14 @@ public final class BrightnessStore: ObservableObject {
         } else if let failures = writes[id]?.failures {
             writes[id]?.failures = failures + 1
             if failures + 1 >= 3 {
-                if route == .ddc { defaults.removeObject(forKey: cacheKey(id)) }
+                if route == .ddc {
+                    defaults.removeObject(forKey: cacheKey(id))
+                    // 显示器缺席时恢复默认 gamma，避免残留全黑画面。
+                    if let endpoint = endpoints[id], gammaApplied[id] != nil {
+                        _ = endpoint.setGamma?(1)
+                        gammaApplied[id] = nil
+                    }
+                }
                 writes.removeValue(forKey: id)
                 endpoints.removeValue(forKey: id)
                 displays.removeAll { $0.uuid == id }

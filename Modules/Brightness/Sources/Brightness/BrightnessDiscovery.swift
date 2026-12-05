@@ -65,7 +65,11 @@ enum BrightnessDiscovery {
                               DDCBridge.writeBrightness(proxy, fraction: fraction, maximum: maximum) else { return nil }
                         return (fraction * Double(maximum)).rounded() / Double(maximum)
                     },
-                    setAutomatic: nil
+                    setAutomatic: nil,
+                    setGamma: { factor in
+                        guard stableUUID(displayID: displayID) == uuid else { return false }
+                        return GammaBridge.apply(displayID: displayID, factor: factor)
+                    }
                 ))
             }
         }

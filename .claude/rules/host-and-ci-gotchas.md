@@ -34,6 +34,10 @@ Popover close bugs (outside click, app switch, close-then-reopen) appear only wh
 - `testStatusItemClickClosesPopoverWhenNotFrontmost` flaked once (2026-12-01, spurious global mouseDown during XCUITest event synthesis). Rerun once; a second failure is a real regression.
 - Hover-to-open changes need a behavioral check across ordinary menu-bar refreshes: keep the pointer on one item for 3 seconds, move away before the deadline, move between items, and click while a timer is pending. Check the real menu bar as well as the build; the implementation in `App/Sources/istatus/main.swift::refreshMenuBar` keeps each tracking area for the button's lifetime, and `AppDelegate::mouseExited` cancels only the matching item's timer. The 4968700 session found both lifecycle hazards in review, but did not test actual pointer behavior.
 
+## Gamma tables reset when the setting process exits
+
+`CGSetDisplayTransferByTable` dims system-wide (a child process reads the dimmed table), but WindowServer restores the default table as soon as the process that set it exits (verified 2026-12-05, macOS 27.2). A one-shot CLI cannot leave a display dimmed; only a long-lived process (istatus itself) can hold a gamma dim. Also: the "query table length first" form `CGGetDisplayTransferByTable(display, 0, nil, nil, nil, &count)` fails on this OS — pass a fixed capacity (tables are 1024 entries) instead. Implementation: `Modules/Brightness/Sources/Brightness/GammaBridge.swift`.
+
 ## gitnexus index
 
 `.gitnexus/meta.json` `lastCommit` lags `HEAD` (2026-12-01: index at `de2a538`, HEAD `24e00a5`). Swift types added since are missing: `impact` returned `Target 'CombinedCard' not found`. Compare `lastCommit` with `git rev-parse HEAD`; when they differ, run `gitnexus analyze` or confirm callers with `grep -rn <Symbol> App IstatusCore Modules`.

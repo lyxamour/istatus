@@ -88,8 +88,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
     private let combinedModel = CombinedCardModel()
     private var flyoutPanel: NSPanel?
     private var flyoutModule: AppSettings.Module?
-    private var flyoutHosting: NSHostingController<PopoverRoot>?
-    private var flyoutSizeObservation: NSKeyValueObservation?
+    private var flyoutController: FlyoutPanelController?
     private var outsideClickMonitor: Any?
     private var appActivationObserver: NSObjectProtocol?
     private var activationClosedAt = Date.distantPast
@@ -483,19 +482,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return panel
         }()
         guard let module = entry.section.module else { return }
-        if flyoutModule != module || flyoutHosting == nil {
-            let hosting = NSHostingController(rootView: PopoverRoot(module: module))
-            // 内容随采样变高 / 变矮（「采样中…」→ 曲线、拨测目标增减）时按新尺寸重摆，顶边仍对齐分区顶
-            hosting.sizingOptions = .preferredContentSize
-            hosting.view.wantsLayer = true
-            hosting.view.layer?.cornerRadius = PanelMetrics.cardCornerRadius
-            hosting.view.layer?.masksToBounds = true
-            panel.contentView = hosting.view
-            flyoutHosting = hosting
-            flyoutSizeObservation = hosting.observe(\.preferredContentSize, options: [.old, .new]) { [weak self] _, change in
-                guard change.oldValue != change.newValue else { return }
-                DispatchQueue.main.async { self?.updateFlyout() }
-            }
+        if flyoutModule != module || flyoutController == nil {
+            // 波次 2：飞出卡片改 AppKit 手绘（无 SwiftUI 树）；内容尺寸变化经 onContentSizeChange 上报重摆
+            let controller = FlyoutPanelController(module: module)
+            controller.onContentSizeChange = { [weak self] in self?.updateFlyout() }
+            controller.view.wantsLayer = true
+            controller.view.layer?.cornerRadius = PanelMetrics.cardCornerRadius
+            controller.view.layer?.masksToBounds = true
+            panel.contentView = controller.view
+            flyoutController = controller
             flyoutModule = module
         }
         let size = panel.contentView?.fittingSize ?? .zero
@@ -511,9 +506,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         guard let panel = flyoutPanel else { return }
         panel.parent?.removeChildWindow(panel)
         panel.orderOut(nil)
-        // 关闭即释放 SwiftUI 树（NSHostingController + AttributeGraph 占常驻内存大头），下次打开重建
-        flyoutHosting = nil
-        flyoutSizeObservation = nil
+        // 关闭即释放内容树（波次 2 起为 AppKit 视图，不再有 SwiftUI AttributeGraph），下次打开重建
+        flyoutController = nil
         panel.contentView = nil
     }
 

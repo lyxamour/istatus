@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		0031C665D461ABBD49F9E3A0 /* KeepAwake in Frameworks */ = {isa = PBXBuildFile; productRef = AE16316741A2103D23559C91 /* KeepAwake */; };
+		084FAFCE393E2F62EB1D8683 /* FlyoutPanelAppKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = E0B9C747DBC695A7805B3574 /* FlyoutPanelAppKit.swift */; };
 		0F5ACBB170AE113187916479 /* StatusBarUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81FED2232FA3A9403C154346 /* StatusBarUITests.swift */; };
 		23FB130D8D23023CCDDAA2B2 /* BrightnessKeys.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7F8ACF22A4F34E41E79EF86A /* BrightnessKeys.swift */; };
 		2672798340F282108517543F /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D2110355ED8F111E00107F /* main.swift */; };
@@ -62,6 +63,7 @@
 		B9A6C54C023FA13A2F9C01C8 /* DropdownPanelAppKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DropdownPanelAppKit.swift; sourceTree = "<group>"; };
 		D81A81ADA4BD3061DBCFBED2 /* IstatusCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = IstatusCore; path = IstatusCore; sourceTree = SOURCE_ROOT; };
 		D882EDF10EBA5DE79CCDB86B /* Probe */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Probe; path = Modules/Probe; sourceTree = SOURCE_ROOT; };
+		E0B9C747DBC695A7805B3574 /* FlyoutPanelAppKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FlyoutPanelAppKit.swift; sourceTree = "<group>"; };
 		E57DDF1CA9B844BCA33E0E0B /* GPU */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GPU; path = Modules/GPU; sourceTree = SOURCE_ROOT; };
 		E584B7E8CD6B02826938246A /* CPU */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CPU; path = Modules/CPU; sourceTree = SOURCE_ROOT; };
 		E5FDB95B5A098FF9C435FC60 /* DropdownPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DropdownPanel.swift; sourceTree = "<group>"; };
@@ -137,6 +139,7 @@
 				7F8ACF22A4F34E41E79EF86A /* BrightnessKeys.swift */,
 				E5FDB95B5A098FF9C435FC60 /* DropdownPanel.swift */,
 				B9A6C54C023FA13A2F9C01C8 /* DropdownPanelAppKit.swift */,
+				E0B9C747DBC695A7805B3574 /* FlyoutPanelAppKit.swift */,
 				367386924F71E02B9F49DEC6 /* KeepAwakeCard.swift */,
 				92D2110355ED8F111E00107F /* main.swift */,
 				7A7686ABF6E735C8574C5A60 /* MenuBarPage.swift */,
@@ -276,6 +279,7 @@
 				23FB130D8D23023CCDDAA2B2 /* BrightnessKeys.swift in Sources */,
 				5043A1520D602424319BCA80 /* DropdownPanel.swift in Sources */,
 				8B12F77717204236A1FDF46C /* DropdownPanelAppKit.swift in Sources */,
+				084FAFCE393E2F62EB1D8683 /* FlyoutPanelAppKit.swift in Sources */,
 				B773FB42662D8EACD2F40215 /* KeepAwakeCard.swift in Sources */,
 				95248C14E1142B279FC7ED46 /* MenuBarPage.swift in Sources */,
 				40DCE9A791A50770389E95D2 /* SettingsView.swift in Sources */,

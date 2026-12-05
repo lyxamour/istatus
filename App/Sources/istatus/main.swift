@@ -1032,8 +1032,13 @@ struct CombinedPanel: View {
                     rateColumn(networkRate(rate.upBytesPerSecond), up, L10n.str("上行 ↑"), valueColor: up, legend: line ? .dashed : .dot)
                     rateColumn(networkRate(rate.downBytesPerSecond), down, L10n.str("下行 ↓"), valueColor: down, legend: line ? .solid : .dot)
                 }
-                let series = net.series(window: window, interface: entry.interface)
-                EntryGraphic(form: entry.form, series: [series.map { ($0.date, $0.up) }, series.map { ($0.date, $0.down) }], colors: [up, down])
+                if entry.form == .stacked {
+                    // 堆积柱：按网卡堆叠，每网卡上下行同色不同深浅，网卡间色相区分
+                    EntryGraphic(form: entry.form, interfaces: stackedInterfaces(window: window, selected: entry.interface), window: window)
+                } else {
+                    let series = net.series(window: window, interface: entry.interface)
+                    EntryGraphic(form: entry.form, series: [series.map { ($0.date, $0.up) }, series.map { ($0.date, $0.down) }], colors: [up, down])
+                }
             } else { sampling }
         case .diskSpace:
             if let capacity = capacity(entry) {
@@ -1096,6 +1101,17 @@ struct CombinedPanel: View {
             panelRow(busiest[i].name,
                      "↑ \(networkRate(busiest[i].rate.upBytesPerSecond)) · ↓ \(networkRate(busiest[i].rate.downBytesPerSecond))",
                      valueColor: netTint(busiest[i].rate, up: true))
+        }
+    }
+
+    /// 堆积柱数据：窗口内每网卡的上行 / 下行序列；指定接口只取该接口，汇总条目取全部有历史的接口（名字排序保证颜色稳定）。
+    private func stackedInterfaces(window: TimeInterval, selected: String?)
+        -> [(name: String, up: [(Date, Double)], down: [(Date, Double)])] {
+        let cutoff = Date().addingTimeInterval(-window)
+        let names = selected.map { [$0] } ?? net.interfaceHistory.keys.sorted()
+        return names.compactMap { name in
+            guard let points = net.interfaceHistory[name]?.filter({ $0.date >= cutoff }), !points.isEmpty else { return nil }
+            return (name, points.map { ($0.date, $0.up) }, points.map { ($0.date, $0.down) })
         }
     }
 
@@ -1176,6 +1192,9 @@ struct EntryGraphic: View {
     var colors: [Color] = []
     var domain: ClosedRange<Double>? = nil
     var percent: Double? = nil
+    /// 堆积柱（网络下拉）用：每网卡的上行 / 下行时间序列
+    var interfaces: [(name: String, up: [(Date, Double)], down: [(Date, Double)])] = []
+    var window: TimeInterval = 60
 
     var body: some View {
         if form != .text, form != .icon {
@@ -1199,6 +1218,8 @@ struct EntryGraphic: View {
             MirroredCanvas(up: mirrored.0, down: mirrored.1, colors: colors, columns: true)
         case .column:
             ColumnCanvas(series: series.map { $0.map(\.1) }, colors: colors, ceiling: domain?.upperBound, height: 44)
+        case .stacked:
+            StackedColumnsCanvas(interfaces: interfaces, window: window)
         case .bar where dual:
             VStack(spacing: 2) {
                 fractionBar(mirrored.0.last ?? 0, colors[0])
@@ -1319,6 +1340,72 @@ struct ColumnCanvas: View {
                     y -= h
                     context.fill(Path(CGRect(x: x, y: y, width: max(1, slot - 1.5), height: h)),
                                  with: .color(colors[min(j, colors.count - 1)]))
+                }
+            }
+        }
+        .frame(height: height)
+    }
+}
+
+// 堆积柱状图（网络下拉）：每个时间槽一根柱，段 = 网卡；上半自中线上行、下半下行，中线即分割线。
+// 同一网卡上下行同色不同深浅（实色 = 上行、半透明 = 下行），网卡间色相区分，避免把不同来源误读成同一色。
+// shortcut: 时间槽内多样本只取最后一个（同 ColumnCanvas 取尾样本）；窗口样本对齐精度受采样间隔限制。
+struct StackedColumnsCanvas: View {
+    let interfaces: [(name: String, up: [(Date, Double)], down: [(Date, Double)])]
+    let window: TimeInterval
+    var height: CGFloat = 44
+
+    /// 网卡色板（色相互异的固定 8 色）；颜色按接口名的稳定哈希分配，进程重启不变。
+    private static let palette: [Color] = [0x61afef, 0x98c379, 0xe5c07b, 0xc678dd, 0x56b6c2, 0xe06c75, 0xd19a66, 0x61d345].map { Color(hexValue: $0) }
+    static func color(for name: String) -> Color {
+        var hash: UInt64 = 5381
+        for byte in name.utf8 { hash = hash &* 33 &+ UInt64(byte) }
+        return palette[Int(hash % UInt64(palette.count))]
+    }
+
+    var body: some View {
+        Canvas { context, size in
+            let mid = size.height / 2
+            // 中线：上 / 下行的分割线
+            context.fill(Path(CGRect(x: 0, y: mid - 0.5, width: size.width, height: 1)), with: .color(Theme.secondary))
+            guard !interfaces.isEmpty, window > 0 else { return }
+            let slots = 60
+            let slotDuration = window / TimeInterval(slots)
+            let now = Date()
+            // 按时间槽桶化（槽内取最后一个样本），返回每槽各网卡的值（nil = 该槽无样本）
+            func bucket(_ points: [(Date, Double)]) -> [Double?] {
+                var slots_: [Double?] = .init(repeating: nil, count: slots)
+                for (date, value) in points {
+                    let age = max(0, now.timeIntervalSince(date))
+                    let index = slots - 1 - min(Int(age / slotDuration), slots - 1)
+                    slots_[index] = value  // 样本按时间升序，后写覆盖 = 槽内最新
+                }
+                return slots_
+            }
+            let ups = interfaces.map { bucket($0.up) }
+            let downs = interfaces.map { bucket($0.down) }
+            // 上下行共用一个刻度（窗口内槽合计较大者），保证两半可比
+            let totals = (0..<slots).map { s in max(ups.compactMap { $0[s] }.reduce(0, +), downs.compactMap { $0[s] }.reduce(0, +)) }
+            let scale = totals.max() ?? 0
+            guard scale > 0 else { return }
+            let slot = size.width / CGFloat(slots)
+            for s in 0..<slots {
+                let x = size.width - CGFloat(slots - s) * slot
+                let w = max(1, slot - 1.5)
+                var upY = mid
+                var downY = mid
+                for i in 0..<interfaces.count {
+                    let color = Self.color(for: interfaces[i].name)
+                    if let v = ups[i][s] {
+                        let h = max(0.5, CGFloat(v / scale) * mid)
+                        upY -= h
+                        context.fill(Path(CGRect(x: x, y: upY, width: w, height: h)), with: .color(color))
+                    }
+                    if let v = downs[i][s] {
+                        let h = max(0.5, CGFloat(v / scale) * mid)
+                        context.fill(Path(CGRect(x: x, y: downY, width: w, height: h)), with: .color(color.opacity(0.5)))
+                        downY += h
+                    }
                 }
             }
         }

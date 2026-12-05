@@ -114,6 +114,7 @@ public enum MenuBarRender {
             }
             return block.form == .bar ? .bar(fraction: reading.fraction) : .ring(fraction: reading.fraction)
         case .icon: return .icon(symbol: block.metric.symbol)
+        case .stacked: return .hidden // 堆积柱只给网络下拉条目，展示块不会出现
         }
     }
 

@@ -1,18 +1,22 @@
 import Foundation
 
-/// 呈现形式（展示块与下拉条目共用；图标只给展示块）：文字、曲线、柱状图（每个样本一根柱，新的在右）、
-/// 面积图（曲线下方填充）、进度条、环形（按百分比填充的圆环）、图标。rawValue 是持久化键，已有值不改名。
+/// 呈现形式（展示块与下拉条目共用；图标只给展示块、堆积柱只给网络下拉条目）：文字、曲线、柱状图（每个样本一根柱，新的在右）、
+/// 面积图（曲线下方填充）、堆积柱（每时间槽一根柱，按网卡堆叠、上下行分半）、进度条、环形（按百分比填充的圆环）、图标。
+/// rawValue 是持久化键，已有值不改名。
 public enum BlockForm: String, Codable, CaseIterable {
-    case text, sparkline, column, area, bar, ring, icon
+    case text, sparkline, column, area, stacked, bar, ring, icon
 
     /// 需要历史序列才能画的形式。
-    public var needsHistory: Bool { [.sparkline, .column, .area].contains(self) }
+    public var needsHistory: Bool { [.sparkline, .column, .area, .stacked].contains(self) }
     /// 需要百分比（有上限的读数）才能画的形式。
     public var needsPercent: Bool { [.bar, .ring].contains(self) }
 
-    /// 按能力过滤后的形式，顺序同 allCases。
-    public static func available(history: Bool, percent: Bool, icon: Bool) -> [BlockForm] {
-        allCases.filter { ($0 != .icon || icon) && (history || !$0.needsHistory) && (percent || !$0.needsPercent) }
+    /// 按能力过滤后的形式，顺序同 allCases；stacked 仅在显式声明时出现（展示块无每网卡数据，不给堆积柱）。
+    public static func available(history: Bool, percent: Bool, icon: Bool, stacked: Bool = false) -> [BlockForm] {
+        allCases.filter {
+            ($0 != .icon || icon) && ($0 != .stacked || stacked)
+                && (history || !$0.needsHistory) && (percent || !$0.needsPercent)
+        }
     }
 }
 
@@ -176,11 +180,13 @@ public enum DropdownSection: String, Codable, CaseIterable {
         [.cpuOverview, .gpuOverview, .netRate, .loadAverage].contains(self)
     }
 
-    /// 可选形式：有历史序列给曲线类，有百分比给进度条 / 环形（网络上下行按共同刻度折成占比）；每核、进程、接口、拨测自有布局，不给形式。
+    /// 可选形式：有历史序列给曲线类，有百分比给进度条 / 环形（网络上下行按共同刻度折成占比）；
+    /// 网络速率另有堆积柱（每时间槽按网卡堆叠、上下行分半）；每核、进程、接口、拨测自有布局，不给形式。
     public var forms: [BlockForm] {
         let history = [.cpuOverview, .gpuOverview, .memOverview, .diskIO, .netRate, .loadAverage].contains(self)
         let percent = [.cpuOverview, .gpuOverview, .memOverview, .diskSpace, .netRate].contains(self)
-        return history || percent ? BlockForm.available(history: history, percent: percent, icon: false) : []
+        return history || percent
+            ? BlockForm.available(history: history, percent: percent, icon: false, stacked: self == .netRate) : []
     }
 
     /// 默认形式 = 加形式选择之前的样子：带曲线的是面积图，有百分比的是进度条，其余文字。

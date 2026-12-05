@@ -1079,6 +1079,7 @@ extension BlockForm {
         case .sparkline: return L10n.str("曲线")
         case .column: return L10n.str("柱状图")
         case .area: return L10n.str("面积图")
+        case .stacked: return L10n.str("堆积柱")
         case .bar: return L10n.str("进度条")
         case .ring: return L10n.str("环形")
         case .icon: return L10n.str("图标")

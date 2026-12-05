@@ -19,13 +19,14 @@ final class MenuBarFormsTests: XCTestCase {
             XCTAssertEqual(metric.forms.contains(where: \.needsPercent), metric.hasPercent, "\(metric)")
             XCTAssertTrue(metric.forms.contains(.text), "\(metric)")
             XCTAssertEqual(metric.forms.contains(.icon), metric != .clockTime, "\(metric)") // 当前时间只有文字
+            XCTAssertFalse(metric.forms.contains(.stacked), "\(metric) 展示块没有每网卡数据，不给堆积柱")
         }
     }
 
     func testEntryFormsFollowSectionCapability() {
         XCTAssertEqual(DropdownSection.cpuOverview.forms, allEntryForms)
         XCTAssertEqual(DropdownSection.memOverview.forms, allEntryForms)
-        XCTAssertEqual(DropdownSection.netRate.forms, allEntryForms)
+        XCTAssertEqual(DropdownSection.netRate.forms, [.text, .sparkline, .column, .area, .stacked, .bar, .ring]) // 网络速率另有堆积柱（每网卡堆叠、上下行分半）
         XCTAssertEqual(DropdownSection.loadAverage.forms, [.text, .sparkline, .column, .area])
         XCTAssertEqual(DropdownSection.diskIO.forms, [.text, .sparkline, .column, .area])
         XCTAssertEqual(DropdownSection.diskSpace.forms, [.text, .bar, .ring])

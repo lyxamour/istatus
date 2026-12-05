@@ -124,6 +124,22 @@ final class SchedulerTests: XCTestCase {
         XCTAssertEqual(count, 23) // disk 已注销，仅 cpu 触发
     }
 
+    // 启动首采：sampleAll 立即触发全部桶并给无基线的桶建立 lastFire，常规 tick 按原节奏接力
+    func testSampleAllFiresImmediatelyAndSetsBaseline() {
+        let scheduler = Scheduler()
+        var count = 0
+        scheduler.register(.throughput) { count += 1 }
+        scheduler.register(.capacity) { count += 10 }
+        scheduler.register(.network, key: "net") { count += 100 }
+        scheduler.sampleAll(at: 0)
+        XCTAssertEqual(count, 111)
+        XCTAssertEqual(scheduler.nextDelay(after: 0), 3) // network 桶 3s 最早到期
+        scheduler.tick(at: 3)
+        XCTAssertEqual(count, 211)
+        scheduler.tick(at: 4)
+        XCTAssertEqual(count, 211) // 未到期不触发
+    }
+
     // 采样倍率覆盖（spec §7.3 契约）：固定倍率替代自适应档位，nil 恢复自适应；
     // popover 快档仍最优先（覆盖 ×1 也回 1s/10s）。
     func testRateOverride() {

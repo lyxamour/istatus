@@ -304,9 +304,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             sampledModules = sampled
             for module in AppSettings.Module.allCases { scheduler.unregister(key: module.rawValue) }
             for module in sampled { registerModuleHandler(module) }
+            bootstrapSampling()
         }
         refreshMenuBar(force: true)
         updateClockTimer(settings.menuBarConfig)
+    }
+
+    // 启动/模块重排后的首采（用户 2026-12-05：启动先获取一遍数据用于初始展示）：
+    // 第一轮建差分基线（CPU%、网速需两次采样才有读数，其余容量类读数首轮即出），
+    // 0.4s 后第二轮补出差分读数并刷新菜单栏，不再等一个常规间隔（5s/3s）。
+    private func bootstrapSampling() {
+        scheduler.sampleAll(at: Double(DispatchTime.now().uptimeNanoseconds) / 1e9)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self else { return }
+            self.scheduler.sampleAll(at: Double(DispatchTime.now().uptimeNanoseconds) / 1e9)
+            self.refreshMenuBar(force: true)
+        }
     }
 
     private func updateClockTimer(_ config: MenuBarConfig) {

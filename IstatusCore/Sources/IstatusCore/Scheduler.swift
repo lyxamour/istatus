@@ -107,6 +107,17 @@ public final class Scheduler {
         return next
     }
 
+    /// 启动/模块重排后的首采：立即触发全部已注册 handler，并给尚无基线的桶建立 lastFire，
+    /// 让常规 tick 按原节奏接力（不双触发）。差分型读数（CPU%、网速）首轮只建基线，
+    /// 第二次采样才有读数——由调用方短延后再采一轮。
+    public func sampleAll(at now: TimeInterval) {
+        for bucket in Bucket.allCases {
+            if lastFire[bucket] == nil { lastFire[bucket] = now }
+            handlers[bucket]?.forEach { $0() }
+            keyed[bucket]?.values.forEach { $0() }
+        }
+    }
+
     /// Call from the app's single timer with a monotonic timestamp.
     public func tick(at now: TimeInterval) {
         // 空闲档切换随 tick 求值：无额外唤醒，用户回来后最迟一个空闲档周期回到常规档

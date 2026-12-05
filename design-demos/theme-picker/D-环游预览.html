@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="zh-SG">
+<head>
+<meta charset="UTF-8">
+<title>方向 D · 环游预览 — istatus 主题选择重设计</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    font-family: -apple-system, "PingFang SC", sans-serif;
+    background: var(--desk);
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden;
+    --desk: #1c1e24;
+  }
+  .window {
+    width: 1020px; height: 680px; border-radius: 12px; overflow: hidden;
+    display: flex; background: var(--bg); color: var(--text);
+    box-shadow: 0 32px 80px rgba(0,0,0,.5), 0 0 0 1px rgba(0,0,0,.35);
+    transition: background .55s ease, color .55s ease;
+  }
+  .sidebar {
+    width: 176px; flex-shrink: 0; padding: 14px 12px;
+    background: var(--side); display: flex; flex-direction: column; gap: 4px;
+  }
+  .side-item { padding: 7px 12px; border-radius: 7px; font-size: 13px; color: var(--secondary); }
+  .side-item.active { background: var(--accent); color: #fff; font-weight: 500; }
+  .side-item .ico { display:inline-block; width:16px; margin-right:8px; opacity:.8; }
+  .content { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .page-head { padding: 20px 26px 0; display: flex; align-items: baseline; }
+  .page-title { font-size: 20px; font-weight: 700; }
+  .page-sub { font-size: 12px; color: var(--secondary); margin-left: auto; font-variant-numeric: tabular-nums; }
+  /* ---------- 环游舞台 ---------- */
+  .carousel {
+    flex: 1; min-height: 0; position: relative; overflow: hidden;
+    margin: 14px 26px 0; border-radius: 14px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.22);
+    cursor: grab;
+  }
+  .carousel.dragging { cursor: grabbing; }
+  .track {
+    display: flex; height: 100%;
+    transition: transform .55s cubic-bezier(.22,.9,.24,1);
+  }
+  .track.drag { transition: none; }
+  .slide {
+    flex: 0 0 100%; height: 100%; position: relative; overflow: hidden;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+    user-select: none;
+  }
+  .slide::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
+  /* 弥散光 */
+  .slide-glow {
+    position: absolute; inset: -30%;
+    background: radial-gradient(closest-side at 28% 15%, color-mix(in srgb, var(--s-accent) 16%, transparent), transparent 60%),
+                radial-gradient(closest-side at 78% 90%, color-mix(in srgb, var(--s-cyan) 12%, transparent), transparent 55%);
+    filter: blur(26px);
+  }
+  .slide > * { position: relative; }
+  .menubar {
+    width: 72%; height: 32px; border-radius: 8px; display: flex; align-items: center;
+    justify-content: flex-end; gap: 11px; padding: 0 15px; font-size: 11.5px;
+    font-variant-numeric: tabular-nums; white-space: nowrap;
+    background: color-mix(in srgb, var(--s-bg) 94%, transparent);
+    border: 1px solid var(--s-line);
+    box-shadow: 0 6px 18px rgba(0,0,0,.2);
+  }
+  .mb-item { display: flex; align-items: center; gap: 4px; }
+  .world {
+    width: 72%; border-radius: 12px; overflow: hidden;
+    background: var(--s-bg2); border: 1px solid var(--s-line);
+    box-shadow: 0 20px 48px rgba(0,0,0,.3);
+  }
+  .world-bar {
+    height: 26px; display: flex; align-items: center; gap: 6px; padding: 0 12px;
+    background: var(--s-side); border-bottom: 1px solid var(--s-line);
+  }
+  .world-bar i { width: 9px; height: 9px; border-radius: 50%; }
+  .world-title { font-size: 10.5px; margin-left: 6px; color: var(--s-sec); }
+  .world-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+  .w-row { display: flex; align-items: center; gap: 10px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .meter { flex: 1; height: 4px; border-radius: 2px; background: var(--s-track); overflow: hidden; }
+  .meter i { display: block; height: 100%; border-radius: 2px; }
+  .panel-mini {
+    width: 58%; border-radius: 12px; padding: 12px 16px 13px;
+    background: var(--s-bg2); border: 1px solid var(--s-line);
+    box-shadow: 0 16px 40px rgba(0,0,0,.28); font-variant-numeric: tabular-nums;
+    display: flex; align-items: baseline; gap: 8px;
+  }
+  .panel-mini .big { font-size: 26px; font-weight: 700; margin-left: auto; }
+  .panel-mini .t { font-size: 12px; font-weight: 600; }
+  .panel-mini .s { font-size: 10.5px; color: var(--s-sec); }
+  /* 左右箭头 */
+  .arrow {
+    position: absolute; top: 50%; transform: translateY(-50%);
+    width: 40px; height: 40px; border-radius: 50%;
+    background: color-mix(in srgb, var(--s-bg2) 80%, transparent);
+    border: 1px solid var(--s-line); color: var(--s-fg);
+    font-size: 17px; cursor: pointer; z-index: 5;
+    display: flex; align-items: center; justify-content: center;
+    backdrop-filter: blur(6px);
+    transition: transform .25s cubic-bezier(.3,1.2,.4,1), border-color .25s, background .25s;
+  }
+  .arrow:hover { transform: translateY(-50%) scale(1.12); border-color: var(--s-accent); }
+  .arrow:active { transform: translateY(-50%) scale(.92); }
+  .arrow.prev { left: 14px; }
+  .arrow.next { right: 14px; }
+  /* ---------- 底部：主题名 + 圆点 ---------- */
+  .footer { flex-shrink: 0; padding: 14px 26px 18px; text-align: center; }
+  .theme-name { font-size: 17px; font-weight: 700; }
+  .theme-name .fam {
+    font-size: 11px; font-weight: 500; color: var(--secondary);
+    border: 1px solid var(--line); border-radius: 99px; padding: 2px 9px; margin-left: 8px; vertical-align: 2px;
+  }
+  .dots { margin-top: 10px; display: flex; justify-content: center; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .dot {
+    width: 7px; height: 7px; border-radius: 50%; cursor: pointer; border: 0; padding: 0;
+    background: var(--line2); transition: all .3s cubic-bezier(.3,1.2,.4,1);
+  }
+  .dot:hover { transform: scale(1.5); background: var(--secondary); }
+  .dot.on {
+    width: 20px; border-radius: 4px; background: var(--accent);
+  }
+  .hint { margin-top: 9px; font-size: 10.5px; color: var(--secondary); }
+  .hint kbd { border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-family: inherit; margin: 0 1px; font-size: 10px; }
+</style>
+</head>
+<body>
+<div class="window">
+  <div class="sidebar">
+    <div class="side-item"><span class="ico">▤</span>菜单栏</div>
+    <div class="side-item"><span class="ico">◔</span>用量提示与调度</div>
+    <div class="side-item active"><span class="ico">◑</span>主题</div>
+  </div>
+  <div class="content">
+    <div class="page-head">
+      <div class="page-title">主题</div>
+      <div class="page-sub" id="pos"></div>
+    </div>
+    <div class="carousel" id="carousel">
+      <div class="track" id="track"></div>
+      <button class="arrow prev" id="prev">←</button>
+      <button class="arrow next" id="next">→</button>
+    </div>
+    <div class="footer">
+      <div class="theme-name"><span id="tname"></span><span class="fam" id="tfam"></span></div>
+      <div class="dots" id="dots"></div>
+      <div class="hint">拖动 / <kbd>←</kbd><kbd>→</kbd> 翻看 · 点圆点跳族 · 当前主题立即生效</div>
+    </div>
+  </div>
+</div>
+<script>
+const THEMES = [{"id": "oneDark", "name": "One Dark", "family": "One", "dark": true, "bg": "0x282c34", "block": "0x2f343e", "text": "0xdfe3ea", "secondary": "0xa0a8b7", "accent": "0x61afef", "cyan": "0x56b6c2", "green": "0x98c379", "yellow": "0xe5c07b", "red": "0xe06c75", "track": "0x3e4451"}, {"id": "oneLight", "name": "One Light", "family": "One", "dark": false, "bg": "0xfafafa", "block": "0xffffff", "text": "0x383a42", "secondary": "0x686d78", "accent": "0x4078f2", "cyan": "0x0184bc", "green": "0x407e3f", "yellow": "0x9a6901", "red": "0xe45649", "track": "0xdedede"}, {"id": "systemLight", "name": "系统浅色", "family": "系统", "dark": false, "bg": "0xefeff1", "block": "0xffffff", "text": "0x1d1d1f", "secondary": "0x636366", "accent": "0x3478f6", "cyan": "0x00788a", "green": "0x1d7a33", "yellow": "0xa95f00", "red": "0xc7000f", "track": "0xdedede"}, {"id": "systemDark", "name": "系统深色", "family": "系统", "dark": true, "bg": "0x282828", "block": "0x323232", "text": "0xeaeaea", "secondary": "0x9f9fa3", "accent": "0x0a84ff", "cyan": "0x64d2ff", "green": "0x32d74b", "yellow": "0xffd60a", "red": "0xff453a", "track": "0x323232"}, {"id": "light", "name": "高对比亮色", "family": "系统", "dark": false, "bg": "0xf6f7f8", "block": "0xffffff", "text": "0x1f2328", "secondary": "0x57606a", "accent": "0x4c7ed9", "cyan": "0x0b7285", "green": "0x1a7f37", "yellow": "0x9a6700", "red": "0xc23b22", "track": "0xdedede"}, {"id": "highContrastDark", "name": "高对比深色", "family": "系统", "dark": true, "bg": "0x1a1f25", "block": "0x272d34", "text": "0xdde1e6", "secondary": "0xa6adb6", "accent": "0x6ba3f0", "cyan": "0x31c3d6", "green": "0x32a854", "yellow": "0xd9a02a", "red": "0xe5534b", "track": "0x272d34"}, {"id": "nord", "name": "Nord Polar Night", "family": "Nord", "dark": true, "bg": "0x2e3440", "block": "0x3b4252", "text": "0xeceff4", "secondary": "0xb9c1cf", "accent": "0x88c0d0", "cyan": "0x8fbcbb", "green": "0xa3be8c", "yellow": "0xebcb8b", "red": "0xbf616a", "track": "0x3b4252"}, {"id": "nordSnow", "name": "Nord Snow Storm", "family": "Nord", "dark": false, "bg": "0xeceff4", "block": "0xffffff", "text": "0x2e3440", "secondary": "0x4c566a", "accent": "0x5e81ac", "cyan": "0x558e8d", "green": "0x55703f", "yellow": "0x996f1b", "red": "0xbf616a", "track": "0xd8dee9"}, {"id": "solarizedDark", "name": "Solarized 深色", "family": "Solarized", "dark": true, "bg": "0x002b36", "block": "0x073642", "text": "0x93a1a1", "secondary": "0x91a0a2", "accent": "0x268bd2", "cyan": "0x2aa198", "green": "0x90a600", "yellow": "0xc29300", "red": "0xe04845", "track": "0x073642"}, {"id": "solarizedLight", "name": "Solarized 浅色", "family": "Solarized", "dark": false, "bg": "0xfdf6e3", "block": "0xeee8d5", "text": "0x53666e", "secondary": "0x53666e", "accent": "0x268bd2", "cyan": "0x248d84", "green": "0x596500", "yellow": "0x816100", "red": "0xdc322f", "track": "0xeee8d5"}, {"id": "gruvboxDark", "name": "Gruvbox 深色", "family": "Gruvbox", "dark": true, "bg": "0x282828", "block": "0x3c3836", "text": "0xebdbb2", "secondary": "0xbdae93", "accent": "0x83a598", "cyan": "0x8ec07c", "green": "0xb8bb26", "yellow": "0xfabd2f", "red": "0xfb4934", "track": "0x3c3836"}, {"id": "gruvboxLight", "name": "Gruvbox 浅色", "family": "Gruvbox", "dark": false, "bg": "0xfbf1c7", "block": "0xffffff", "text": "0x3c3836", "secondary": "0x75695e", "accent": "0x076678", "cyan": "0x427b58", "green": "0x6c6b12", "yellow": "0x9f6812", "red": "0x9d0006", "track": "0xebdbb2"}, {"id": "githubDark", "name": "GitHub 深色", "family": "GitHub", "dark": true, "bg": "0x0d1117", "block": "0x161b22", "text": "0xe6edf3", "secondary": "0x8b949e", "accent": "0x58a6ff", "cyan": "0x39c5cf", "green": "0x3fb950", "yellow": "0xd29922", "red": "0xf85149", "track": "0x161b22"}, {"id": "githubLight", "name": "GitHub 浅色", "family": "GitHub", "dark": false, "bg": "0xf6f8fa", "block": "0xffffff", "text": "0x1f2328", "secondary": "0x59636e", "accent": "0x0969da", "cyan": "0x1b7c83", "green": "0x1a7f37", "yellow": "0x9a6700", "red": "0xcf222e", "track": "0xd0d7de"}, {"id": "catppuccinMocha", "name": "Catppuccin Mocha", "family": "Catppuccin", "dark": true, "bg": "0x1e1e2e", "block": "0x313244", "text": "0xcdd6f4", "secondary": "0xa6adc8", "accent": "0x89b4fa", "cyan": "0x94e2d5", "green": "0xa6e3a1", "yellow": "0xf9e2af", "red": "0xf38ba8", "track": "0x313244"}, {"id": "catppuccinLatte", "name": "Catppuccin Latte", "family": "Catppuccin", "dark": false, "bg": "0xeff1f5", "block": "0xffffff", "text": "0x4c4f69", "secondary": "0x66697e", "accent": "0x1e66f5", "cyan": "0x179299", "green": "0x30781f", "yellow": "0x9d6415", "red": "0xd20f39", "track": "0xccd0da"}, {"id": "tokyoNight", "name": "Tokyo Night", "family": "Tokyo Night", "dark": true, "bg": "0x1a1b26", "block": "0x292e42", "text": "0xc0caf5", "secondary": "0x969abd", "accent": "0x7aa2f7", "cyan": "0x7dcfff", "green": "0x9ece6a", "yellow": "0xe0af68", "red": "0xf7768e", "track": "0x292e42"}, {"id": "tokyoNightDay", "name": "Tokyo Night Day", "family": "Tokyo Night", "dark": false, "bg": "0xe1e2e7", "block": "0xffffff", "text": "0x3760bf", "secondary": "0x54608b", "accent": "0x2e7de9", "cyan": "0x118c74", "green": "0x526c35", "yellow": "0x8c6c3e", "red": "0xf52a65", "track": "0xc4c8da"}, {"id": "rosePine", "name": "Rosé Pine", "family": "Rosé Pine", "dark": true, "bg": "0x191724", "block": "0x1f1d2e", "text": "0xe0def4", "secondary": "0x908caa", "accent": "0xc4a7e7", "cyan": "0x9ccfd8", "green": "0x3d94b6", "yellow": "0xf6c177", "red": "0xeb6f92", "track": "0x1f1d2e"}, {"id": "rosePineDawn", "name": "Rosé Pine Dawn", "family": "Rosé Pine", "dark": false, "bg": "0xfaf4ed", "block": "0xffffff", "text": "0x575279", "secondary": "0x6c6886", "accent": "0x907aa9", "cyan": "0x56949f", "green": "0x286983", "yellow": "0xa56712", "red": "0xb4637a", "track": "0xf2e9e1"}, {"id": "everforestDark", "name": "Everforest 深色", "family": "Everforest", "dark": true, "bg": "0x2d353b", "block": "0x343f44", "text": "0xd3c6aa", "secondary": "0xa4afa7", "accent": "0x7fbbb3", "cyan": "0x83c092", "green": "0xa7c080", "yellow": "0xdbbc7f", "red": "0xe67e80", "track": "0x343f44"}, {"id": "everforestLight", "name": "Everforest 浅色", "family": "Everforest", "dark": false, "bg": "0xfdf6e3", "block": "0xffffff", "text": "0x5c6a72", "secondary": "0x5c6a72", "accent": "0x3a94c5", "cyan": "0x329d75", "green": "0x616d01", "yellow": "0x916a00", "red": "0xf85552", "track": "0xefebd4"}, {"id": "kanagawaWave", "name": "Kanagawa Wave", "family": "Kanagawa", "dark": true, "bg": "0x1f1f28", "block": "0x2a2a37", "text": "0xdcd7ba", "secondary": "0xa6a69c", "accent": "0x7e9cd8", "cyan": "0x7fb4ca", "green": "0x98bb6c", "yellow": "0xdca561", "red": "0xe46876", "track": "0x2a2a37"}, {"id": "kanagawaLotus", "name": "Kanagawa Lotus", "family": "Kanagawa", "dark": false, "bg": "0xf2ecbc", "block": "0xffffff", "text": "0x545464", "secondary": "0x6a675b", "accent": "0x4d699b", "cyan": "0x1a7f9d", "green": "0x5a713f", "yellow": "0x77713f", "red": "0xc84053", "track": "0xdcd7ba"}, {"id": "dracula", "name": "Dracula", "family": "Dracula", "dark": true, "bg": "0x282a36", "block": "0x343642", "text": "0xf8f8f2", "secondary": "0x9aa3c7", "accent": "0xbd93f9", "cyan": "0x8be9fd", "green": "0x50fa7b", "yellow": "0xf1fa8c", "red": "0xff5555", "track": "0x343642"}, {"id": "alucard", "name": "Dracula Alucard", "family": "Dracula", "dark": false, "bg": "0xfffbeb", "block": "0xffffff", "text": "0x1f1f1f", "secondary": "0x6c664b", "accent": "0x644ac9", "cyan": "0x036a96", "green": "0x14710a", "yellow": "0x846e15", "red": "0xcb3a2a", "track": "0xf5f1e3"}, {"id": "monokai", "name": "Monokai", "family": "Monokai", "dark": true, "bg": "0x272822", "block": "0x33332d", "text": "0xf8f8f2", "secondary": "0xa29e8c", "accent": "0xae81ff", "cyan": "0x66d9ef", "green": "0xa6e22e", "yellow": "0xe6db74", "red": "0xf92672", "track": "0x33332d"}, {"id": "ayuDark", "name": "Ayu Dark", "family": "Ayu", "dark": true, "bg": "0x10141c", "block": "0x161a24", "text": "0xbfbdb6", "secondary": "0x7d899e", "accent": "0xe6b450", "cyan": "0x39bae6", "green": "0xaad94c", "yellow": "0xffb454", "red": "0xf07178", "track": "0x161a24"}, {"id": "ayuLight", "name": "Ayu Light", "family": "Ayu", "dark": false, "bg": "0xfcfcfc", "block": "0xffffff", "text": "0x5c6166", "secondary": "0x5c6166", "accent": "0xcc7c0a", "cyan": "0x1996d7", "green": "0x487f2c", "yellow": "0xa16308", "red": "0xef6565", "track": "0xe4e5ea"}];
+const FOLLOW = {id:"system",name:"跟随系统",family:"系统",dark:true,bg:"#282c34",block:"#2f343e",text:"#dfe3ea",secondary:"#a0a8b7",accent:"#61afef",cyan:"#56b6c2",green:"#98c379",yellow:"#e5c07b",red:"#e06c75",track:"#3e4451"};
+const ALL = [FOLLOW, ...THEMES];
+// 族聚合排序，圆点按族成串
+const groups = [];
+for(const t of ALL){
+  const g = groups.find(x=>x.fam===t.family);
+  if(g) g.items.push(t); else groups.push({fam:t.family, items:[t]});
+}
+const ORDERED = groups.flatMap(g=>g.items);
+const $ = s => document.querySelector(s);
+const hx = v => typeof v === "string" && v.startsWith("0x") ? "#"+v.slice(2) : v;
+const sparkPts = (w,h,n,seed) => { let s=seed, pts=[]; for(let i=0;i<n;i++){ s=(s*9301+49297)%233280; pts.push([i/(n-1)*w, h-4 - (s/233280)*(h-8)]); } return pts.map(p=>p.map(v=>v.toFixed(1))).join(" "); };
+
+let current = ORDERED.findIndex(t=>t.id==="oneLight");
+
+function cssVars(p){
+  const r = document.documentElement.style;
+  r.setProperty("--bg", hx(p.bg)); r.setProperty("--text", hx(p.text));
+  r.setProperty("--secondary", hx(p.secondary)); r.setProperty("--accent", hx(p.accent));
+  r.setProperty("--line", p.dark ? "rgba(255,255,255,.09)" : "rgba(0,0,0,.09)");
+  r.setProperty("--line2", p.dark ? "rgba(255,255,255,.22)" : "rgba(0,0,0,.18)");
+  r.setProperty("--side", p.dark ? "rgba(0,0,0,.22)" : "rgba(0,0,0,.04)");
+  document.body.style.setProperty("--desk", p.dark ? "#16181d" : "#dfe2e8");
+}
+
+function slideHTML(p){
+  const a=hx(p.accent), g=hx(p.green), y=hx(p.yellow), r=hx(p.red), c=hx(p.cyan);
+  const line = p.dark ? "rgba(255,255,255,.08)" : "rgba(0,0,0,.08)";
+  const side = p.dark ? "rgba(0,0,0,.20)" : "rgba(0,0,0,.05)";
+  return `
+  <div class="slide" style="background:${hx(p.bg)};--s-accent:${a};--s-cyan:${c};--s-bg:${hx(p.bg)};--s-bg2:${hx(p.block)};--s-fg:${hx(p.text)};--s-sec:${hx(p.secondary)};--s-track:${hx(p.track)};--s-line:${line};--s-side:${side}">
+    <div class="slide-glow"></div>
+    <div class="menubar">
+      <span class="mb-item" style="color:${hx(p.text)}">⌘ istatus</span>
+      <span class="mb-item" style="color:${g}">CPU <b>12%</b></span>
+      <span class="mb-item" style="color:${y}">MEM <b>62%</b></span>
+      <span class="mb-item"><svg width="36" height="13"><polyline points="${sparkPts(36,13,14,7)}" fill="none" stroke="${a}" stroke-width="1.4"/></svg></span>
+      <span class="mb-item" style="color:${c}">↓ 2.1 MB/s</span>
+      <span class="mb-item" style="color:${a}">↑ 320 KB/s</span>
+      <span class="mb-item"><i style="width:7px;height:7px;border-radius:50%;background:${g};display:inline-block"></i></span>
+    </div>
+    <div class="world">
+      <div class="world-bar">
+        <i style="background:#ff5f57"></i><i style="background:#febc2e"></i><i style="background:#28c840"></i>
+        <span class="world-title">istatus 设置 — 菜单栏</span>
+      </div>
+      <div class="world-body" style="color:${hx(p.text)}">
+        <span class="w-row">综合亮度
+          <span class="meter"><i style="width:38%;background:${g}"></i></span><b>38</b></span>
+        <span class="w-row">CPU
+          <span class="meter"><i style="width:12%;background:${g}"></i></span><b>12%</b></span>
+        <span class="w-row">内存
+          <span class="meter"><i style="width:62%;background:${y}"></i></span><b>62%</b></span>
+        <span class="w-row">磁盘
+          <span class="meter"><i style="width:71%;background:${r}"></i></span><b>71%</b></span>
+      </div>
+    </div>
+    <div class="panel-mini">
+      <div style="flex:1">
+        <div class="t" style="color:${hx(p.text)};margin-bottom:6px">网络 <span class="s">最近 60 秒</span></div>
+        <svg width="100%" height="34" viewBox="0 0 220 34" preserveAspectRatio="none">
+          <polyline points="${sparkPts(220,34,20,13)}" fill="none" stroke="${c}" stroke-width="1.6"/>
+          <polyline points="${sparkPts(220,34,20,29)}" fill="none" stroke="${a}" stroke-width="1.6" opacity=".75"/>
+        </svg>
+        <div class="s" style="margin-top:5px">↓ 2.1 MB/s · <span style="color:${g}">正常 38 ms</span> · <span style="color:${y}">超时 1 次</span></div>
+      </div>
+    </div>
+  </div>`;
+}
+
+function build(){
+  $("#track").innerHTML = ORDERED.map(slideHTML).join("");
+  $("#dots").innerHTML = ORDERED.map((t,i)=>{
+    const gap = i>0 && ORDERED[i-1].family !== t.family ? 'margin-left:9px' : '';
+    return `<button class="dot" data-i="${i}" style="${gap}" title="${t.name}"></button>`;
+  }).join("");
+}
+function go(i, animate=true){
+  current = (i + ORDERED.length) % ORDERED.length;
+  const p = ORDERED[current];
+  const track = $("#track");
+  track.classList.toggle("drag", !animate);
+  track.style.transform = `translateX(-${current*100}%)`;
+  cssVars(p);
+  $("#tname").textContent = p.name;
+  $("#tfam").textContent = p.family;
+  $("#pos").textContent = `${current+1} / ${ORDERED.length}`;
+  document.querySelectorAll(".dot").forEach((d,di)=>d.classList.toggle("on", di===current));
+}
+$("#prev").onclick = e => { e.stopPropagation(); go(current-1); };
+$("#next").onclick = e => { e.stopPropagation(); go(current+1); };
+$("#dots").addEventListener("click", e => { const d = e.target.closest(".dot"); if(d) go(+d.dataset.i); });
+document.addEventListener("keydown", e => {
+  if(e.key === "ArrowRight") { e.preventDefault(); go(current+1); }
+  if(e.key === "ArrowLeft") { e.preventDefault(); go(current-1); }
+});
+// 拖动翻页
+const car = $("#carousel");
+let startX = null, delta = 0, base = 0;
+car.addEventListener("pointerdown", e => {
+  if(e.target.closest(".arrow") || e.target.closest(".dot")) return;
+  startX = e.clientX; delta = 0; base = -current*car.clientWidth;
+  $("#track").classList.add("drag");
+  car.classList.add("dragging");
+  car.setPointerCapture(e.pointerId);
+});
+car.addEventListener("pointermove", e => {
+  if(startX === null) return;
+  delta = e.clientX - startX;
+  $("#track").style.transform = `translateX(${base + delta}px)`;
+});
+function endDrag(){
+  if(startX === null) return;
+  $("#track").classList.remove("drag");
+  car.classList.remove("dragging");
+  if(Math.abs(delta) > car.clientWidth * 0.18) go(current + (delta < 0 ? 1 : -1));
+  else go(current);
+  startX = null;
+}
+car.addEventListener("pointerup", endDrag);
+car.addEventListener("pointercancel", endDrag);
+
+build(); go(current, false);
+</script>
+</body>
+</html>

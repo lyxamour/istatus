@@ -58,6 +58,7 @@ public final class DiskStore: ObservableObject {
     @Published public private(set) var capacity: DiskCapacity?
     @Published public private(set) var rate: DiskRate?
     @Published public private(set) var history: [(date: Date, read: Double, write: Double)] = []
+    private var ring = HistoryRing<(read: Double, write: Double)>()
     private let reader = DiskReader()
 
     public init() {}
@@ -71,8 +72,8 @@ public final class DiskStore: ObservableObject {
             guard let rate = try reader.read() else { return }
             self.rate = rate
             let now = Date()
-            history.append((now, rate.readBytesPerSecond, rate.writeBytesPerSecond))
-            history.removeAll { now.timeIntervalSince($0.date) > 300 }
+            ring.append((rate.readBytesPerSecond, rate.writeBytesPerSecond), at: now)
+            history = ring.points.map { ($0.date, $0.value.read, $0.value.write) }
         } catch {
             NSLog("Disk sampling failed: %@", String(describing: error))
         }
@@ -80,8 +81,25 @@ public final class DiskStore: ObservableObject {
 
     /// 曲线数据：60s 视图返回原始点，5m 视图返回 5s 桶均值降采样（读/写各自聚合，桶边界一致）。
     public func series(window: TimeInterval) -> [(date: Date, read: Double, write: Double)] {
-        let reads = CurveSeries.reduce(history.map { ($0.date, $0.read) }, window: window)
-        let writes = CurveSeries.reduce(history.map { ($0.date, $0.write) }, window: window)
+        let reads = ring.series(window: window) { $0.read }
+        let writes = ring.series(window: window) { $0.write }
         return reads.indices.map { (date: reads[$0].0, read: reads[$0].1, write: writes[$0].1) }
+    }
+}
+
+extension DiskStore: BlockReadingProviding {
+    public func blockReading(_ block: DisplayBlock, thresholds: LevelThresholds) -> MetricReading? {
+        switch block.metric {
+        case .diskUsage:
+            guard let capacity = capacity else { return nil }
+            return .percent(capacity.usagePercent, series: [], thresholds: thresholds)
+        case .diskIO:
+            guard let rate = rate else { return nil }
+            return MetricReading(parts: [TraySnapshot.TextPart(networkRate(rate.readBytesPerSecond + rate.writeBytesPerSecond))],
+                                 series: Array(ring.series(window: 60) { $0.read + $0.write }.map(\.1)
+                                     .suffix(MenuBarRender.sparkPointCount)))
+        default:
+            return nil
+        }
     }
 }

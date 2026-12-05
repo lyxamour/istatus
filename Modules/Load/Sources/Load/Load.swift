@@ -53,6 +53,7 @@ import Combine
 public final class LoadStore: ObservableObject {
     @Published public private(set) var sample: LoadSample?
     @Published public private(set) var history: [(date: Date, load1: Double)] = []
+    private var ring = HistoryRing<Double>()
     private let reader = LoadReader()
 
     public init() {}
@@ -62,8 +63,8 @@ public final class LoadStore: ObservableObject {
             let sample = try reader.read()
             self.sample = sample
             let now = Date()
-            history.append((now, sample.averages.load1))
-            history.removeAll { now.timeIntervalSince($0.date) > 300 }
+            ring.append(sample.averages.load1, at: now)
+            history = ring.points.map { ($0.date, $0.value) }
         } catch {
             NSLog("Load sampling failed: %@", String(describing: error))
         }
@@ -71,7 +72,17 @@ public final class LoadStore: ObservableObject {
 
     /// 曲线数据：60s 视图返回原始点，5m 视图返回 5s 桶均值降采样。
     public func series(window: TimeInterval) -> [(date: Date, load1: Double)] {
-        CurveSeries.reduce(history.map { ($0.date, $0.load1) }, window: window)
+        ring.series(window: window) { $0 }
             .map { (date: $0.0, load1: $0.1) }
+    }
+}
+
+extension LoadStore: BlockReadingProviding {
+    public func blockReading(_ block: DisplayBlock, thresholds: LevelThresholds) -> MetricReading? {
+        guard block.metric == .loadOne, let sample = sample else { return nil }
+        let series = Array(ring.series(window: 60) { $0 }.map(\.1).suffix(MenuBarRender.sparkPointCount))
+        return MetricReading(parts: [TraySnapshot.TextPart(String(format: "%.2f", sample.averages.load1),
+                                                           level: thresholds.usage(sample.usagePercent))],
+                             series: series, ceiling: max(Double(sample.cores), series.max() ?? 0)) // load scale: 0…max(cores, peak)
     }
 }

@@ -3,6 +3,12 @@ import Foundation
 /// 呈现形式（展示块与下拉条目共用；图标只给展示块、堆积柱只给网络下拉条目）：文字、曲线、柱状图（每个样本一根柱，新的在右）、
 /// 面积图（曲线下方填充）、堆积柱（每时间槽一根柱，按网卡堆叠、上下行分半）、进度条、环形（按百分比填充的圆环）、图标。
 /// rawValue 是持久化键，已有值不改名。
+///
+/// 加新 case 的同步清单（r7998ebe 加 .stacked 时漏过 spark 的 switch，make test 编译报错才抓到）：
+/// - 本枚举内 needsHistory / needsPercent 成员表与 available() 的显式 case 过滤：编译器不查，漏了新形式静默不出现；
+/// - 渲染层 exhaustive switch（`grep -rn "case \\.sparkline" IstatusCore App` 找全）：漏臂 make test 编译即报；
+/// - BlockForm.title 等 L10n 名，键要补进全部 10 份 L10n json（见 .claude/rules/l10n-gotchas.md）；
+/// - IstatusCore/Tests/IstatusCoreTests/MenuBarFormsTests.swift。
 public enum BlockForm: String, Codable, CaseIterable {
     case text, sparkline, column, area, stacked, bar, ring, icon
 
@@ -229,7 +235,7 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
     /// 文案；nil = 跟随默认（时间条目为旗帜 + 国名 / 城市名，随语言实时变化），空串 = 不显示，非空 = 用户自定义。
     public var label: String?
 
-    /// 新条目：参数取默认；拨测条目缺省带一个默认目标。
+    /// 新条目：参数取默认；拨测条目的目标由调用方注入（默认目标见 Probe 包 ProbeTarget.defaultTarget()）。
     public init(id: UUID = UUID(), section: DropdownSection, probeTargets: [ProbeTarget]? = nil) {
         self.id = id
         self.section = section
@@ -238,7 +244,7 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
         volume = nil
         interface = nil
         coreStyle = .bars
-        self.probeTargets = probeTargets ?? (section == .probeList ? [ProbeTarget(host: ProbeTarget.defaultTargets[0].host)] : [])
+        self.probeTargets = probeTargets ?? []
         clock = section == .clockTime ? ClockSettings() : nil
         label = nil
     }
@@ -292,7 +298,7 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
         label = nil
         width = 0
         fontSize = 11
-        probe = metric.module == .probe ? ProbeTarget(host: ProbeTarget.defaultTargets[0].host) : nil
+        probe = nil // 拨测目标由调用方注入（默认目标见 Probe 包 ProbeTarget.defaultTarget()）
         lines = .two
         alignment = .leading
         clock = metric == .clockTime ? ClockSettings() : nil
@@ -400,9 +406,14 @@ public struct MenuBarConfig: Codable, Equatable {
     }
 
     /// 末尾追加一个只含该指标的菜单栏项，返回其 id。
+    /// probe：拨测默认目标，同时注入该指标的拨测展示块与拨测下拉条目；非拨测指标忽略。
     @discardableResult
-    public mutating func addItem(metric: Metric) -> UUID {
-        let item = MenuBarItem(metrics: [metric])
+    public mutating func addItem(metric: Metric, probe: ProbeTarget? = nil) -> UUID {
+        var item = MenuBarItem(metrics: [metric])
+        if let probe {
+            for i in item.blocks.indices where item.blocks[i].metric.module == .probe { item.blocks[i].probe = probe }
+            for j in item.dropdown.indices where item.dropdown[j].section == .probeList { item.dropdown[j].probeTargets = [probe] }
+        }
         items.append(item)
         return item.id
     }
@@ -416,12 +427,12 @@ public struct MenuBarConfig: Codable, Equatable {
     }
 
     /// 末尾追加展示块，返回其 id；下拉不随之改动。
-    /// probe：拨测块的目标，nil 用默认目标；非拨测指标忽略。
+    /// probe：拨测块的目标；非拨测指标忽略。
     @discardableResult
     public mutating func addBlock(metric: Metric, to itemID: UUID, probe: ProbeTarget? = nil) -> UUID? {
         guard let i = items.firstIndex(where: { $0.id == itemID }) else { return nil }
         var block = DisplayBlock(metric: metric)
-        if let probe, block.probe != nil { block.probe = probe }
+        if let probe, metric.module == .probe { block.probe = probe }
         items[i].blocks.append(block)
         return block.id
     }
@@ -449,10 +460,11 @@ public struct MenuBarConfig: Codable, Equatable {
     }
 
     /// 下拉末尾追加一个该种类的条目（同种类可多个），返回其 id。
+    /// probeTargets：拨测条目的目标，nil 为空。
     @discardableResult
-    public mutating func addEntry(_ section: DropdownSection, to itemID: UUID) -> UUID? {
+    public mutating func addEntry(_ section: DropdownSection, to itemID: UUID, probeTargets: [ProbeTarget]? = nil) -> UUID? {
         guard let i = items.firstIndex(where: { $0.id == itemID }) else { return nil }
-        let entry = DropdownEntry(section: section)
+        let entry = DropdownEntry(section: section, probeTargets: probeTargets)
         items[i].dropdown.append(entry)
         return entry.id
     }
@@ -520,7 +532,7 @@ extension DisplayBlock {
     public static let minFixedWidth = 24
 
     /// 规整编辑结果：形式限于指标支持的形式（否则用文字），字号（按行数）、宽度夹到范围；
-    /// 拨测目标、时间设置随指标补上或清掉。nil 文案跟随指标默认，换指标、改时区 / 国家都自动跟着变。
+    /// 换到非拨测指标时清掉拨测目标（拨测目标由编辑注入，不在此补默认）。nil 文案跟随指标默认，换指标、改时区 / 国家都自动跟着变。
     public func normalized(from old: DisplayBlock) -> DisplayBlock {
         var block = self
         if !metric.forms.contains(form) { block.form = .text }
@@ -528,11 +540,7 @@ extension DisplayBlock {
         block.fontSize = min(max(fontSize, range.lowerBound), range.upperBound)
         block.width = width <= 0 ? 0 : min(max(width, Self.minFixedWidth), Self.widthRange.upperBound)
         if metric != old.metric {
-            if metric.module == .probe {
-                if block.probe == nil { block.probe = ProbeTarget(host: ProbeTarget.defaultTargets[0].host) }
-            } else {
-                block.probe = nil
-            }
+            if metric.module != .probe { block.probe = nil }
             block.clock = metric == .clockTime ? block.clock ?? ClockSettings() : nil
         }
         return block

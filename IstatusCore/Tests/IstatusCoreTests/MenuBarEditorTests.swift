@@ -71,11 +71,12 @@ final class MenuBarEditorTests: XCTestCase {
         XCTAssertEqual(config.items[0].blocks[1].label, "我的")
     }
 
-    func testChangingMetricToProbeAddsTargetAndBackClearsIt() {
+    func testChangingMetricToProbeKeepsInjectedTargetAndBackClearsIt() {
         var (config, item) = oneItem([.cpuUsage])
         let block = config.items[0].blocks[0].id
-        config.updateBlock(id: block, in: item) { $0.metric = .probeRTT }
-        XCTAssertEqual(config.items[0].blocks[0].probe?.host, ProbeTarget.defaultTargets[0].host)
+        // 换到拨测指标：目标由编辑注入（设置页用 Probe 包工厂），核心规整不补默认
+        config.updateBlock(id: block, in: item) { $0.metric = .probeRTT; $0.probe = ProbeTarget(host: "119.29.29.29") }
+        XCTAssertEqual(config.items[0].blocks[0].probe?.host, "119.29.29.29")
         config.updateBlock(id: block, in: item) { $0.probe?.host = "127.0.0.1" }
         XCTAssertEqual(config.probeTargets.map(\.host), ["127.0.0.1"])
         config.updateBlock(id: block, in: item) { $0.metric = .netUp }

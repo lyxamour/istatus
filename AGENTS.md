@@ -18,6 +18,10 @@ Before changing host state to make a test pass, writing tests that use `UserDefa
 
 Before adding or moving localized strings, editing `L10n.swift` or `IstatusCore` resources, writing tests that assert translated or Chinese text, or formatting localized strings with `%@`/`%lld` placeholders, read `.claude/rules/l10n-gotchas.md`.
 
+### Config schema evolution
+
+Before adding a field to or changing a field's type in `menubar.config` (or any persisted config JSON), migrating legacy config values, or debugging a "settings reset to defaults" report, read `.claude/rules/config-compat-gotchas.md`.
+
 ### Domain docs
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.

@@ -121,6 +121,9 @@ public enum MenuBarRender {
     /// Headroom over the window peak for metrics without a fixed scale (rates, latency), so a flat signal is not drawn full height.
     public static let headroom = 1.15
 
+    /// 菜单栏曲线取 60s 窗口末 13 点（图宽 36px ÷ 3px/点，同旧托盘快照）；各模块读数与拨测延迟历史共用。
+    public static let sparkPointCount = 13
+
     /// Series as 0…1 fractions: `ceiling` is a fixed scale top (100 for percentages, core count for load);
     /// nil scales to the window peak × `headroom`. Negative values count as 0; an all-zero window stays 0.
     public static func scaled(_ values: [Double], ceiling: Double?) -> [Double] {
@@ -217,4 +220,11 @@ public struct MetricReading: Equatable {
         self.probeStatus = probeStatus
         self.ceiling = ceiling
     }
+}
+
+/// 展示块读数的窄接口（候选 1）：各模块在 Store 旁实现「按块取自己的读数」，App 只装配提供者、
+/// 按块取读数，不再持有逐指标的巨型 switch。
+public protocol BlockReadingProviding {
+    /// 返回本模块指标的展示块读数；非本模块指标返回 nil（App 依次询问各提供者，第一个非 nil 即用）。
+    func blockReading(_ block: DisplayBlock, thresholds: LevelThresholds) -> MetricReading?
 }

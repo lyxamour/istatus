@@ -13,6 +13,7 @@
 		2672798340F282108517543F /* main.swift in Sources */ = {isa = PBXBuildFile; fileRef = 92D2110355ED8F111E00107F /* main.swift */; };
 		29E68C4A41E760D267F5C1B4 /* BrightnessCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AFFDA37937C3CBE1C2FA3B2 /* BrightnessCard.swift */; };
 		40DCE9A791A50770389E95D2 /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBB0B63B9742769100D0906A /* SettingsView.swift */; };
+		5043A1520D602424319BCA80 /* DropdownPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = E5FDB95B5A098FF9C435FC60 /* DropdownPanel.swift */; };
 		553D9FB3D39E0561535BA8C2 /* Net in Frameworks */ = {isa = PBXBuildFile; productRef = 39E2405910DB5F3E7B81476F /* Net */; };
 		62C00FE6380A6B7F4D057E27 /* SparkleUpdater.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B59257541A6A7EBCDCDDE47 /* SparkleUpdater.swift */; };
 		7352D3783983FAB7C23B8505 /* IstatusCore in Frameworks */ = {isa = PBXBuildFile; productRef = B15EBE0FACD39B601B943C1A /* IstatusCore */; };
@@ -25,7 +26,7 @@
 		AB7D51B7BD39839ED8D7945E /* Load in Frameworks */ = {isa = PBXBuildFile; productRef = 102B5EE0DD70E59A3E7B316B /* Load */; };
 		B6228C99783D34DF71333143 /* TrayItemView.swift in Sources */ = {isa = PBXBuildFile; fileRef = FDF934778D055D5AA38E67A9 /* TrayItemView.swift */; };
 		B773FB42662D8EACD2F40215 /* KeepAwakeCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 367386924F71E02B9F49DEC6 /* KeepAwakeCard.swift */; };
-		C767B8517ABD02E0DA962BEA /* TraySnapshots.swift in Sources */ = {isa = PBXBuildFile; fileRef = 39BD3FA888670C76E9B18AD4 /* TraySnapshots.swift */; };
+		C3A8BDC6131A97CDA3E3B0FE /* StatusItemPort.swift in Sources */ = {isa = PBXBuildFile; fileRef = B74E92A76EE89E1DF88E9A48 /* StatusItemPort.swift */; };
 		E2ED4B88C28342F4A296CC74 /* RAM in Frameworks */ = {isa = PBXBuildFile; productRef = A3F5ADD20B6E618FA33CFEE8 /* RAM */; };
 		FD4CDE8D08D4C9815D21A2F4 /* Probe in Frameworks */ = {isa = PBXBuildFile; productRef = EF388CFB8EDB20EDEF6476BE /* Probe */; };
 		FD6B53045877E5A77C22D508 /* GPU in Frameworks */ = {isa = PBXBuildFile; productRef = 301A3E94296B452B88885B6A /* GPU */; };
@@ -46,7 +47,6 @@
 		3225F08AC7F6F88D46D74515 /* Load */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Load; path = Modules/Load; sourceTree = SOURCE_ROOT; };
 		346B942941FE7AC88395B665 /* Brightness */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Brightness; path = Modules/Brightness; sourceTree = SOURCE_ROOT; };
 		367386924F71E02B9F49DEC6 /* KeepAwakeCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeepAwakeCard.swift; sourceTree = "<group>"; };
-		39BD3FA888670C76E9B18AD4 /* TraySnapshots.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraySnapshots.swift; sourceTree = "<group>"; };
 		4AFFDA37937C3CBE1C2FA3B2 /* BrightnessCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrightnessCard.swift; sourceTree = "<group>"; };
 		588EB993EDFB238ED6BEB523 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		66C18F010E7EA90FF794895B /* RAM */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RAM; path = Modules/RAM; sourceTree = SOURCE_ROOT; };
@@ -57,10 +57,12 @@
 		92D2110355ED8F111E00107F /* main.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = main.swift; sourceTree = "<group>"; };
 		97FB7F7F01EC7C0255D4E709 /* Net */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Net; path = Modules/Net; sourceTree = SOURCE_ROOT; };
 		A734CBD37CF3A819109D051C /* Disk */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Disk; path = Modules/Disk; sourceTree = SOURCE_ROOT; };
+		B74E92A76EE89E1DF88E9A48 /* StatusItemPort.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StatusItemPort.swift; sourceTree = "<group>"; };
 		D81A81ADA4BD3061DBCFBED2 /* IstatusCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = IstatusCore; path = IstatusCore; sourceTree = SOURCE_ROOT; };
 		D882EDF10EBA5DE79CCDB86B /* Probe */ = {isa = PBXFileReference; lastKnownFileType = folder; name = Probe; path = Modules/Probe; sourceTree = SOURCE_ROOT; };
 		E57DDF1CA9B844BCA33E0E0B /* GPU */ = {isa = PBXFileReference; lastKnownFileType = folder; name = GPU; path = Modules/GPU; sourceTree = SOURCE_ROOT; };
 		E584B7E8CD6B02826938246A /* CPU */ = {isa = PBXFileReference; lastKnownFileType = folder; name = CPU; path = Modules/CPU; sourceTree = SOURCE_ROOT; };
+		E5FDB95B5A098FF9C435FC60 /* DropdownPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DropdownPanel.swift; sourceTree = "<group>"; };
 		F2D6628A1519C0ACBB919876 /* istatus.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = istatus.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F58CB5E284F09BD642B78959 /* istatusUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = istatusUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		FBB0B63B9742769100D0906A /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
@@ -131,13 +133,14 @@
 				588EB993EDFB238ED6BEB523 /* Assets.xcassets */,
 				4AFFDA37937C3CBE1C2FA3B2 /* BrightnessCard.swift */,
 				7F8ACF22A4F34E41E79EF86A /* BrightnessKeys.swift */,
+				E5FDB95B5A098FF9C435FC60 /* DropdownPanel.swift */,
 				367386924F71E02B9F49DEC6 /* KeepAwakeCard.swift */,
 				92D2110355ED8F111E00107F /* main.swift */,
 				7A7686ABF6E735C8574C5A60 /* MenuBarPage.swift */,
 				FBB0B63B9742769100D0906A /* SettingsView.swift */,
 				1B59257541A6A7EBCDCDDE47 /* SparkleUpdater.swift */,
+				B74E92A76EE89E1DF88E9A48 /* StatusItemPort.swift */,
 				FDF934778D055D5AA38E67A9 /* TrayItemView.swift */,
-				39BD3FA888670C76E9B18AD4 /* TraySnapshots.swift */,
 			);
 			name = istatus;
 			path = App/Sources/istatus;
@@ -268,12 +271,13 @@
 			files = (
 				29E68C4A41E760D267F5C1B4 /* BrightnessCard.swift in Sources */,
 				23FB130D8D23023CCDDAA2B2 /* BrightnessKeys.swift in Sources */,
+				5043A1520D602424319BCA80 /* DropdownPanel.swift in Sources */,
 				B773FB42662D8EACD2F40215 /* KeepAwakeCard.swift in Sources */,
 				95248C14E1142B279FC7ED46 /* MenuBarPage.swift in Sources */,
 				40DCE9A791A50770389E95D2 /* SettingsView.swift in Sources */,
 				62C00FE6380A6B7F4D057E27 /* SparkleUpdater.swift in Sources */,
+				C3A8BDC6131A97CDA3E3B0FE /* StatusItemPort.swift in Sources */,
 				B6228C99783D34DF71333143 /* TrayItemView.swift in Sources */,
-				C767B8517ABD02E0DA962BEA /* TraySnapshots.swift in Sources */,
 				2672798340F282108517543F /* main.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;

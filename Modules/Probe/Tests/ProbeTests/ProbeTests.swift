@@ -3,6 +3,17 @@ import IstatusCore
 @testable import Probe
 
 final class ProbeTests: XCTestCase {
+    // 默认目标工厂：icmp 119.29.29.29 / 30 秒 / 超时 5 秒；每次调用独立实例（各自 id）
+    func testDefaultTargetFactory() {
+        let target = ProbeTarget.defaultTarget()
+        XCTAssertEqual(target.host, "119.29.29.29")
+        XCTAssertEqual(target.proto, .icmp)
+        XCTAssertEqual(target.intervalSeconds, 30)
+        XCTAssertEqual(target.timeoutSeconds, 5)
+        XCTAssertNil(target.port)
+        XCTAssertNotEqual(ProbeTarget.defaultTarget().id, target.id)
+    }
+
     // R6：目标配置序列化往返
     func testTargetCodableRoundTrip() throws {
         let target = ProbeTarget(host: "119.29.29.29", intervalSeconds: 30, timeoutSeconds: 5)

@@ -10,7 +10,8 @@ public final class ProbeStore: ObservableObject {
     @Published private var results: [ProbeTarget: ProbeStatus] = [:]
     /// 每目标最近成功延迟（ms，旧 → 新，最多 latencyHistoryLimit 点；超时 / 失败不记），菜单栏曲线用。
     @Published private var latencyHistory: [ProbeTarget: [Double]] = [:]
-    public static let latencyHistoryLimit = 13
+    /// 菜单栏曲线宽度上限（同各模块读数的 sparkPointCount）。
+    public static let latencyHistoryLimit = MenuBarRender.sparkPointCount
     /// 结果变化后主线程回调（菜单栏刷新用）。
     public var onChange: (() -> Void)?
 
@@ -109,6 +110,29 @@ public final class ProbeStore: ObservableObject {
 
     deinit {
         timers.values.forEach { $0.cancel() }
+    }
+}
+
+extension ProbeStore: BlockReadingProviding {
+    public func blockReading(_ block: DisplayBlock, thresholds: LevelThresholds) -> MetricReading? {
+        guard block.metric == .probeRTT else { return nil }
+        // 块读自己的目标（#49）；同址同参的块共享 ProbeStore 里同一份结果
+        let summary = Self.probeSummary([block.probe.flatMap(status(for:))].compactMap { $0 })
+        let level = thresholds.probe(statusCode: summary.statusCode, latencyMs: summary.latency)
+        return MetricReading(parts: [TraySnapshot.TextPart(summary.text, level: level)],
+                             series: block.probe.map(latencies(for:)) ?? [], probeStatus: summary.statusCode)
+    }
+
+    /// 拨测汇总：任一失败(红3)/任一超时(黄2)/全部正常显示最大延迟(1，按延迟阈值判档)/无读数(灰0)
+    public static func probeSummary(_ statuses: [ProbeStatus]) -> (text: String, statusCode: Int, latency: Double?) {
+        if statuses.contains(where: { if case .failure = $0 { return true }; return false }) {
+            return (L10n.str("失败"), 3, nil)
+        } else if statuses.contains(where: { if case .timeout = $0 { return true }; return false }) {
+            return (L10n.str("超时"), 2, nil)
+        } else if let maxLatency = statuses.compactMap({ if case .normal(let ms) = $0 { return ms }; return nil }).max() {
+            return (String(format: "%.0fms", maxLatency), 1, maxLatency)
+        }
+        return ("—", 0, nil)
     }
 }
 

@@ -188,4 +188,34 @@ final class ProbeStoreTests: XCTestCase {
         XCTAssertEqual(store.latencies(for: blockTarget), [])
         store.reload(targets: [])
     }
+
+    // 拨测汇总判档：任一失败 > 任一超时 > 全部正常取最大延迟 > 无读数；非拨测指标不归 ProbeStore 读数。
+    func testBlockReadingAndProbeSummary() {
+        let thresholds = LevelThresholds.standard
+        var config = MenuBarConfig(items: [])
+        config.addItem(metric: .probeRTT, probe: target(port: 1))
+        let probeBlock = config.items[0].blocks[0]
+        let cpuBlock = DisplayBlock(metric: .cpuUsage)
+
+        let store = ProbeStore(run: { _ in .reply(latencyMs: 42) })
+        XCTAssertEqual(store.blockReading(cpuBlock, thresholds: thresholds), nil)
+
+        let empty = store.blockReading(probeBlock, thresholds: thresholds) // 目标未调度，无结果
+        XCTAssertEqual(empty?.parts.map(\.text), ["—"])
+        XCTAssertEqual(empty?.probeStatus, 0)
+
+        let summary = ProbeStore.probeSummary([.normal(latencyMs: 42), .normal(latencyMs: 18)])
+        XCTAssertEqual(summary.statusCode, 1)
+        XCTAssertEqual(summary.latency, 42)
+        XCTAssertEqual(ProbeStore.probeSummary([.normal(latencyMs: 18), .timeout]).statusCode, 2)
+        XCTAssertEqual(ProbeStore.probeSummary([.normal(latencyMs: 18), .failure(reason: "x")]).statusCode, 3)
+
+        store.reload(targets: [probeBlock.probe!])
+        let full = expectation(description: "result")
+        store.onChange = { if store.status(for: probeBlock.probe!) != nil { full.fulfill(); store.onChange = nil } }
+        wait(for: [full], timeout: 10)
+        let reading = store.blockReading(probeBlock, thresholds: thresholds)
+        XCTAssertEqual(reading?.probeStatus, 1)
+        XCTAssertEqual(reading?.series, [42])
+    }
 }

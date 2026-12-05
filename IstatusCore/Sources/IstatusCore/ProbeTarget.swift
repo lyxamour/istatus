@@ -86,8 +86,6 @@ public struct ProbeTarget: Codable, Identifiable, Hashable {
         return host
     }
 
-    /// 首次启动预置：icmp 119.29.29.29 / 30 秒 / 超时 5 秒。
-    public static let defaultTargets = [ProbeTarget(host: "119.29.29.29")]
 }
 
 /// 单次探测原始结果。

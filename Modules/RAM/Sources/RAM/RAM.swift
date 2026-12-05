@@ -51,6 +51,7 @@ import Combine
 public final class RAMStore: ObservableObject {
     @Published public private(set) var sample: RAMSample?
     @Published public private(set) var history: [(date: Date, usedBytes: UInt64)] = []
+    private var ring = HistoryRing<UInt64>()
     private let reader = RAMReader()
 
     public init() {}
@@ -60,8 +61,8 @@ public final class RAMStore: ObservableObject {
             let sample = try reader.read()
             self.sample = sample
             let now = Date()
-            history.append((now, sample.usage.used))
-            history.removeAll { now.timeIntervalSince($0.date) > 300 }
+            ring.append(sample.usage.used, at: now)
+            history = ring.points.map { ($0.date, $0.value) }
         } catch {
             NSLog("RAM sampling failed: %@", String(describing: error))
         }
@@ -69,7 +70,34 @@ public final class RAMStore: ObservableObject {
 
     /// 曲线数据：60s 视图返回原始点，5m 视图返回 5s 桶均值降采样（字节取整均值）。
     public func series(window: TimeInterval) -> [(date: Date, usedBytes: UInt64)] {
-        CurveSeries.reduce(history.map { ($0.date, Double($0.usedBytes)) }, window: window)
+        ring.series(window: window) { Double($0) }
             .map { (date: $0.0, usedBytes: UInt64($0.1.rounded())) }
+    }
+}
+
+extension RAMStore: BlockReadingProviding {
+    public func blockReading(_ block: DisplayBlock, thresholds: LevelThresholds) -> MetricReading? {
+        switch block.metric {
+        case .memUsage:
+            guard let sample = sample, sample.totalBytes > 0 else { return nil }
+            let total = Double(sample.totalBytes)
+            return .percent(Double(sample.usage.used) / total * 100,
+                            series: Array(ring.series(window: 60) { Double($0) }.map { $0.1 / total * 100 }
+                                .suffix(MenuBarRender.sparkPointCount)),
+                            thresholds: thresholds)
+        case .memPressure:
+            guard let level = Self.memoryPressureLevel() else { return nil }
+            let (text, fraction) = level >= 4 ? (L10n.str("严重"), 1.0) : level >= 2 ? (L10n.str("警告"), 0.66) : (L10n.str("正常"), 0.33)
+            return MetricReading(parts: [TraySnapshot.TextPart(text, level: .memoryPressure(level))], fraction: fraction)
+        default:
+            return nil
+        }
+    }
+
+    // 系统内存压力档（kern.memorystatus_vm_pressure_level：1 正常 / 2 警告 / 4 严重）
+    private static func memoryPressureLevel() -> Int32? {
+        var level: Int32 = 0
+        var size = MemoryLayout<Int32>.size
+        return sysctlbyname("kern.memorystatus_vm_pressure_level", &level, &size, nil, 0) == 0 ? level : nil
     }
 }

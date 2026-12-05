@@ -96,9 +96,10 @@ final class CombinedCardTests: XCTestCase {
     // 本项拨测目标 = 拨测块目标（按块顺序）+ 拨测条目目标；其它块不贡献目标
     func testItemProbeTargetsCombineBlocksAndEntries() {
         var item = MenuBarItem(metrics: [.probeRTT, .cpuUsage, .probeRTT])
-        item.blocks[2].probe?.host = "example.com"
+        item.blocks[0].probe = ProbeTarget(host: "119.29.29.29")
+        item.blocks[2].probe = ProbeTarget(host: "example.com")
         item.dropdown = [DropdownEntry(section: .probeList, probeTargets: [ProbeTarget(host: "8.8.8.8")])]
-        XCTAssertEqual(item.probeTargets.map(\.host), [ProbeTarget.defaultTargets[0].host, "example.com", "8.8.8.8"])
+        XCTAssertEqual(item.probeTargets.map(\.host), ["119.29.29.29", "example.com", "8.8.8.8"])
         XCTAssertEqual(MenuBarItem(metrics: [.cpuUsage]).probeTargets, [])
     }
 

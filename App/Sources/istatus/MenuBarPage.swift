@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import UniformTypeIdentifiers
 import IstatusCore
+import Probe
 
 // 菜单栏设置页（#50，原型变体 1 = iStat 7 式「在预览上编辑」）：预览条上点项选中、点展示块弹出设置，
 // 拖动项 / 展示块排序，+ 先选指标再建项；下方左侧为选中项的下拉预览：+ 添加条目、点条目弹出设置、拖动条目排序。
@@ -105,7 +106,7 @@ struct MenuBarPage: View {
             }
             MetricMenu(help: L10n.str("添加菜单栏项")) { metric in
                 var id: UUID?
-                model.edit { id = $0.addItem(metric: metric) }
+                model.edit { id = $0.addItem(metric: metric, probe: metric.module == .probe ? ProbeTarget.defaultTarget() : nil) }
                 selectedItem = id
             } label: {
                 Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
@@ -139,7 +140,7 @@ struct MenuBarPage: View {
             }
             MetricMenu(help: L10n.str("添加展示块")) { metric in
                 selectedItem = item.id
-                model.edit { $0.addBlock(metric: metric, to: item.id) }
+                model.edit { $0.addBlock(metric: metric, to: item.id, probe: metric.module == .probe ? ProbeTarget.defaultTarget() : nil) }
             } label: {
                 Image(systemName: "plus").font(.system(size: 9, weight: .semibold))
             }
@@ -166,6 +167,16 @@ struct MenuBarPage: View {
 
     /// 预览的深浅 = 当前主题的深浅（固定主题不随系统，预览才与实际菜单栏一致）。
     private var previewDark: Bool { !ThemeManager.shared.palette.isLight }
+
+    /// 展示块编辑提交：指标换到拨测时补默认目标（核心不再制造默认，laneC）；已在拨测的块保留原目标。
+    private func updateBlock(_ block: DisplayBlock, in item: MenuBarItem, _ change: (inout DisplayBlock) -> Void) {
+        model.edit { config in
+            config.updateBlock(id: block.id, in: item.id) { edited in
+                change(&edited)
+                if edited.metric == .probeRTT, block.metric != .probeRTT { edited.probe = edited.probe ?? ProbeTarget.defaultTarget() }
+            }
+        }
+    }
 
     private func blockChip(_ block: DisplayBlock, item: MenuBarItem, itemIndex: Int, blockIndex: Int) -> some View {
         // 取色同菜单栏 TrayItemView：示例读数带负载档，按托盘色板与 TrayTint 规则着色（预览 = 实际）
@@ -235,7 +246,7 @@ struct MenuBarPage: View {
         .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: { hover(item: item.id, block: block.id) }, commit: commitReorder))
         .popover(isPresented: Binding(get: { editing }, set: { if !$0 { editingBlock = nil } }), arrowEdge: .bottom) {
             BlockEditor(block: block, update: { change in
-                model.edit { $0.updateBlock(id: block.id, in: item.id, change) }
+                updateBlock(block, in: item, change)
             }, remove: {
                 editingBlock = nil
                 model.edit { $0.removeBlock(id: block.id, from: item.id) }
@@ -346,7 +357,7 @@ struct MenuBarPage: View {
                             ForEach(DropdownSection.allCases.filter { $0.isAddable && $0.addGroup == group }, id: \.self) { section in
                                 Button(section.title) {
                                     var id: UUID?
-                                    model.edit { id = $0.addEntry(section, to: item.id) }
+                                    model.edit { id = $0.addEntry(section, to: item.id, probeTargets: section == .probeList ? [ProbeTarget.defaultTarget()] : nil) }
                                     editingEntry = id
                                 }
                             }
@@ -424,7 +435,7 @@ struct MenuBarPage: View {
                     Spacer(minLength: 8)
                     Text(L10n.str("%1$lld 个展示块", item.blocks.count)).font(Fonts.note).foregroundStyle(Palette.sub)
                     MetricMenu(help: L10n.str("添加展示块")) { metric in
-                        model.edit { $0.addBlock(metric: metric, to: item.id) }
+                        model.edit { $0.addBlock(metric: metric, to: item.id, probe: metric.module == .probe ? ProbeTarget.defaultTarget() : nil) }
                     } label: {
                         Label(L10n.str("展示块"), systemImage: "plus")
                     }
@@ -933,7 +944,7 @@ struct EntryEditor: View {
             }
         }
         Button {
-            update { $0.probeTargets.append(ProbeTarget(host: ProbeTarget.defaultTargets[0].host)) }
+            update { $0.probeTargets.append(ProbeTarget.defaultTarget()) }
         } label: {
             Label(L10n.str("添加目标"), systemImage: "plus")
         }

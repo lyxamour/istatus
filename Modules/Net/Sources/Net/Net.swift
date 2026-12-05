@@ -75,6 +75,8 @@ public final class NetStore: ObservableObject {
     /// 各接口最近速率与曲线历史（下拉网络条目选了接口时用）
     @Published public private(set) var interfaceSamples: [String: NetRate] = [:]
     @Published public private(set) var interfaceHistory: [String: [(date: Date, up: Double, down: Double)]] = [:]
+    private var ring = HistoryRing<(up: Double, down: Double)>()
+    private var interfaceRings: [String: HistoryRing<(up: Double, down: Double)>] = [:]
     private let reader = NetReader()
 
     public init() {}
@@ -97,21 +99,31 @@ public final class NetStore: ObservableObject {
     /// 追加采样点并裁剪到 300s 窗口（测试注入同走此路）；interface 非 nil 记到该接口的历史。
     public func record(up: Double, down: Double, at date: Date, interface: String? = nil) {
         guard let interface else {
-            history.append((date, up, down))
-            history.removeAll { date.timeIntervalSince($0.date) > 300 }
+            ring.append((up, down), at: date)
+            history = ring.points.map { ($0.date, $0.value.up, $0.value.down) }
             return
         }
-        var points = interfaceHistory[interface] ?? []
-        points.append((date, up, down))
-        points.removeAll { date.timeIntervalSince($0.date) > 300 }
-        interfaceHistory[interface] = points
+        var points = interfaceRings[interface] ?? HistoryRing()
+        points.append((up, down), at: date)
+        interfaceRings[interface] = points
+        interfaceHistory[interface] = points.points.map { ($0.date, $0.value.up, $0.value.down) }
     }
 
     /// 曲线数据：60s 视图返回原始点，5m 视图返回 5s 桶均值降采样（上下行各自聚合，桶边界一致）；interface 非 nil 取该接口。
     public func series(window: TimeInterval, interface: String? = nil) -> [(date: Date, up: Double, down: Double)] {
-        let points = interface.map { interfaceHistory[$0] ?? [] } ?? history
-        let ups = CurveSeries.reduce(points.map { ($0.date, $0.up) }, window: window)
-        let downs = CurveSeries.reduce(points.map { ($0.date, $0.down) }, window: window)
+        let points = interface.map { interfaceRings[$0] ?? HistoryRing() } ?? ring
+        let ups = points.series(window: window) { $0.up }
+        let downs = points.series(window: window) { $0.down }
         return ups.indices.map { (date: ups[$0].0, up: ups[$0].1, down: downs[$0].1) }
+    }
+}
+
+extension NetStore: BlockReadingProviding {
+    public func blockReading(_ block: DisplayBlock, thresholds: LevelThresholds) -> MetricReading? {
+        guard [.netDown, .netUp, .netBoth].contains(block.metric), let rate = sample else { return nil }
+        return .netRate(block.metric, down: rate.downBytesPerSecond, up: rate.upBytesPerSecond,
+                        downSeries: Array(ring.series(window: 60) { $0.down }.map(\.1).suffix(MenuBarRender.sparkPointCount)),
+                        upSeries: Array(ring.series(window: 60) { $0.up }.map(\.1).suffix(MenuBarRender.sparkPointCount)),
+                        thresholds: thresholds)
     }
 }

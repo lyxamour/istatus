@@ -61,9 +61,11 @@ final class MenuBarConfigTests: XCTestCase {
         XCTAssertNil(block.colorHex) // nil = follow theme / usage palette
         XCTAssertNil(block.label) // 默认文案不落盘，渲染时跟随语言
         XCTAssertNil(block.probe)
-        let probe = DisplayBlock(metric: .probeRTT)
-        XCTAssertEqual(probe.probe?.host, "119.29.29.29")
-        XCTAssertEqual(probe.probe?.proto, .icmp)
+        // 拨测目标由调用方注入（Probe 包工厂），核心不造默认值
+        XCTAssertNil(DisplayBlock(metric: .probeRTT).probe)
+        var injected = DisplayBlock(metric: .probeRTT)
+        injected.probe = ProbeTarget(host: "119.29.29.29")
+        XCTAssertEqual(injected.probe?.proto, .icmp)
     }
 
     func testDefaultIDsStableAcrossReads() {
@@ -141,10 +143,38 @@ final class MenuBarConfigTests: XCTestCase {
         let target = ProbeTarget(host: "1.1.1.1", proto: .tcp, port: 443)
         config.addBlock(metric: .probeRTT, to: item, probe: target)
         config.addBlock(metric: .cpuUsage, to: item, probe: target) // ignored for non-probe metric
-        config.addItem(metric: .probeRTT)
+        config.addItem(metric: .probeRTT, probe: ProbeTarget(host: "119.29.29.29")) // injected via Probe factory at the call site
         XCTAssertEqual(config.items[0].blocks.map(\.probe), [nil, target, nil])
-        // the new probe item's block target, then its default probe entry's own target (ProbeStore dedupes by endpoint)
+        // the new probe item's block target, then its injected probe entry's own target (ProbeStore dedupes by endpoint)
         XCTAssertEqual(config.probeTargets.map(\.host), ["1.1.1.1", "119.29.29.29", "119.29.29.29"])
+    }
+
+    // 默认目标由使用点注入：核心构造不造默认值；addItem 的注入同时进拨测展示块与拨测下拉条目
+    func testProbeDefaultsAreInjectedNotFabricated() {
+        var config = MenuBarConfig(items: [])
+        let item = config.addItem(metric: .cpuUsage)
+        config.addBlock(metric: .probeRTT, to: item)
+        config.addEntry(.probeList, to: item)
+        XCTAssertNil(config.items[0].blocks[1].probe)
+        XCTAssertEqual(config.items[0].dropdown[1].probeTargets, [])
+
+        let defaultProbe = ProbeTarget(host: "119.29.29.29")
+        config.addBlock(metric: .probeRTT, to: item, probe: defaultProbe)
+        config.addEntry(.probeList, to: item, probeTargets: [defaultProbe])
+        XCTAssertEqual(config.items[0].blocks[2].probe?.host, "119.29.29.29")
+        XCTAssertEqual(config.items[0].dropdown[2].probeTargets.map(\.host), ["119.29.29.29"])
+
+        let probeItem = config.addItem(metric: .probeRTT, probe: defaultProbe)
+        let probeIndex = config.items.firstIndex { $0.id == probeItem }!
+        XCTAssertEqual(config.items[probeIndex].blocks[0].probe?.host, "119.29.29.29")
+        XCTAssertEqual(config.items[probeIndex].dropdown[0].probeTargets.map(\.host), ["119.29.29.29"])
+
+        // 换指标规整：换到非拨测清掉目标，换回不补默认
+        let blockID = config.items[0].blocks[2].id
+        config.updateBlock(id: blockID, in: item) { $0.metric = .cpuUsage }
+        XCTAssertNil(config.items[0].blocks[2].probe)
+        config.updateBlock(id: blockID, in: item) { $0.metric = .probeRTT }
+        XCTAssertNil(config.items[0].blocks[2].probe)
     }
 
     // MARK: dropdown
@@ -173,7 +203,7 @@ final class MenuBarConfigTests: XCTestCase {
         let net = try XCTUnwrap(config.addEntry(.netRate, to: item))
         XCTAssertNotEqual(a, b)
         XCTAssertEqual(config.items[0].dropdown.map(\.id), [first, a, b, net])
-        XCTAssertEqual(config.items[0].dropdown[1].probeTargets.map(\.host), [ProbeTarget.defaultTargets[0].host])
+        XCTAssertEqual(config.items[0].dropdown[1].probeTargets, []) // 拨测目标由使用点注入，核心不造默认值
 
         config.moveEntry(in: item, from: 3, to: 0)
         XCTAssertEqual(config.items[0].dropdown.map(\.id), [net, first, a, b])
@@ -242,6 +272,32 @@ final class MenuBarConfigTests: XCTestCase {
         XCTAssertEqual(AppSettings(defaults: settings.defaults).menuBarConfig, config)
     }
 
+    // 解码兼容：legacy probe.list 且该项没有拨测块 → 目标空数组（迁移前后的解码行为一致，核心不造默认值）
+    func testLegacyProbeListWithoutBlockTargetsDecodesEmpty() throws {
+        let settings = makeSettings()
+        let json = #"{"items":[{"id":"00000000-0000-0000-0000-000000000001","dropdown":["probe.list","net.rate"],"blocks":[{"id":"00000000-0000-0000-0000-000000000101","metric":"cpu.usage","form":"text","width":0,"fontSize":11}]}]}"#
+        settings.defaults.set(Data(json.utf8), forKey: AppSettings.menuBarConfigKey)
+
+        let config = settings.menuBarConfig
+
+        XCTAssertEqual(config.items[0].dropdown.map(\.section), [.probeList, .netRate])
+        XCTAssertEqual(config.items[0].dropdown[0].probeTargets, [])
+        XCTAssertNil(config.items[0].blocks[0].probe)
+        XCTAssertEqual(config.probeTargets, [])
+    }
+
+    // 解码兼容：新格式配置缺 probe / probeTargets 键 → nil / 空数组，不回落默认配置
+    func testProbeFieldsMissingKeysDecodeAsEmpty() throws {
+        let json = #"{"id":"00000000-0000-0000-0000-000000000401","metric":"probe.rtt","form":"text","width":0,"fontSize":11}"#
+        let block = try JSONDecoder().decode(DisplayBlock.self, from: Data(json.utf8))
+        XCTAssertNil(block.probe)
+
+        let entryJSON = #"{"id":"00000000-0000-0000-0000-000000000402","section":"probe.list"}"#
+        let entry = try JSONDecoder().decode(DropdownEntry.self, from: Data(entryJSON.utf8))
+        XCTAssertEqual(entry.section, .probeList)
+        XCTAssertEqual(entry.probeTargets, [])
+    }
+
     func testEntryWithoutParameterKeysDecodesWithDefaults() throws {
         let json = #"{"id":"00000000-0000-0000-0000-000000000301","section":"cpu.cores"}"#
         let entry = try JSONDecoder().decode(DropdownEntry.self, from: Data(json.utf8))
@@ -258,7 +314,7 @@ final class MenuBarConfigTests: XCTestCase {
         config.updateEntry(id: config.items[0].dropdown[2].id, in: item) { $0.volume = "/Volumes/Data" }
         config.updateEntry(id: config.items[0].dropdown[3].id, in: item) { $0.interface = "en0"; $0.curveWindow = 60 }
         config.updateEntry(id: config.items[0].dropdown[4].id, in: item) { $0.curveWindow = 300 }
-        config.updateEntry(id: config.items[0].dropdown[5].id, in: item) { $0.probeTargets.append(ProbeTarget(host: "example.com", proto: .http, url: "https://example.com")) }
+        config.updateEntry(id: config.items[0].dropdown[5].id, in: item) { $0.probeTargets = [ProbeTarget(host: "119.29.29.29"), ProbeTarget(host: "example.com", proto: .http, url: "https://example.com")] }
 
         let decoded = try JSONDecoder().decode(MenuBarConfig.self, from: JSONEncoder().encode(config))
 
@@ -306,7 +362,7 @@ final class MenuBarConfigTests: XCTestCase {
     func testConfigPersistsAcrossInstances() {
         let settings = makeSettings()
         var config = settings.menuBarConfig
-        let itemID = config.addItem(metric: .probeRTT)
+        let itemID = config.addItem(metric: .probeRTT, probe: ProbeTarget(host: "119.29.29.29"))
         let index = config.items.firstIndex { $0.id == itemID }!
         config.items[index].blocks[0].colorHex = 0x61afef
         config.items[index].blocks[0].form = .sparkline

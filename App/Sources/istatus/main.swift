@@ -1,5 +1,5 @@
 import AppKit
-import SwiftUI
+import Combine
 import Network
 import CoreGraphics
 import IOKit.ps
@@ -16,23 +16,46 @@ import KeepAwake
 
 // 菜单栏壳：按 menubar.config 每个菜单栏项一个 NSStatusItem（MenuBarRender），点任一项弹该项下拉
 // （分区 = 该项 dropdown，按存储顺序）；统一调度器驱动读数。
+// 波次 3 起 App 目标零 SwiftUI（设置窗 / 下拉 / 飞出 / 托盘全部 AppKit 手绘）：
+// 原 SwiftUI 面板、ModulePanelRegistry、PopoverRoot、PanelBlock 等死代码已删，语义件与共用符号留在本文件。
 
-// popover 面板注册表：按模块键查面板；菜单栏内容取 menubar.config，与本表无关。
-struct ModulePanelRegistry {
-    static let panels: [AppSettings.Module: AnyView] = [
-        .cpu: AnyView(CPUPanel(store: Shared.cpuStore)),
-        .ram: AnyView(RAMPanel(store: Shared.ramStore)),
-        .net: AnyView(NetPanel(store: Shared.netStore)),
-        .load: AnyView(LoadPanel(store: Shared.loadStore)),
-        .disk: AnyView(DiskPanel(store: Shared.diskStore)),
-        .gpu: AnyView(GPUPanel(store: Shared.gpuStore)),
-        .probe: AnyView(ProbePanel(store: Shared.probeStore)),
-        .clock: AnyView(EmptyView()), // 时间没有完整卡片，下拉分区标题不展开
-    ]
+// GB 数字（下拉与模块卡共用）：一位小数。
+func gb(_ bytes: UInt64) -> String { String(format: "%.1f", MemoryUsage.gigabytes(bytes)) }
 
-    static func panel(for module: AppSettings.Module) -> AnyView {
-        panels[module]! // Module.allCases 全覆盖；漏键在启动即崩，好过静默空面板
+// 拨测状态文案（下拉分区与拨测卡片共用）：延迟 / 超时 / 失败（带原因）/ 无读数；给成功率带「 · x.x%」后缀。
+func probeStatusText(_ status: ProbeStatus?, rate: Double? = nil) -> String {
+    let base: String
+    switch status {
+    case .normal(let ms): base = String(format: "%.0f ms", ms)
+    case .timeout: base = L10n.str("超时")
+    case .failure(let reason): base = L10n.str("失败（%1$@）", reason)
+    case nil: base = "—"
     }
+    guard let rate else { return base }
+    return base + String(format: " · %.1f%%", rate * 100)
+}
+
+// 两列速率图例：色点，或与曲线同线型的短线（实线 / 虚线）——DropdownPanelAppKit 的 rateColumn 用。
+enum RateLegend { case dot, solid, dashed }
+
+// 版式常量（SwiftUI 版 CombinedPanel 已删）：宽度与两列行宽仍被 FlyoutPanelAppKit / 设置页下拉预览引用。
+enum CombinedPanel {
+    static let width: CGFloat = 380
+    static func entryWidth(_ row: [DropdownEntry]) -> CGFloat {
+        let content = width - 2 * PanelMetrics.cardPadding
+        return row.count == 2 || row.first?.columns == 1 ? (content - PanelMetrics.blockSpacing) / 2 : content
+    }
+}
+
+// 合并下拉状态源：分区 / 展开状态在 IstatusCore.CombinedCard，展开变化时通知 AppDelegate 摆放子卡片。
+final class CombinedCardModel: ObservableObject {
+    var itemID: UUID?
+    @Published var card = CombinedCard() {
+        didSet { if card.expanded != oldValue.expanded { onChange?() } }
+    }
+    // 各条目顶边距卡片顶（卡片坐标，随滚动更新）；子卡片顶边按此对齐，不触发重绘
+    var sectionTops: [UUID: Double] = [:]
+    var onChange: (() -> Void)?
 }
 
 // 跨窗口共享的 Store 装配点（app target 持有）。
@@ -554,7 +577,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         scheduler.setPopoverOpen(false)
     }
 
-    // 关闭后释放内容 SwiftUI 树（下次打开重建）；异步避开关闭动画期间换内容
+    // 关闭后释放内容树（下次打开重建）；异步避开关闭动画期间换内容
     func popoverDidClose(_ notification: Notification) {
         guard (notification.object as? NSPopover) === combinedPopover else { return }
         DispatchQueue.main.async { [weak self] in
@@ -565,6 +588,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 }
 
 // 档位提示状态源：订阅调度器档位变化通知（popover 开关 / 电源切换 / 倍率覆盖）。
+// FlyoutPanelAppKit 的底行（FlyoutFooterView）也用它。
 final class TierMonitor: ObservableObject {
     @Published private(set) var hint = ""
     private var observer: NSObjectProtocol?
@@ -580,247 +604,6 @@ final class TierMonitor: ObservableObject {
 
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
 }
-
-// 面板底行（稿 `.r.tier`）：左档位提示（快档 1s/10s / 常规 ×5 / 省电·电池 ×5 / 空闲 ×15/×30），右曲线窗口；
-// 合并卡片（kebab）右侧换成 ⋮ 菜单。
-struct PanelFooter: View {
-    @StateObject private var monitor = TierMonitor()
-    @AppStorage("popover.curveWindow") private var curveWindow = 60
-    var kebab = false
-
-    var body: some View {
-        HStack {
-            Text(monitor.hint)
-            Spacer()
-            if kebab { PanelKebab() } else {
-                Text(L10n.str("曲线 %1$@", curveWindowLabel(curveWindow)))
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Theme.secondary.opacity(0.12), in: Capsule())
-            }
-        }
-        .font(.system(size: PanelMetrics.headerFontSize).monospacedDigit())
-        .foregroundStyle(Theme.secondary)
-        .frame(minHeight: 20)
-        .padding(.horizontal, PanelMetrics.blockPaddingHorizontal)
-    }
-}
-
-// 区块头 ⋮ 菜单（稿 `kebabClick`）：曲线窗口 60 秒 / 5 分钟、设置、检查更新，替代原顶部分段控件与底部齿轮。
-struct PanelKebab: View {
-    @AppStorage("popover.curveWindow") private var curveWindow = 60
-
-    var body: some View {
-        Menu {
-            Picker(L10n.str("曲线窗口"), selection: $curveWindow) {
-                Text(L10n.str("60 秒")).tag(60)
-                Text(L10n.str("5 分钟")).tag(300)
-            }
-            .pickerStyle(.inline)
-            Divider()
-            Button(L10n.str("设置…（⌘,）")) { SettingsWindowOpener.open() }
-            #if canImport(Sparkle)
-            if AppUpdater.isAvailable {
-                Button(L10n.str("检查更新…")) { AppUpdater.checkForUpdates() }
-            }
-            #endif
-        } label: {
-            Image(systemName: "ellipsis")
-                .rotationEffect(.degrees(90))
-                .foregroundStyle(Theme.secondary)
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(width: 18, height: 20)
-        .help(L10n.str("更多"))
-        .accessibilityLabel(L10n.str("更多"))
-        .accessibilityIdentifier("panel.more")
-    }
-}
-
-// 区块容器（R62 D2 稿）：圆角 10、块底色、无描边、内边距 8 / 12。
-struct PanelBlock<Content: View>: View {
-    private let content: Content
-    init(@ViewBuilder content: () -> Content) { self.content = content() }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) { content }
-            .padding(.vertical, PanelMetrics.blockPaddingVertical)
-            .padding(.horizontal, PanelMetrics.blockPaddingHorizontal)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background {
-                RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius)
-                    .fill(Theme.block.opacity(0.76))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: PanelMetrics.blockCornerRadius)
-                            .strokeBorder(Theme.line, lineWidth: PanelMetrics.blockStroke)
-                    }
-            }
-    }
-}
-
-// 区块头（稿 `.bh`）：[⋮] 标题 12px 加字距 … 右侧内容。
-func blockHeader<Right: View>(_ title: String, kebab: Bool = false, @ViewBuilder right: () -> Right) -> some View {
-    HStack(spacing: 6) {
-        Text(title)
-            .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
-            .tracking(PanelMetrics.headerTracking)
-            .foregroundStyle(Theme.secondary)
-        Spacer()
-        right()
-        if kebab { PanelKebab() }
-    }
-    .frame(minHeight: 20)
-}
-
-func blockHeader(_ title: String, kebab: Bool = false) -> some View {
-    blockHeader(title, kebab: kebab) { EmptyView() }
-}
-
-// 区块头大数字（稿 `.bh b`）：24 / 细体 / 字距 -.02em，颜色由调用方传阈值色。
-func bigNumber(_ text: String, _ color: Color) -> some View {
-    Text(text)
-        .font(.system(size: PanelMetrics.bigNumberFontSize, weight: .light).monospacedDigit())
-        .tracking(PanelMetrics.bigNumberTracking)
-        .foregroundStyle(color)
-}
-
-// 正文行（稿 `.r`）：13px 标签 … 右对齐值。
-func panelRow(_ label: String, _ value: String, valueColor: Color? = nil) -> some View {
-    HStack {
-        Text(label).foregroundStyle(Theme.text).lineLimit(1).help(label)
-        Spacer(minLength: 2)
-        Text(value).foregroundStyle(valueColor ?? Theme.text).lineLimit(1).help(value)
-    }
-    .font(.system(size: PanelMetrics.rowFontSize).monospacedDigit())
-}
-
-func panelEmptyState(_ title: String, detail: String) -> some View {
-    VStack(spacing: 6) {
-        Text(title).font(.system(size: PanelMetrics.rowFontSize, weight: .medium)).foregroundStyle(Theme.text)
-        Text(detail).font(.system(size: PanelMetrics.headerFontSize)).foregroundStyle(Theme.secondary)
-        Button(L10n.str("打开设置")) { SettingsWindowOpener.open() }
-            .buttonStyle(.borderless)
-            .font(.system(size: PanelMetrics.headerFontSize, weight: .medium))
-            .padding(.horizontal, 9)
-            .padding(.vertical, 4)
-            .background(Theme.secondary.opacity(0.12), in: Capsule())
-    }
-    .frame(maxWidth: .infinity)
-    .padding(.vertical, 8)
-}
-
-// 每项一个 popover：区块纵向排列，底行显示档位和曲线窗口。
-struct PopoverRoot: View {
-    @ObservedObject private var themeMgr = ThemeManager.shared
-    let module: AppSettings.Module
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
-            ModulePanelRegistry.panel(for: module)
-            PanelFooter()
-        }
-        .cardChrome(isLight: themeMgr.palette.isLight)
-        // 语义色（.primary / .secondary）随主题深浅，不随系统（固定浅色主题 + 深色系统时白字不可读）
-        .environment(\.colorScheme, themeMgr.palette.isLight ? .light : .dark)
-    }
-}
-
-// 系统 popover 材质（R62：全部主题的面板都用它，不再用主题底色）；材质深浅随主题（用户拍板：主题纳入面板容器）
-struct PopoverMaterial: NSViewRepresentable {
-    let dark: Bool
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .popover
-        view.blendingMode = .behindWindow
-        view.state = .active
-        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {
-        view.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-    }
-}
-
-extension AppSettings.Module {
-    // R62 D2：下拉块头「字形 + 名称」用的 SF Symbol，同 Metric.symbol 的取法
-    var symbol: String {
-        switch self {
-        case .cpu: return "cpu"
-        case .ram: return "memorychip"
-        case .gpu: return "square.stack.3d.up"
-        case .disk: return "internaldrive"
-        case .net: return "network"
-        case .load: return "chart.bar"
-        case .probe: return "dot.radiowaves.left.and.right"
-        case .clock: return "clock"
-        }
-    }
-}
-
-extension View {
-    // 卡片外壳：300 宽、内边距 8、系统 popover 材质（R62）；浅色面板外圈 18% 黑（q3：单独、合并都用）
-    // solid: 设置窗口预览用实色底（popover 材质在普通窗口透出桌面，与设计稿平色不一致）；色值取材质平色实测（深 #2E3137 / 浅 #EFEFEF）
-    func cardChrome(isLight: Bool, solid: Bool = false) -> some View {
-        padding(PanelMetrics.cardPadding)
-            .frame(width: CombinedPanel.width, alignment: .topLeading)
-            .background {
-                if solid {
-                    // 实色容器：主题条底（卡片色向正文混 8%），比内部 PanelBlock 的卡片色浅一档
-                    RoundedRectangle(cornerRadius: PanelMetrics.cardCornerRadius)
-                        .fill(Palette.wash)
-                } else {
-                    PopoverMaterial(dark: !isLight)
-                }
-            }
-            .overlay {
-                if isLight {
-                    RoundedRectangle(cornerRadius: PanelMetrics.cardCornerRadius)
-                        .strokeBorder(Color.black.opacity(PanelMetrics.lightOutlineOpacity), lineWidth: PanelMetrics.blockStroke)
-                }
-            }
-    }
-}
-
-
-// 拨测面板：各目标 名称（地址）/ 延迟 / 状态三色。
-struct ProbePanel: View {
-    @ObservedObject private var themeMgr = ThemeManager.shared
-    @ObservedObject var store: ProbeStore
-
-    // 列出全部拨测展示块的目标（去重后，即正在探测的集合，#49）
-    var body: some View {
-        PanelBlock {
-            blockHeader(L10n.str("拨测")) {
-                Text(L10n.str("%1$lld 个目标", store.targets.count))
-                    .font(.system(size: PanelMetrics.headerFontSize))
-                    .foregroundStyle(Theme.secondary)
-                Menu {
-                    Button(L10n.str("在设置中配置目标…")) { SettingsWindowOpener.open() }
-                    Button(L10n.str("立即拨测")) { store.probeImmediately(targets: store.targets) }
-                        .disabled(store.targets.isEmpty)
-                } label: { Image(systemName: "ellipsis").rotationEffect(.degrees(90)) }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .help(L10n.str("拨测操作")).accessibilityLabel(L10n.str("拨测操作"))
-            }
-            ForEach(store.targets) { target in
-                probeRow(target)
-            }
-            if store.targets.isEmpty {
-                panelEmptyState(L10n.str("没有拨测目标"), detail: L10n.str("在设置中添加拨测展示块。"))
-            }
-        }
-    }
-
-    private func probeRow(_ target: ProbeTarget) -> some View {
-        ProbeStatusRow(target: target, status: store.status(for: target), rate: store.samples?.successRate(targetID: target.id))
-    }
-}
-
-// E/P 通过条形图下标标签区分（P/E），条形颜色统一走 usageTint 比例着色。
 
 // App 层主题色：跟随设置页主题（IstatusCore.ThemePalette），默认 One Dark 不变；
 // ObservableObject 订阅默认库变化与系统外观变化，主题或深浅切换即时换面板色。
@@ -854,394 +637,23 @@ final class ThemeManager: ObservableObject {
     }
 }
 
-// 比例着色：档位判定在 IstatusCore（UsageLevel.percent，同菜单栏 TrayTint 规则）；
-// 阈值设置页可配（默认 50/80 与现行为一致），三档颜色跟当前主题色板（并档位入口 levelTint）。
-func usageTint(_ percent: Double) -> Color {
-    levelTint(UsageLevel.percent(percent,
-                                 warning: Double(AppSettings.shared.warningThreshold),
-                                 critical: Double(AppSettings.shared.criticalThreshold)))
-}
-
-// 负载档着色（规则同菜单栏 TrayTint，面板不用块色）：低绿、中黄、高红取当前主题色板；无档为主题灰。
-func levelTint(_ level: UsageLevel?) -> Color {
-    let palette = ThemeManager.shared.palette
-    return Color(hexValue: level?.hex(in: palette) ?? palette.gray)
-}
-
-// 网速按方向阈值判档着色（设置页可配）；方向由「上行 ↑ / 下行 ↓」标签区分。
-func netTint(_ rate: NetRate, up: Bool) -> Color {
-    let thresholds = AppSettings.shared.levelThresholds
-    return levelTint(up ? thresholds.upload(rate.upBytesPerSecond) : thresholds.download(rate.downBytesPerSecond))
-}
-
-// 面板取色入口：读当前主题色板（面板默认 One Dark，选了固定主题随主题换）；DropdownPanel.swift 同 target 共用。
-enum Theme {
-    static var accent: Color { Color(hexValue: ThemeManager.shared.palette.accent) }
-    static var write: Color { Color(hexValue: ThemeManager.shared.palette.green) }
-    static var track: Color { Color(hexValue: ThemeManager.shared.palette.track) }
-    static var background: Color { Color(hexValue: ThemeManager.shared.palette.background) }
-    static var block: Color { Color(hexValue: ThemeManager.shared.palette.block) }
-    // line 高字节是 alpha（稿 rgba 描边）
-    static var line: Color {
-        let hex = ThemeManager.shared.palette.line
-        return Color(hexValue: hex).opacity(Double(hex >> 24) / 255)
-    }
-    static var text: Color { Color(hexValue: ThemeManager.shared.palette.text) }
-    static var secondary: Color { Color(hexValue: ThemeManager.shared.palette.secondary) }
-}
-
 // 曲线窗口档位标签（60 秒 / 5 分钟），面板底部 caption 与切换控件共用。
 func curveWindowLabel(_ window: Int) -> String {
     window == 60 ? L10n.str("60 秒") : L10n.str("5 分钟")
 }
 
-// 轻量曲线：Canvas 自绘折线 + 首序列填充（替代 SwiftUI Charts，省掉 Charts 框架常驻内存）。
-// domain 缺省时 Y 轴从 0 到数据最大值。
-struct CurveCanvas: View {
-    let series: [[(Date, Double)]]
-    let colors: [Color]
-    var fillFirst = false
-    // 首序列画虚线（上下行曲线的上行）
-    var dashedFirst = false
-    var domain: ClosedRange<Double>? = nil
-    var height: CGFloat = 90
-
-    var body: some View {
-        Canvas { context, size in
-            let lines = series.filter { $0.count > 1 }
-            guard !lines.isEmpty else { return }
-            let dates = lines.flatMap { [$0[0].0, $0[$0.count - 1].0] }
-            guard let minDate = dates.min(), let maxDate = dates.max(), maxDate > minDate else { return }
-            let lo: Double
-            let hi: Double
-            if let domain {
-                lo = domain.lowerBound
-                hi = domain.upperBound
-            } else {
-                let values = lines.flatMap { $0.map(\.1) }
-                let vmax = values.max() ?? 1
-                lo = 0
-                hi = vmax > 0 ? vmax : 1
-            }
-            func position(_ point: (Date, Double)) -> CGPoint {
-                CGPoint(
-                    x: size.width * point.0.timeIntervalSince(minDate) / maxDate.timeIntervalSince(minDate),
-                    y: size.height * (1 - (point.1 - lo) / (hi - lo))
-                )
-            }
-            for (i, line) in lines.enumerated() {
-                let color = colors[min(i, colors.count - 1)]
-                let points = line.map(position)
-                var path = Path()
-                path.move(to: points[0])
-                points.dropFirst().forEach { path.addLine(to: $0) }
-                if fillFirst && i == 0 {
-                    var area = path
-                    area.addLine(to: CGPoint(x: points[points.count - 1].x, y: size.height))
-                    area.addLine(to: CGPoint(x: points[0].x, y: size.height))
-                    area.closeSubpath()
-                    context.fill(area, with: .color(color.opacity(0.15)))
-                }
-                context.stroke(path, with: .color(color), style: StrokeStyle(lineWidth: 1.5, dash: dashedFirst && i == 0 ? [3, 2] : []))
-            }
-        }
-        .frame(height: height)
-    }
-}
-
-struct CPUPanel: View {
-    @ObservedObject private var themeMgr = ThemeManager.shared
-    @ObservedObject var store: CPUStore
-    @AppStorage("popover.curveWindow") private var curveWindow = 60
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
-            PanelBlock {
-                blockHeader("CPU", kebab: true) {
-                    if let sample = store.sample {
-                        bigNumber("\(Int(sample.total.rounded()))%", usageTint(sample.total))
-                    }
-                }
-                if store.sample != nil {
-                    CurveCanvas(
-                        series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.percent) }],
-                        colors: [Theme.accent],
-                        fillFirst: true,
-                        domain: 0...100
-                    )
-                    if let sample = store.sample {
-                        Divider().overlay(Theme.line)
-                        blockHeader(L10n.str("每核使用率"))
-                        coreBars(sample)
-                    }
-                } else {
-                    Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
-                }
-            }
-        }
-    }
-}
-
-// 每核条形图 + 核心数 / 最高占用行（CPU 卡片与下拉「CPU 每核」分区共用）：高度按占比填充，颜色按比例着色
-@ViewBuilder
-func coreBars(_ sample: CPUSample) -> some View {
-    HStack(spacing: 2) {
-        ForEach(Array(sample.cores.enumerated()), id: \.offset) { index, core in
-            VStack(spacing: 1) {
-                ZStack(alignment: .bottom) {
-                    Capsule().fill(Theme.track)
-                    Capsule()
-                        .fill(usageTint(core.percent))
-                        .frame(height: max(2, 30 * core.percent / 100))
-                }
-                .frame(height: 30)
-                Text(coreLabel(index, core.kind))
-                    .font(.system(size: 7))
-                    .foregroundStyle(Theme.secondary)
-            }
-            .frame(maxWidth: .infinity)
-        }
-    }
-    panelRow(L10n.str("%1$lld 个核心", sample.cores.count),
-             L10n.str("最高 %1$lld%%", Int((sample.cores.map(\.percent).max() ?? 0).rounded())))
-}
-
-// 下拉「CPU 每核」条目的数字样式：每核一格「核名 占用%」，按占比着色
-func coreNumbers(_ sample: CPUSample) -> some View {
-    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 4), alignment: .leading, spacing: 2) {
-        ForEach(Array(sample.cores.enumerated()), id: \.offset) { index, core in
-            HStack(spacing: 3) {
-                Text(coreLabel(index, core.kind)).foregroundStyle(Theme.secondary)
-                Text("\(Int(core.percent.rounded()))%").foregroundStyle(usageTint(core.percent))
-            }
-            .font(.system(size: PanelMetrics.headerFontSize).monospacedDigit())
-        }
-    }
-}
-
-private func coreLabel(_ index: Int, _ kind: CoreKind) -> String {
-    switch kind {
-    case .performance: return "P\(index)"
-    case .efficiency: return "E\(index)"
-    case .unknown: return "\(index)"
-    }
-}
-
-struct RAMPanel: View {
-    @ObservedObject private var themeMgr = ThemeManager.shared
-    @ObservedObject var store: RAMStore
-    @AppStorage("popover.curveWindow") private var curveWindow = 60
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
-            PanelBlock {
-                blockHeader(L10n.str("内存"), kebab: true) {
-                    if let sample = store.sample {
-                        bigNumber("\(gb(sample.usage.used)) GB", usageTint(sample.usagePercent))
-                    }
-                }
-                if let sample = store.sample {
-                    let total = MemoryUsage.gigabytes(sample.totalBytes)
-                    HStack(spacing: 12) {
-                        UsageRing(percent: sample.usagePercent).frame(width: 44)
-                        VStack(alignment: .leading, spacing: 4) {
-                            panelRow(L10n.str("应用内存"), "\(gb(sample.usage.application)) GB")
-                            panelRow(L10n.str("联动内存"), "\(gb(sample.usage.wired)) GB")
-                            panelRow(L10n.str("已压缩"), "\(gb(sample.usage.compressed)) GB")
-                            panelRow(L10n.str("总内存"), "\(String(format: "%.0f", total)) GB")
-                        }
-                    }
-                    blockHeader(L10n.str("历史"))
-                    CurveCanvas(
-                        series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, MemoryUsage.gigabytes($0.usedBytes)) }],
-                        colors: [Theme.accent],
-                        fillFirst: true,
-                        domain: 0...max(total, 1)
-                    )
-                } else {
-                    Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
-                }
-            }
-        }
-    }
-}
-
-struct NetPanel: View {
-    @ObservedObject private var themeMgr = ThemeManager.shared
-    @ObservedObject var store: NetStore
-    @AppStorage("popover.curveWindow") private var curveWindow = 60
-    var body: some View {
-        PanelBlock {
-            blockHeader(L10n.str("网络"), kebab: true)
-            if let rate = store.sample {
-                // 稿 `.two`：上行 / 下行两列大数字 + 图例；颜色按各自方向的网速阈值判档
-                let upColor = netTint(rate, up: true), downColor = netTint(rate, up: false)
-                HStack(alignment: .top, spacing: 0) {
-                    rateColumn(networkRate(rate.upBytesPerSecond), upColor, L10n.str("上行 ↑"), valueColor: upColor)
-                    rateColumn(networkRate(rate.downBytesPerSecond), downColor, L10n.str("下行 ↓"), valueColor: downColor)
-                }
-                CurveCanvas(
-                    series: [
-                        store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.up) },
-                        store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.down) },
-                    ],
-                    colors: [upColor, downColor]
-                )
-            } else {
-                Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
-            }
-        }
-    }
-}
-
-// 两列速率图例：色点，或与曲线同线型的短线（实线 / 虚线）
-enum RateLegend { case dot, solid, dashed }
-
-// 两列速率（稿 `.two`，网络 / 磁盘共用）：22 细体数字居中 + 色点标签；valueColor 缺省为正文色。
-func rateColumn(_ value: String, _ color: Color, _ label: String, valueColor: Color? = nil, legend: RateLegend = .dot) -> some View {
-    VStack(spacing: 2) {
-        Text(value)
-            .font(.system(size: PanelMetrics.rateNumberFontSize, weight: .light).monospacedDigit())
-            .foregroundStyle(valueColor ?? Theme.text)
-            .lineLimit(1)
-            // 半宽卡（单列条目）里两列速率各约 80pt：22px 数字需缩到一半才放得下
-            .minimumScaleFactor(0.5)
-        HStack(spacing: 5) {
-            if legend == .dot {
-                Circle().fill(color).frame(width: 8, height: 8)
-            } else {
-                Path { $0.move(to: CGPoint(x: 0, y: 1)); $0.addLine(to: CGPoint(x: 12, y: 1)) }
-                    .stroke(color, style: StrokeStyle(lineWidth: 1.5, dash: legend == .dashed ? [3, 2] : []))
-                    .frame(width: 12, height: 2)
-            }
-            Text(label)
-                .font(.system(size: PanelMetrics.headerFontSize))
-                .foregroundStyle(Theme.secondary)
-        }
-    }
-    .frame(maxWidth: .infinity)
-    .padding(.vertical, 6)
-    .background(Theme.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 7))
-    .padding(.horizontal, 2)
-}
-
-struct LoadPanel: View {
-    @ObservedObject private var themeMgr = ThemeManager.shared
-    @ObservedObject var store: LoadStore
-    @AppStorage("popover.curveWindow") private var curveWindow = 60
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
-            PanelBlock {
-                blockHeader(L10n.str("负载"), kebab: true) {
-                    if let sample = store.sample {
-                        bigNumber(String(format: "%.2f", sample.averages.load1), usageTint(sample.usagePercent))
-                    }
-                }
-                if let sample = store.sample {
-                    let tint = usageTint(sample.usagePercent)
-                    HStack(spacing: 4) {
-                        rateColumn(String(format: "%.2f", sample.averages.load1), tint, L10n.str("1 分钟"))
-                        rateColumn(String(format: "%.2f", sample.averages.load5), tint, L10n.str("5 分钟"))
-                        rateColumn(String(format: "%.2f", sample.averages.load15), tint, L10n.str("15 分钟"))
-                    }
-                    panelRow(L10n.str("%1$lld 核 · 比例", sample.cores), "\(Int(sample.usagePercent.rounded()))%", valueColor: tint)
-                    CurveCanvas(
-                        series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.load1) }],
-                        colors: [Theme.accent],
-                        fillFirst: true
-                    )
-                } else {
-                    Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
-                }
-            }
-        }
-    }
-}
-
-struct DiskPanel: View {
-    @ObservedObject private var themeMgr = ThemeManager.shared
-    @ObservedObject var store: DiskStore
-    @AppStorage("popover.curveWindow") private var curveWindow = 60
-    // 写入主色、读取亮度派生变体（无主色时：One Dark 绿/蓝）
-    private var writeColor: Color { Theme.write }
-    private var readColor: Color { Theme.accent }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
-            PanelBlock {
-                blockHeader(L10n.str("磁盘"), kebab: true) {
-                    if let capacity = store.capacity {
-                        bigNumber("\(gb(capacity.usedBytes)) GB", usageTint(capacity.usagePercent))
-                    }
-                }
-                if let capacity = store.capacity {
-                    let percent = capacity.usagePercent
-                    usageBar(percent)
-                    Text(L10n.str("已用 %1$@%% · 可用 %2$@ GB / 总 %3$@ GB",
-                                  String(format: "%.0f", percent), gb(capacity.availableBytes),
-                                  String(format: "%.0f", MemoryUsage.gigabytes(capacity.totalBytes))))
-                        .font(.system(size: PanelMetrics.headerFontSize))
-                        .foregroundStyle(Theme.secondary)
-                } else {
-                    Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
-                }
-            }
-            if store.capacity != nil, let rate = store.rate {
-                PanelBlock {
-                    // 十进制 MB/s
-                    HStack(alignment: .top, spacing: 0) {
-                        rateColumn(String(format: "%.1f MB/s", rate.readBytesPerSecond / 1_000_000), readColor, L10n.str("读取"))
-                        rateColumn(String(format: "%.1f MB/s", rate.writeBytesPerSecond / 1_000_000), writeColor, L10n.str("写入"))
-                    }
-                    if !store.history.isEmpty {
-                        CurveCanvas(
-                            series: [
-                                store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.write) },
-                                store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.read) },
-                            ],
-                            colors: [writeColor, readColor]
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-}
-
-struct GPUPanel: View {
-    @ObservedObject private var themeMgr = ThemeManager.shared
-    @ObservedObject var store: GPUStore
-    @AppStorage("popover.curveWindow") private var curveWindow = 60
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: PanelMetrics.blockSpacing) {
-            PanelBlock {
-                blockHeader(L10n.str("GPU"), kebab: true) {
-                    if let utilization = store.metrics?.utilizationPercent {
-                        bigNumber("\(Int(utilization.rounded()))%", usageTint(utilization))
-                    }
-                }
-                if store.metrics?.utilizationPercent != nil {
-                    CurveCanvas(
-                        series: [store.series(window: TimeInterval(curveWindow)).map { ($0.date, $0.utilization) }],
-                        colors: [Theme.accent],
-                        fillFirst: true,
-                        domain: 0...100
-                    )
-                } else {
-                    Text(L10n.str("采样中…")).foregroundStyle(Theme.secondary)
-                }
-            }
-            if let memory = store.metrics?.memoryBytes {
-                PanelBlock {
-                    panelRow(L10n.str("显存估算"), String(format: "%.2f GB", MemoryUsage.gigabytes(memory)))
-                    Text(L10n.str("Apple Silicon GPU 占用系统内存近似值"))
-                        .font(.system(size: PanelMetrics.headerFontSize))
-                        .foregroundStyle(Theme.secondary)
-                }
-            }
+extension AppSettings.Module {
+    // R62 D2：下拉块头「字形 + 名称」用的 SF Symbol，同 Metric.symbol 的取法
+    var symbol: String {
+        switch self {
+        case .cpu: return "cpu"
+        case .ram: return "memorychip"
+        case .gpu: return "square.stack.3d.up"
+        case .disk: return "internaldrive"
+        case .net: return "network"
+        case .load: return "chart.bar"
+        case .probe: return "dot.radiowaves.left.and.right"
+        case .clock: return "clock"
         }
     }
 }

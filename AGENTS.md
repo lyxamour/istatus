@@ -14,6 +14,10 @@ The five canonical triage roles; label strings in `docs/agents/triage-labels.md`
 
 Before changing host state to make a test pass, writing tests that use `UserDefaults` suites, running UI tests, measuring unit-test coverage, verifying status-item popover behavior, trusting gitnexus results, judging a failed CI run, or editing `.github/workflows/`, read `.claude/rules/host-and-ci-gotchas.md`.
 
+### Localization
+
+Before adding or moving localized strings, editing `L10n.swift` or `IstatusCore` resources, writing tests that assert translated or Chinese text, or formatting localized strings with `%@`/`%lld` placeholders, read `.claude/rules/l10n-gotchas.md`.
+
 ### Domain docs
 
 Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.

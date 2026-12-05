@@ -67,6 +67,50 @@ public struct CombinedCard: Equatable {
     }
 }
 
+/// 下拉窗口生命周期的纯决策（悬浮 3 秒自动弹、激活竞态、点子卡片不收）：
+/// NSPopover / Timer / 窗口摆放等 AppKit 交互留在 App（AppDelegate 只转发回调），这里只回答「该不该弹、该不该收」。
+public enum DropdownLifecycle {
+    /// 悬浮自动弹的计时窗口（秒）。
+    public static let hoverInterval: TimeInterval = 3
+    /// 别的 App 被激活时监听关闭弹窗比本次 toggle 早约 65ms（UI 测试实测）：此窗口内同项再点视为「收起」，不再打开。
+    public static let activationRaceWindow: TimeInterval = 0.3
+
+    /// 悬停到某项：该项已弹（下拉正开在同名项上）不重复弹 / 不重复计时。
+    public static func shouldPresent(item: String, openItem: String?, isShown: Bool) -> Bool {
+        !(isShown && openItem == item)
+    }
+
+    /// 退出一项：只有退出的项与计时中的项一致才作废计时。
+    public static func shouldCancelHover(exitItem: String, hoverItem: String?) -> Bool {
+        exitItem == hoverItem
+    }
+
+    /// 点状态项的判定（toggleCombined）。
+    public enum ToggleAction: Equatable {
+        /// 激活竞态：弹窗刚被失焦监听关掉，这次点击就是「收起」，不再打开（否则先关后开）
+        case ignore
+        /// 同项再点 = 收起
+        case close
+        /// 点另一个菜单栏项 = 立即关掉旧的、在新项下打开
+        case closeAndOpen
+        /// 未开 = 打开
+        case open
+    }
+
+    /// `now` 注入以便单测竞态窗口边界；`activationClosedAt` 无记录时调用方传 Date.distantPast。
+    public static func toggleAction(item: String, openItem: String?, isShown: Bool,
+                                    activationClosedAt: Date, now: Date) -> ToggleAction {
+        if !isShown, openItem == item, now.timeIntervalSince(activationClosedAt) < activationRaceWindow { return .ignore }
+        if isShown { return openItem == item ? .close : .closeAndOpen }
+        return .open
+    }
+
+    /// popoverShouldClose：子卡片可见且点击落在子卡片窗口里不收（点子卡片不算点到弹窗外）。
+    public static func shouldClose(flyoutVisible: Bool, clickInFlyout: Bool) -> Bool {
+        !(flyoutVisible && clickInFlyout)
+    }
+}
+
 extension DropdownEntry {
     public var isHalfWidth: Bool { columns.map { $0 == 1 } ?? section.isHalfWidth }
 }

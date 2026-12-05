@@ -198,6 +198,68 @@ extension Metric {
         case .clockTime: return "clock"
         }
     }
+
+    /// 预览条示例读数（设置页不接实时数据）。
+    public var sampleValue: String {
+        switch self {
+        case .cpuUsage: return "23%"
+        case .gpuUsage: return "8%"
+        case .memUsage: return "61%"
+        case .memPressure: return L10n.str("正常")
+        case .diskUsage: return "48%"
+        case .diskIO: return "1.2M"
+        case .netDown: return "↓2.4M"
+        case .netUp: return "↑120K"
+        case .netBoth: return "↓2.4M ↑120K"
+        case .loadOne: return "2.15"
+        case .probeRTT: return "18ms"
+        case .clockTime: return "12:00"
+        }
+    }
+
+    /// 示例读数的用量（0…100；拨测为毫秒），只用于预览判档（同原型 METRICS.val）。
+    public var sampleUsage: Int {
+        switch self {
+        case .cpuUsage: return 23
+        case .gpuUsage: return 8
+        case .memUsage: return 61
+        case .memPressure: return 30
+        case .diskUsage: return 48
+        case .diskIO: return 20
+        case .netDown, .netBoth: return 40
+        case .netUp: return 10
+        case .loadOne: return 45
+        case .probeRTT: return 18
+        case .clockTime: return 0
+        }
+    }
+
+    /// 示例读数分段：上下行拆成下行 / 上行两段，供 MenuBarRender.model 分行；
+    /// 各段带负载档，判档用与运行时读数同一套阈值函数（预览配色 = 菜单栏配色）。
+    public func sampleParts(_ t: LevelThresholds) -> [TraySnapshot.TextPart] {
+        let down = TraySnapshot.TextPart("↓2.4M", role: .down, level: t.download(2_400_000))
+        let up = TraySnapshot.TextPart("↑120K", role: .up, level: t.upload(120_000))
+        switch self {
+        case .netDown: return [down]
+        case .netUp: return [up]
+        case .netBoth: return [down, TraySnapshot.TextPart(" "), up]
+        case .memPressure: return [TraySnapshot.TextPart(sampleValue, level: .memoryPressure(1))]
+        case .diskIO, .clockTime: return [TraySnapshot.TextPart(sampleValue)]
+        case .probeRTT: return [TraySnapshot.TextPart(sampleValue, level: t.probe(statusCode: 1, latencyMs: Double(sampleUsage)))]
+        case .cpuUsage, .gpuUsage, .memUsage, .diskUsage, .loadOne:
+            return [TraySnapshot.TextPart(sampleValue, level: t.usage(Double(sampleUsage)))]
+        }
+    }
+
+    /// 预览条示例读数（含序列、占比、拨测状态），经 MenuBarRender.model 得到与菜单栏同构的快照。
+    public func sampleReading(_ t: LevelThresholds) -> MetricReading {
+        let wave: [Double] = [0.3, 0.55, 0.4, 0.7, 0.2, 0.5, 0.65, 0.45, 0.8, 0.35, 0.6, 0.4, 0.5]
+        let scale = Double(sampleUsage)
+        return MetricReading(parts: sampleParts(t), fraction: Double(sampleUsage) / 100,
+                             series: hasHistory ? wave.map { $0 * scale } : [],
+                             downSeries: self == .netBoth ? wave.reversed().map { $0 * scale } : nil,
+                             probeStatus: self == .probeRTT ? 1 : nil)
+    }
 }
 
 /// 一个指标的当前读数（UI 层从 Store 取数后格式化）：下行文字、柱占比（0…1）、曲线（双序列指标另带 downSeries）、拨测状态。

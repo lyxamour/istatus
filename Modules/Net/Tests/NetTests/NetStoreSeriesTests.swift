@@ -60,3 +60,30 @@ final class NetStoreSeriesTests: XCTestCase {
         XCTAssertFalse(reader.interfaceRates.keys.contains("lo0"))
     }
 }
+
+/// stackedSeries：窗口裁剪、selected 过滤、名字排序、up/down 拆列（下拉堆积柱数据）。
+final class NetStoreStackedSeriesTests: XCTestCase {
+    func testStackedSeriesFiltersSortsAndSplitsColumns() {
+        let store = NetStore()
+        let base = Date().timeIntervalSinceReferenceDate // stackedSeries 按真实墙钟裁窗，锚点取当前时刻
+        let old = Date(timeIntervalSinceReferenceDate: base - 301) // 窗口外，应被裁掉
+        store.record(up: 9, down: 9, at: old, interface: "en0")
+        store.record(up: 10, down: 20, at: Date(timeIntervalSinceReferenceDate: base), interface: "en1")
+        store.record(up: 1, down: 2, at: Date(timeIntervalSinceReferenceDate: base + 1), interface: "en0")
+        store.record(up: 100, down: 200, at: Date(timeIntervalSinceReferenceDate: base + 1)) // 合计历史不进堆积柱
+
+        let all = store.stackedSeries(window: 60, selected: nil)
+        XCTAssertEqual(all.map(\.name), ["en0", "en1"]) // 名字排序
+        XCTAssertEqual(all[0].up.map(\.1), [1]) // en0：窗口外点裁掉，只剩窗口内
+        XCTAssertEqual(all[0].down.map(\.1), [2])
+        XCTAssertEqual(all[1].up.map(\.1), [10]) // up/down 各自拆列
+        XCTAssertEqual(all[1].down.map(\.1), [20])
+
+        let selected = store.stackedSeries(window: 60, selected: "en1")
+        XCTAssertEqual(selected.map(\.name), ["en1"])
+        XCTAssertEqual(selected[0].up.map(\.1), [10])
+
+        XCTAssertEqual(store.stackedSeries(window: 60, selected: "en9").count, 0) // 没历史的接口为空
+        XCTAssertEqual(store.stackedSeries(window: 60, selected: nil).count, 2)
+    }
+}

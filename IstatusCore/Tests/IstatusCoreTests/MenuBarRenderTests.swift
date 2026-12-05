@@ -344,4 +344,44 @@ final class MenuBarLevelColorTests: XCTestCase {
         let light = AppSettings.ThemeChoice.system.trayPalette(darkAppearance: false)
         XCTAssertEqual([light.yellow, light.green, light.accent, light.foreground], [0x9a6700, 0x1a7f37, 0x4c7ed9, 0x8c8878])
     }
+
+    // MARK: 预览 = 实际（C4：示例读数下沉后，包级断言预览判档与运行时规则、渲染管线一致）
+
+    private let thresholds = LevelThresholds(
+        usageWarning: 50, usageCritical: 80, downWarning: 10_000_000, downCritical: 50_000_000,
+        upWarning: 2_000_000, upCritical: 10_000_000, latencyWarning: 100, latencyCritical: 300
+    )
+
+    // 预览示例读数的档位 = 运行时对同值的判档（同一套阈值函数；改 sampleParts 硬编码档位会在此断）
+    func testSampleReadingLevelsMatchRuntimeRules() {
+        let t = thresholds
+        // 百分比类单段含 %（sampleValue 整串一段）
+        XCTAssertEqual(Metric.cpuUsage.sampleReading(t).parts.map(\.level), [t.usage(23)])
+        XCTAssertEqual(Metric.gpuUsage.sampleReading(t).parts.map(\.level), [t.usage(8)])
+        XCTAssertEqual(Metric.memUsage.sampleReading(t).parts.map(\.level), [t.usage(61)])
+        XCTAssertEqual(Metric.diskUsage.sampleReading(t).parts.map(\.level), [t.usage(48)])
+        XCTAssertEqual(Metric.loadOne.sampleReading(t).parts.map(\.level), [t.usage(45)])
+        XCTAssertEqual(Metric.memPressure.sampleReading(t).parts.map(\.level), [UsageLevel.memoryPressure(1)])
+        XCTAssertEqual(Metric.diskIO.sampleReading(t).parts.map(\.level), [nil])
+        XCTAssertEqual(Metric.clockTime.sampleReading(t).parts.map(\.level), [nil])
+        XCTAssertEqual(Metric.netDown.sampleReading(t).parts.map(\.level), [t.download(2_400_000)])
+        XCTAssertEqual(Metric.netUp.sampleReading(t).parts.map(\.level), [t.upload(120_000)])
+        XCTAssertEqual(Metric.netBoth.sampleReading(t).parts.map(\.level), [t.download(2_400_000), nil, t.upload(120_000)])
+        XCTAssertEqual(Metric.probeRTT.sampleReading(t).parts.map(\.level), [t.probe(statusCode: 1, latencyMs: 18)])
+    }
+
+    // 非 dim、非单位段档位数组（按档排序比较，netBoth 拆行后顺序对调）
+    private func readingLevels(_ parts: [TraySnapshot.TextPart]) -> [UsageLevel] {
+        parts.filter { $0.role != .dim && !$0.isUnit }.compactMap(\.level).sorted()
+    }
+
+    // 同 config 同读数下，MenuBarRender.model 快照的档位与读数一致（预览与托盘 TrayItemView 同走 TrayTint.text）
+    func testModelKeepsReadingLevels() {
+        for metric in Metric.allCases {
+            let reading = metric.sampleReading(thresholds)
+            let model = MenuBarRender.model(for: DisplayBlock(metric: metric), reading: reading)
+            XCTAssertEqual(readingLevels(model.snapshot.top + model.snapshot.bottom),
+                           readingLevels(reading.parts), "\(metric)")
+        }
+    }
 }

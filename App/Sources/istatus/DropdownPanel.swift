@@ -215,15 +215,15 @@ struct CombinedPanel: View {
     private func headline(_ module: AppSettings.Module, entry: DropdownEntry) -> some View {
         switch module {
         case .cpu:
-            if let total = cpu.sample?.total { bigValue("\(Int(total.rounded()))", "%", usageTint(total).color) }
+            if let total = cpu.sample?.total { bigValue("\(Int(total.rounded()))", "%", usageTint(total)) }
         case .ram:
-            if let sample = ram.sample { bigValue(gb(sample.usage.used), " GB", usageTint(ramPercent(sample)).color) }
+            if let sample = ram.sample { bigValue(gb(sample.usage.used), " GB", usageTint(ramPercent(sample))) }
         case .gpu:
-            if let utilization = gpu.metrics?.utilizationPercent { bigValue("\(Int(utilization.rounded()))", "%", usageTint(utilization).color) }
+            if let utilization = gpu.metrics?.utilizationPercent { bigValue("\(Int(utilization.rounded()))", "%", usageTint(utilization)) }
         case .load:
-            if let sample = load.sample { bigValue(String(format: "%.2f", sample.averages.load1), nil, usageTint(sample.usagePercent).color) }
+            if let sample = load.sample { bigValue(String(format: "%.2f", sample.averages.load1), nil, usageTint(sample.usagePercent)) }
         case .disk:
-            if let capacity = capacity(entry) { bigValue(gb(capacity.usedBytes), " GB", usageTint(capacity.usagePercent).color) }
+            if let capacity = capacity(entry) { bigValue(gb(capacity.usedBytes), " GB", usageTint(capacity.usagePercent)) }
         case .net, .probe, .clock:
             EmptyView() // 拨测分区逐目标列出延迟，不另给汇总
         }
@@ -237,7 +237,7 @@ struct CombinedPanel: View {
         case .cpuOverview:
             if let total = cpu.sample?.total {
                 EntryGraphic(form: entry.form, series: [cpu.series(window: window).map { ($0.date, $0.percent) }], domain: 0...100, percent: total)
-                if entry.form == .text { panelRow(L10n.str("使用率"), "\(Int(total.rounded()))%", valueColor: usageTint(total).color) }
+                if entry.form == .text { panelRow(L10n.str("使用率"), "\(Int(total.rounded()))%", valueColor: usageTint(total)) }
             } else { sampling }
         case .cpuCores:
             if let sample = cpu.sample {
@@ -258,7 +258,7 @@ struct CombinedPanel: View {
         case .gpuOverview:
             if let utilization = gpu.metrics?.utilizationPercent {
                 EntryGraphic(form: entry.form, series: [gpu.series(window: window).map { ($0.date, $0.utilization) }], domain: 0...100, percent: utilization)
-                if entry.form == .text { panelRow(L10n.str("使用率"), "\(Int(utilization.rounded()))%", valueColor: usageTint(utilization).color) }
+                if entry.form == .text { panelRow(L10n.str("使用率"), "\(Int(utilization.rounded()))%", valueColor: usageTint(utilization)) }
                 if let memory = gpu.metrics?.memoryBytes { panelRow(L10n.str("显存估算"), String(format: "%.2f GB", MemoryUsage.gigabytes(memory))) }
             } else { sampling }
         case .loadAverage:
@@ -279,7 +279,7 @@ struct CombinedPanel: View {
                 }
                 if entry.form == .stacked {
                     // 堆积柱：按网卡堆叠，每网卡上下行同色不同深浅，网卡间色相区分
-                    EntryGraphic(form: entry.form, interfaces: stackedInterfaces(window: window, selected: entry.interface), window: window)
+                    EntryGraphic(form: entry.form, interfaces: net.stackedSeries(window: window, selected: entry.interface), window: window)
                 } else {
                     let series = net.series(window: window, interface: entry.interface)
                     EntryGraphic(form: entry.form, series: [series.map { ($0.date, $0.up) }, series.map { ($0.date, $0.down) }], colors: [up, down])
@@ -348,18 +348,6 @@ struct CombinedPanel: View {
                      valueColor: netTint(busiest[i].rate, up: true))
         }
     }
-
-    /// 堆积柱数据：窗口内每网卡的上行 / 下行序列；指定接口只取该接口，汇总条目取全部有历史的接口（名字排序保证颜色稳定）。
-    private func stackedInterfaces(window: TimeInterval, selected: String?)
-        -> [(name: String, up: [(Date, Double)], down: [(Date, Double)])] {
-        let cutoff = Date().addingTimeInterval(-window)
-        let names = selected.map { [$0] } ?? net.interfaceHistory.keys.sorted()
-        return names.compactMap { name in
-            guard let points = net.interfaceHistory[name]?.filter({ $0.date >= cutoff }), !points.isEmpty else { return nil }
-            return (name, points.map { ($0.date, $0.up) }, points.map { ($0.date, $0.down) })
-        }
-    }
-
 
     private func ramPercent(_ sample: RAMSample) -> Double {
         sample.totalBytes > 0 ? Double(sample.usage.used) / Double(sample.totalBytes) * 100 : 0
@@ -657,7 +645,7 @@ struct UsageRing: View {
             ZStack {
                 Circle().stroke(Theme.track, lineWidth: 6)
                 Circle().trim(from: 0, to: clamped / 100)
-                    .stroke(usageTint(percent).color, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .stroke(usageTint(percent), style: StrokeStyle(lineWidth: 6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Text("\(Int(percent.rounded()))%")
                     .font(.system(size: 11, weight: .medium).monospacedDigit())
@@ -674,7 +662,7 @@ func usageBar(_ percent: Double) -> some View {
     GeometryReader { geo in
         ZStack(alignment: .leading) {
             Capsule().fill(Theme.track)
-            Capsule().fill(usageTint(percent).color).frame(width: geo.size.width * min(max(percent, 0), 100) / 100)
+            Capsule().fill(usageTint(percent)).frame(width: geo.size.width * min(max(percent, 0), 100) / 100)
         }
     }
     .frame(height: 8)

@@ -423,4 +423,32 @@ final class MenuBarConfigTests: XCTestCase {
         settings.menuBarConfig = MenuBarConfig(items: [])
         XCTAssertEqual(AppSettings(defaults: settings.defaults).menuBarConfig.items, [])
     }
+
+    // MARK: ReorderCancel（C6 下沉：拖拽取消状态机，时间与按下状态注入）
+
+    // 松手未 drop：记下本次拖动，宽限 0.3s 内不取消，满 0.3s 取消（View 据此回原序）
+    func testReleaseWithoutDropCancelsAfterGrace() {
+        var cancel = ReorderCancel()
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        cancel.poll(pressed: true, drag: 1, at: start) // 仍按下：不记
+        XCTAssertNil(cancel.armedDrag)
+        cancel.poll(pressed: false, drag: 1, at: start.addingTimeInterval(1)) // 松手：记下待取消
+        XCTAssertEqual(cancel.armedDrag, 1)
+        XCTAssertFalse(cancel.shouldCancel(activeDrag: 1, at: start.addingTimeInterval(1.299)))
+        XCTAssertTrue(cancel.shouldCancel(activeDrag: 1, at: start.addingTimeInterval(1.3)))
+    }
+
+    // 其间又开始的新拖动不受上一次的待取消影响：序号不同不命中，重新轮询按新序号记
+    func testNewDragDuringGraceIsUnaffected() {
+        var cancel = ReorderCancel()
+        let start = Date(timeIntervalSinceReferenceDate: 0)
+        cancel.poll(pressed: false, drag: 1, at: start)
+        XCTAssertFalse(cancel.shouldCancel(activeDrag: 2, at: start.addingTimeInterval(1)))
+        cancel.poll(pressed: true, drag: 2, at: start.addingTimeInterval(0.05))
+        cancel.poll(pressed: false, drag: 2, at: start.addingTimeInterval(0.1))
+        XCTAssertTrue(cancel.shouldCancel(activeDrag: 2, at: start.addingTimeInterval(0.4)))
+        XCTAssertFalse(cancel.shouldCancel(activeDrag: 1, at: start.addingTimeInterval(0.4)))
+        cancel.disarm()
+        XCTAssertFalse(cancel.shouldCancel(activeDrag: 2, at: start.addingTimeInterval(0.5)))
+    }
 }

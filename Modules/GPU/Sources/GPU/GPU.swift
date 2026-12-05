@@ -31,21 +31,34 @@ public enum GPUReader {
 public final class GPUStore: ObservableObject {
     @Published public private(set) var metrics: GPUMetrics?
     @Published public private(set) var history: [(date: Date, utilization: Double)] = []
+    private var ring = HistoryRing<Double>()
 
     public init() {}
 
     public func update() {
         guard let primary = GPUMetrics.primary((try? GPUReader.deviceMetrics()) ?? []) else { return }
-        metrics = primary
-        guard let utilization = primary.utilizationPercent else { return }
-        let now = Date()
-        history.append((now, utilization))
-        history.removeAll { now.timeIntervalSince($0.date) > 300 }
+        record(primary, at: Date())
+    }
+
+    /// 追加采样点并裁剪到 300s 窗口（测试注入同走此路）。
+    public func record(_ metrics: GPUMetrics, at date: Date) {
+        self.metrics = metrics
+        guard let utilization = metrics.utilizationPercent else { return }
+        ring.append(utilization, at: date)
+        history = ring.points.map { ($0.date, $0.value) }
     }
 
     /// 曲线数据：60s 视图返回原始点，5m 视图返回 5s 桶均值降采样。
     public func series(window: TimeInterval) -> [(date: Date, utilization: Double)] {
-        CurveSeries.reduce(history.map { ($0.date, $0.utilization) }, window: window)
+        ring.series(window: window) { $0 }
             .map { (date: $0.0, utilization: $0.1) }
+    }
+}
+
+extension GPUStore: BlockReadingProviding {
+    public func blockReading(_ block: DisplayBlock, thresholds: LevelThresholds) -> MetricReading? {
+        guard block.metric == .gpuUsage, let utilization = metrics?.utilizationPercent else { return nil }
+        let series = Array(ring.series(window: 60) { $0 }.map(\.1).suffix(MenuBarRender.sparkPointCount))
+        return .percent(utilization, series: series, thresholds: thresholds)
     }
 }

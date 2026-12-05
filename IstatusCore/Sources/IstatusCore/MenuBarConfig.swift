@@ -522,6 +522,39 @@ public struct ReorderPreview<Element: Equatable>: Equatable {
     }
 }
 
+/// 拖拽取消判定（SwiftUI 不回调拖动取消：拖到别处松手、Esc）：拖动期间轮询「鼠标是否仍按下」，
+/// 松手后 `graceInterval` 内仍无 drop 则回原序；其间又开始的新拖动（序号不同）不受影响。
+/// 轮询节奏与 Timer 创建留在 View，时间与按下状态由调用方注入。
+public struct ReorderCancel: Equatable {
+    /// 松手后宽限（秒）：期间 performDrop 会先到，超过仍无 drop 才算取消。
+    public static let graceInterval: TimeInterval = 0.3
+
+    /// 已松手待取消的拖动序号；nil = 无待取消。
+    public private(set) var armedDrag: Int?
+    public private(set) var armedAt: Date?
+
+    public init() {}
+
+    /// 轮询 tick：仍按下继续等；松手即记录本次拖动序号待到期取消。
+    public mutating func poll(pressed: Bool, drag: Int, at now: Date) {
+        guard !pressed else { return }
+        armedDrag = drag
+        armedAt = now
+    }
+
+    /// 到期判定：只取消记录的那次拖动（进行中的序号一致且已满宽限）。
+    public func shouldCancel(activeDrag: Int, at now: Date) -> Bool {
+        guard armedDrag == activeDrag, let armedAt else { return false }
+        return now.timeIntervalSince(armedAt) >= Self.graceInterval
+    }
+
+    /// 提交或取消后复位。
+    public mutating func disarm() {
+        armedDrag = nil
+        armedAt = nil
+    }
+}
+
 extension DisplayBlock {
     /// 字号范围：两行（文案 fontSize−2 + 读数 fontSize + 1px 间距）须放进 24px 菜单栏，上限 12；一行上限 14。
     public static func fontSizeRange(_ lines: BlockLines) -> ClosedRange<Int> {

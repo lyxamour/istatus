@@ -31,6 +31,43 @@ final class MenuBarConfigModel: ObservableObject {
         let fresh = settings.menuBarConfig
         if fresh != config { config = fresh }
     }
+
+    // MARK: 拨测目标注入（C3 收口：probe 指标的默认目标注入规则只在这几个入口，UI 调用点不再各自复制条件表达式）
+
+    /// probe 指标补默认目标，其余指标不注入。默认目标本体在 Probe 模块（ProbeDefaults），核心不制造默认。
+    private static func probeDefault(for metric: Metric) -> ProbeTarget? {
+        metric.module == .probe ? ProbeTarget.defaultTarget() : nil
+    }
+
+    /// 新建菜单栏项：probe 指标补默认目标。
+    @discardableResult func addItem(metric: Metric) -> UUID? {
+        var id: UUID?
+        edit { id = $0.addItem(metric: metric, probe: Self.probeDefault(for: metric)) }
+        return id
+    }
+
+    /// 添加展示块：probe 指标补默认目标。
+    func addBlock(metric: Metric, to itemID: UUID) {
+        edit { $0.addBlock(metric: metric, to: itemID, probe: Self.probeDefault(for: metric)) }
+    }
+
+    /// 添加下拉条目：拨测目标列表条目补默认目标。
+    @discardableResult func addEntry(_ section: DropdownSection, to itemID: UUID) -> UUID? {
+        var id: UUID?
+        edit { id = $0.addEntry(section, to: itemID, probeTargets: section == .probeList ? [ProbeTarget.defaultTarget()] : nil) }
+        return id
+    }
+
+    /// 展示块编辑提交：指标换到拨测时补默认目标（核心不制造默认，laneC）；已在拨测的块保留原目标；
+    /// 换出拨测由 DisplayBlock.normalized 清目标。
+    func updateBlock(_ block: DisplayBlock, in item: MenuBarItem, _ change: (inout DisplayBlock) -> Void) {
+        edit { config in
+            config.updateBlock(id: block.id, in: item.id) { edited in
+                change(&edited)
+                if edited.metric == .probeRTT, block.metric != .probeRTT { edited.probe = edited.probe ?? ProbeTarget.defaultTarget() }
+            }
+        }
+    }
 }
 
 struct MenuBarPage: View {
@@ -40,6 +77,7 @@ struct MenuBarPage: View {
     @State private var editingBlock: UUID?
     @State private var reorder: Reorder?
     @State private var dragCount = 0
+    @State private var reorderCancel = ReorderCancel()
     @State private var editingEntry: UUID?
     // 预览深浅不再看系统 colorScheme：统一取当前主题深浅（previewDark），固定主题下预览才与实际一致
 
@@ -105,9 +143,7 @@ struct MenuBarPage: View {
                 itemChip(item, index: index)
             }
             MetricMenu(help: L10n.str("添加菜单栏项")) { metric in
-                var id: UUID?
-                model.edit { id = $0.addItem(metric: metric, probe: metric.module == .probe ? ProbeTarget.defaultTarget() : nil) }
-                selectedItem = id
+                selectedItem = model.addItem(metric: metric)
             } label: {
                 Image(systemName: "plus").font(.system(size: 10, weight: .semibold))
             }
@@ -140,7 +176,7 @@ struct MenuBarPage: View {
             }
             MetricMenu(help: L10n.str("添加展示块")) { metric in
                 selectedItem = item.id
-                model.edit { $0.addBlock(metric: metric, to: item.id, probe: metric.module == .probe ? ProbeTarget.defaultTarget() : nil) }
+                model.addBlock(metric: metric, to: item.id)
             } label: {
                 Image(systemName: "plus").font(.system(size: 9, weight: .semibold))
             }
@@ -167,16 +203,6 @@ struct MenuBarPage: View {
 
     /// 预览的深浅 = 当前主题的深浅（固定主题不随系统，预览才与实际菜单栏一致）。
     private var previewDark: Bool { !ThemeManager.shared.palette.isLight }
-
-    /// 展示块编辑提交：指标换到拨测时补默认目标（核心不再制造默认，laneC）；已在拨测的块保留原目标。
-    private func updateBlock(_ block: DisplayBlock, in item: MenuBarItem, _ change: (inout DisplayBlock) -> Void) {
-        model.edit { config in
-            config.updateBlock(id: block.id, in: item.id) { edited in
-                change(&edited)
-                if edited.metric == .probeRTT, block.metric != .probeRTT { edited.probe = edited.probe ?? ProbeTarget.defaultTarget() }
-            }
-        }
-    }
 
     private func blockChip(_ block: DisplayBlock, item: MenuBarItem, itemIndex: Int, blockIndex: Int) -> some View {
         // 取色同菜单栏 TrayItemView：示例读数带负载档，按托盘色板与 TrayTint 规则着色（预览 = 实际）
@@ -246,7 +272,7 @@ struct MenuBarPage: View {
         .onDrop(of: [UTType.text], delegate: ReorderDrop(enter: { hover(item: item.id, block: block.id) }, commit: commitReorder))
         .popover(isPresented: Binding(get: { editing }, set: { if !$0 { editingBlock = nil } }), arrowEdge: .bottom) {
             BlockEditor(block: block, update: { change in
-                updateBlock(block, in: item, change)
+                model.updateBlock(block, in: item, change)
             }, remove: {
                 editingBlock = nil
                 model.edit { $0.removeBlock(id: block.id, from: item.id) }
@@ -283,16 +309,24 @@ struct MenuBarPage: View {
     }
 
     /// SwiftUI 不回调拖动取消（拖到别处松手、Esc）：拖动期间轮询鼠标左键，松开后还没 performDrop 就丢弃预览、回到原序。
+    /// 取消判定在 IstatusCore ReorderCancel（时间 / 按下状态注入，可单测）；这里只留轮询 Timer 与动画。
     private func startReorder(_ start: Reorder) {
         reorder = start
         dragCount += 1
         let drag = dragCount
+        reorderCancel.disarm()
         Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { timer in
-            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            let pressed = NSEvent.pressedMouseButtons & 1 != 0
+            reorderCancel.poll(pressed: pressed, drag: drag, at: Date())
+            guard !pressed else { return }
             timer.invalidate()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + ReorderCancel.graceInterval) {
                 // 只还原本次拖动：其间又开始的新拖动不受影响
-                if dragCount == drag, reorder != nil { withAnimation(.easeOut(duration: 0.15)) { reorder = nil } }
+                if reorderCancel.shouldCancel(activeDrag: drag, at: Date()),
+                   dragCount == drag, reorder != nil {
+                    reorderCancel.disarm()
+                    withAnimation(.easeOut(duration: 0.15)) { reorder = nil }
+                }
             }
         }
     }
@@ -314,7 +348,10 @@ struct MenuBarPage: View {
 
     /// 松手：按预览次序提交一次移动；拖动期间配置被别处改过则放弃。
     private func commitReorder() -> Bool {
-        defer { reorder = nil }
+        defer {
+            reorder = nil
+            reorderCancel.disarm()
+        }
         switch reorder {
         case .items(let preview):
             guard preview.original == config.items.map(\.id), let move = preview.move else { return false }
@@ -356,9 +393,7 @@ struct MenuBarPage: View {
                         Section(group) {
                             ForEach(DropdownSection.allCases.filter { $0.isAddable && $0.addGroup == group }, id: \.self) { section in
                                 Button(section.title) {
-                                    var id: UUID?
-                                    model.edit { id = $0.addEntry(section, to: item.id, probeTargets: section == .probeList ? [ProbeTarget.defaultTarget()] : nil) }
-                                    editingEntry = id
+                                    editingEntry = model.addEntry(section, to: item.id)
                                 }
                             }
                         }
@@ -435,7 +470,7 @@ struct MenuBarPage: View {
                     Spacer(minLength: 8)
                     Text(L10n.str("%1$lld 个展示块", item.blocks.count)).font(Fonts.note).foregroundStyle(Palette.sub)
                     MetricMenu(help: L10n.str("添加展示块")) { metric in
-                        model.edit { $0.addBlock(metric: metric, to: item.id, probe: metric.module == .probe ? ProbeTarget.defaultTarget() : nil) }
+                        model.addBlock(metric: metric, to: item.id)
                     } label: {
                         Label(L10n.str("展示块"), systemImage: "plus")
                     }
@@ -993,57 +1028,8 @@ extension Metric {
     /// 「模块 · 指标」，同原型指标下拉。
     var title: String { "\(module.displayName) · \(name)" }
 
-    /// 预览条示例读数（设置页不接实时数据）。
-    var sampleValue: String {
-        switch self {
-        case .cpuUsage: return "23%"
-        case .gpuUsage: return "8%"
-        case .memUsage: return "61%"
-        case .memPressure: return L10n.str("正常")
-        case .diskUsage: return "48%"
-        case .diskIO: return "1.2M"
-        case .netDown: return "↓2.4M"
-        case .netUp: return "↑120K"
-        case .netBoth: return "↓2.4M ↑120K"
-        case .loadOne: return "2.15"
-        case .probeRTT: return "18ms"
-        case .clockTime: return "12:00"
-        }
-    }
-
-    /// 示例读数分段：上下行拆成下行 / 上行两段（同 MetricReadings），供 MenuBarRender.model 分行；
-    /// 各段带负载档，判档规则同 MetricReadings（预览配色 = 菜单栏配色）。
-    func sampleParts(_ t: LevelThresholds) -> [TraySnapshot.TextPart] {
-        let down = TraySnapshot.TextPart("↓2.4M", role: .down, level: t.download(2_400_000))
-        let up = TraySnapshot.TextPart("↑120K", role: .up, level: t.upload(120_000))
-        switch self {
-        case .netDown: return [down]
-        case .netUp: return [up]
-        case .netBoth: return [down, TraySnapshot.TextPart(" "), up]
-        case .memPressure: return [TraySnapshot.TextPart(sampleValue, level: .memoryPressure(1))]
-        case .diskIO, .clockTime: return [TraySnapshot.TextPart(sampleValue)]
-        case .probeRTT: return [TraySnapshot.TextPart(sampleValue, level: t.probe(statusCode: 1, latencyMs: Double(sampleUsage)))]
-        case .cpuUsage, .gpuUsage, .memUsage, .diskUsage, .loadOne:
-            return [TraySnapshot.TextPart(sampleValue, level: t.usage(Double(sampleUsage)))]
-        }
-    }
-
-    /// 示例读数的用量（0…100；拨测为毫秒），只用于预览判档（同原型 METRICS.val）。
-    var sampleUsage: Int {
-        switch self {
-        case .cpuUsage: return 23
-        case .gpuUsage: return 8
-        case .memUsage: return 61
-        case .memPressure: return 30
-        case .diskUsage: return 48
-        case .diskIO: return 20
-        case .netDown, .netBoth: return 40
-        case .netUp: return 10
-        case .loadOne: return 45
-        case .probeRTT: return 18
-        case .clockTime: return 0
-        }
-    }
+    // 示例读数（sampleValue / sampleUsage / sampleParts / sampleReading）已下沉 IstatusCore：
+    // 预览与菜单栏共用同一「读数 + 阈值 → 档位 / 分段」函数，MenuBarRenderTests 断言两路档位一致。
 }
 
 extension DropdownSection {
@@ -1095,18 +1081,6 @@ extension BlockForm {
         case .ring: return L10n.str("环形")
         case .icon: return L10n.str("图标")
         }
-    }
-}
-
-extension Metric {
-    /// 预览条示例读数（含序列、占比、拨测状态），经 MenuBarRender.model 得到与菜单栏同构的快照。
-    func sampleReading(_ t: LevelThresholds) -> MetricReading {
-        let wave: [Double] = [0.3, 0.55, 0.4, 0.7, 0.2, 0.5, 0.65, 0.45, 0.8, 0.35, 0.6, 0.4, 0.5]
-        let scale = Double(sampleUsage)
-        return MetricReading(parts: sampleParts(t), fraction: Double(sampleUsage) / 100,
-                             series: hasHistory ? wave.map { $0 * scale } : [],
-                             downSeries: self == .netBoth ? wave.reversed().map { $0 * scale } : nil,
-                             probeStatus: self == .probeRTT ? 1 : nil)
     }
 }
 

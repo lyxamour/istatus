@@ -116,6 +116,18 @@ public final class NetStore: ObservableObject {
         let downs = points.series(window: window) { $0.down }
         return ups.indices.map { (date: ups[$0].0, up: ups[$0].1, down: downs[$0].1) }
     }
+
+    /// 堆积柱数据：窗口内每网卡的上行 / 下行序列；指定接口只取该接口，汇总条目取全部有历史的接口（名字排序保证颜色稳定）。
+    public func stackedSeries(window: TimeInterval, selected: String?)
+        -> [(name: String, up: [(Date, Double)], down: [(Date, Double)])] {
+        let cutoff = Date().addingTimeInterval(-window)
+        let names = selected.map { [$0] } ?? interfaceRings.keys.sorted()
+        return names.compactMap { name in
+            let points = (interfaceRings[name] ?? HistoryRing()).points.filter { $0.date >= cutoff }
+            guard !points.isEmpty else { return nil }
+            return (name, points.map { ($0.date, $0.value.up) }, points.map { ($0.date, $0.value.down) })
+        }
+    }
 }
 
 extension NetStore: BlockReadingProviding {

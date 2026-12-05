@@ -50,30 +50,27 @@ enum Shared {
     @MainActor static let keepAwakeStore = KeepAwakeStore()
 }
 
-/// GPU 读数：GPU 模块不在本轮改动范围，读数接线暂时留在 App，待收进 GPUStore（各模块 Store 旁的 blockReading 同款）。
-struct GPUReadings: BlockReadingProviding {
+/// 时间块读数：Clock 在 IstatusCore 没有 Store，适配成提供者并入折叠（时钟设置随块配置，阈值无关）。
+struct ClockReadings: BlockReadingProviding {
     func blockReading(_ block: DisplayBlock, thresholds: LevelThresholds) -> MetricReading? {
-        guard block.metric == .gpuUsage, let utilization = Shared.gpuStore.metrics?.utilizationPercent else { return nil }
-        return .percent(utilization,
-                        series: Array(Shared.gpuStore.series(window: 60).map(\.utilization).suffix(MenuBarRender.sparkPointCount)),
-                        thresholds: thresholds)
+        guard block.metric == .clockTime else { return nil }
+        return (block.clock ?? ClockSettings()).reading(at: Date())
     }
 }
 
 // 读数接线（候选 1）：各模块在 Store 旁实现 BlockReadingProviding，App 只装配提供者并按块取读数。
-// 时间块没有 Store（Clock 在 IstatusCore），在此兜底；非本模块指标各提供者返回 nil，依次询问取第一个非 nil。
+// 非本模块指标各提供者返回 nil，依次询问取第一个非 nil；thresholds 由调用方传入，装配点不读全局设置。
 enum MetricReadings {
     static let providers: [BlockReadingProviding] = [
         Shared.cpuStore, Shared.ramStore, Shared.diskStore, Shared.netStore,
-        Shared.loadStore, Shared.probeStore, GPUReadings(),
+        Shared.loadStore, Shared.probeStore, Shared.gpuStore, ClockReadings(),
     ]
 
-    static func reading(for block: DisplayBlock) -> MetricReading? {
-        let thresholds = AppSettings.shared.levelThresholds
+    static func reading(for block: DisplayBlock, thresholds: LevelThresholds) -> MetricReading? {
         for provider in providers {
             if let reading = provider.blockReading(block, thresholds: thresholds) { return reading }
         }
-        return block.metric == .clockTime ? (block.clock ?? ClockSettings()).reading(at: Date()) : nil
+        return nil
     }
 }
 
@@ -337,8 +334,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         // 菜单栏只按 menubar.config 渲染（#47）：每个菜单栏项一个状态项，展示块按配置顺序排开
         let config = AppSettings.shared.menuBarConfig
         // 读数按块取：拨测块各读自己的目标（#49）；规划（增删改指令）在 IstatusCore 纯逻辑
+        let thresholds = AppSettings.shared.levelThresholds
         let models = MenuBarSyncPlan.blockModels(for: config, clockOnly: clockOnly, previous: lastModels) {
-            MetricReadings.reading(for: $0)
+            MetricReadings.reading(for: $0, thresholds: thresholds)
         }
         if !force, models == lastModels, config == displayedConfig { return }
         lastModels = models
@@ -394,12 +392,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
             return popover
         }()
         // 点状态项的同一刻有别的 App 被激活（UI 测试实测：激活监听关闭比本次 toggle 早约 65ms），弹窗已被上面的激活监听关掉；
-        // 这次点击就是「收起」，不再打开（否则先关后开）
-        if !popover.isShown, combinedItemName == item, Date().timeIntervalSince(activationClosedAt) < 0.3 { return }
-        if popover.isShown {
-            // 同一项再点 = 收起；点另一个菜单栏项 = 立即关掉旧的、在新项下打开
-            if combinedItemName == item { popover.performClose(nil); return }
-            popover.close()
+        // 这次点击就是「收起」，不再打开（否则先关后开）。判定在 IstatusCore DropdownLifecycle（可注入 now 单测）。
+        switch DropdownLifecycle.toggleAction(item: item, openItem: combinedItemName, isShown: popover.isShown,
+                                              activationClosedAt: activationClosedAt, now: Date()) {
+        case .ignore: return
+        case .close: popover.performClose(nil); return
+        case .closeAndOpen: popover.close()
+        case .open: break
         }
         combinedItemName = item
         // 每次打开子卡片收起；先按不滚动排版量自然高度，超出屏幕可见高度才改为分区滚动 + 固定高度
@@ -418,25 +417,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
 
     // 悬浮 3 秒自动弹下拉：moveIn 启计时、moveOut 作废；触发走既有 toggleCombined（不激活 app）
     @objc func mouseEntered(with event: NSEvent) {
-        guard let name = event.trackingArea?.userInfo?[StatusBarPort.hoverItemKey] as? String else { return }
-        guard combinedPopover?.isShown != true || combinedItemName != name else { return } // 该项已弹不重复弹
+        guard let name = event.trackingArea?.userInfo?[StatusBarPort.hoverItemKey] as? String,
+              DropdownLifecycle.shouldPresent(item: name, openItem: combinedItemName, isShown: combinedPopover?.isShown == true) else { return }
         hoverItemName = name
         hoverTimer?.invalidate()
-        hoverTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: false) { [weak self] _ in
+        hoverTimer = Timer.scheduledTimer(withTimeInterval: DropdownLifecycle.hoverInterval, repeats: false) { [weak self] _ in
             self?.showPopoverAfterHover()
         }
     }
 
     @objc func mouseExited(with event: NSEvent) {
         guard let name = event.trackingArea?.userInfo?[StatusBarPort.hoverItemKey] as? String,
-              hoverItemName == name else { return }
+              DropdownLifecycle.shouldCancelHover(exitItem: name, hoverItem: hoverItemName) else { return }
         cancelHover()
     }
 
     private func showPopoverAfterHover() {
         hoverTimer = nil
         guard let name = hoverItemName,
-              combinedPopover?.isShown != true || combinedItemName != name,
+              DropdownLifecycle.shouldPresent(item: name, openItem: combinedItemName, isShown: combinedPopover?.isShown == true),
               let button = port.items[name]?.button, let window = button.window else { return }
         let location = button.convert(window.convertPoint(fromScreen: NSEvent.mouseLocation), from: nil)
         guard button.visibleRect.contains(location) else { cancelHover(); return }
@@ -499,10 +498,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSPopoverDelegate {
         panel.orderOut(nil)
     }
 
-    // 点在子卡片里不算点到弹窗外，合并卡片不随之关闭
+    // 点在子卡片里不算点到弹窗外，合并卡片不随之关闭（判定在 DropdownLifecycle）
     func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        guard let panel = flyoutPanel, panel.isVisible else { return true }
-        return NSApp.currentEvent?.window !== panel
+        guard let panel = flyoutPanel else { return true }
+        return DropdownLifecycle.shouldClose(flyoutVisible: panel.isVisible, clickInFlyout: NSApp.currentEvent?.window === panel)
     }
 
     // 菜单栏 App 常不在前台（NSApp.activate 在 macOS 14+ 为协作式激活，可能被拒），transient 收不到其它 App 的
@@ -826,11 +825,7 @@ struct ProbePanel: View {
     }
 }
 
-// E/P 通过条形图下标标签区分（P/E），条形颜色统一走 usagePalette 比例着色。
-
-extension UsagePalette {
-    var color: Color { Color(red: red, green: green, blue: blue) }
-}
+// E/P 通过条形图下标标签区分（P/E），条形颜色统一走 usageTint 比例着色。
 
 // App 层主题色：跟随设置页主题（IstatusCore.ThemePalette），默认 One Dark 不变；
 // ObservableObject 订阅默认库变化与系统外观变化，主题或深浅切换即时换面板色。
@@ -864,14 +859,12 @@ final class ThemeManager: ObservableObject {
     }
 }
 
-// 比例着色：阈值设置页可配（默认 50/80 与现行为一致）；三档颜色跟当前主题色板。
-func usageTint(_ percent: Double) -> UsagePalette {
-    usagePalette(
-        percent,
-        medium: Double(AppSettings.shared.warningThreshold),
-        high: Double(AppSettings.shared.criticalThreshold),
-        palette: ThemeManager.shared.palette
-    )
+// 比例着色：档位判定在 IstatusCore（UsageLevel.percent，同菜单栏 TrayTint 规则）；
+// 阈值设置页可配（默认 50/80 与现行为一致），三档颜色跟当前主题色板（并档位入口 levelTint）。
+func usageTint(_ percent: Double) -> Color {
+    levelTint(UsageLevel.percent(percent,
+                                 warning: Double(AppSettings.shared.warningThreshold),
+                                 critical: Double(AppSettings.shared.criticalThreshold)))
 }
 
 // 负载档着色（规则同菜单栏 TrayTint，面板不用块色）：低绿、中黄、高红取当前主题色板；无档为主题灰。
@@ -971,7 +964,7 @@ struct CPUPanel: View {
             PanelBlock {
                 blockHeader("CPU", kebab: true) {
                     if let sample = store.sample {
-                        bigNumber("\(Int(sample.total.rounded()))%", usageTint(sample.total).color)
+                        bigNumber("\(Int(sample.total.rounded()))%", usageTint(sample.total))
                     }
                 }
                 if store.sample != nil {
@@ -1003,7 +996,7 @@ func coreBars(_ sample: CPUSample) -> some View {
                 ZStack(alignment: .bottom) {
                     Capsule().fill(Theme.track)
                     Capsule()
-                        .fill(usageTint(core.percent).color)
+                        .fill(usageTint(core.percent))
                         .frame(height: max(2, 30 * core.percent / 100))
                 }
                 .frame(height: 30)
@@ -1024,7 +1017,7 @@ func coreNumbers(_ sample: CPUSample) -> some View {
         ForEach(Array(sample.cores.enumerated()), id: \.offset) { index, core in
             HStack(spacing: 3) {
                 Text(coreLabel(index, core.kind)).foregroundStyle(Theme.secondary)
-                Text("\(Int(core.percent.rounded()))%").foregroundStyle(usageTint(core.percent).color)
+                Text("\(Int(core.percent.rounded()))%").foregroundStyle(usageTint(core.percent))
             }
             .font(.system(size: PanelMetrics.headerFontSize).monospacedDigit())
         }
@@ -1049,7 +1042,7 @@ struct RAMPanel: View {
             PanelBlock {
                 blockHeader(L10n.str("内存"), kebab: true) {
                     if let sample = store.sample {
-                        bigNumber("\(gb(sample.usage.used)) GB", usageTint(ratio(sample)).color)
+                        bigNumber("\(gb(sample.usage.used)) GB", usageTint(ratio(sample)))
                     }
                 }
                 if let sample = store.sample {
@@ -1152,11 +1145,11 @@ struct LoadPanel: View {
             PanelBlock {
                 blockHeader(L10n.str("负载"), kebab: true) {
                     if let sample = store.sample {
-                        bigNumber(String(format: "%.2f", sample.averages.load1), usageTint(sample.usagePercent).color)
+                        bigNumber(String(format: "%.2f", sample.averages.load1), usageTint(sample.usagePercent))
                     }
                 }
                 if let sample = store.sample {
-                    let tint = usageTint(sample.usagePercent).color
+                    let tint = usageTint(sample.usagePercent)
                     HStack(spacing: 4) {
                         rateColumn(String(format: "%.2f", sample.averages.load1), tint, L10n.str("1 分钟"))
                         rateColumn(String(format: "%.2f", sample.averages.load5), tint, L10n.str("5 分钟"))
@@ -1189,7 +1182,7 @@ struct DiskPanel: View {
             PanelBlock {
                 blockHeader(L10n.str("磁盘"), kebab: true) {
                     if let capacity = store.capacity {
-                        bigNumber("\(gb(capacity.usedBytes)) GB", usageTint(capacity.usagePercent).color)
+                        bigNumber("\(gb(capacity.usedBytes)) GB", usageTint(capacity.usagePercent))
                     }
                 }
                 if let capacity = store.capacity {
@@ -1237,7 +1230,7 @@ struct GPUPanel: View {
             PanelBlock {
                 blockHeader(L10n.str("GPU"), kebab: true) {
                     if let utilization = store.metrics?.utilizationPercent {
-                        bigNumber("\(Int(utilization.rounded()))%", usageTint(utilization).color)
+                        bigNumber("\(Int(utilization.rounded()))%", usageTint(utilization))
                     }
                 }
                 if store.metrics?.utilizationPercent != nil {

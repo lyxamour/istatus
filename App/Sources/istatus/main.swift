@@ -1134,14 +1134,16 @@ struct ClockEntryRow: View {
     var body: some View {
         TimelineView(.periodic(from: .clockEpoch, by: 1)) { context in
             HStack {
-                if !entry.label.isEmpty {
-                    Text(entry.label)
+                // nil 文案 = 跟随默认（旗帜 + 国名 / 城市名，随语言实时变化）；空串 = 不显示
+                let label = entry.label ?? (entry.clock?.autoLabel() ?? "")
+                if !label.isEmpty {
+                    Text(label)
                         .font(.system(size: PanelMetrics.rowFontSize))
                         .foregroundStyle(Theme.secondary)
                         .lineLimit(1)
                         .truncationMode(.tail)
-                        .help(entry.label)
-                        .accessibilityLabel(entry.label)
+                        .help(label)
+                        .accessibilityLabel(label)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 } else {
                     Spacer(minLength: 0)

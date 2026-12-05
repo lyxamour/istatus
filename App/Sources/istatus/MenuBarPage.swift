@@ -515,7 +515,11 @@ struct BlockEditor: View {
                 }
                 GridRow {
                     rowLabel(L10n.str("文案"))
-                    TextField(L10n.str("文案"), text: binding(\.label)).textFieldStyle(.roundedBorder).labelsHidden()
+                    // nil 文案 = 跟随指标默认（随语言实时变化）；清空或改回默认即恢复跟随
+                    TextField(L10n.str("文案"), text: Binding(
+                        get: { binding(\.label).wrappedValue ?? binding(\.metric).wrappedValue.defaultLabel },
+                        set: { v in binding(\.label).wrappedValue = v.isEmpty || v == binding(\.metric).wrappedValue.defaultLabel ? nil : v }
+                    )).textFieldStyle(.roundedBorder).labelsHidden()
                         .accessibilityIdentifier("menubar.block.label")
                 }
                 GridRow {
@@ -716,7 +720,7 @@ struct ClockRows: View {
             SearchList(query: $countryQuery, prompt: L10n.str("搜索国家"), id: "\(idPrefix).country",
                        options: [nil] + ClockSettings.countries.filter { ClockSettings.matches(country: $0, query: countryQuery) },
                        selected: clock.country,
-                       title: { $0.map(ClockSettings.countryLabel) ?? L10n.str("不选国家") }) { code in update { $0.select(country: code) } }
+                       title: { $0.map { ClockSettings.countryLabel($0) } ?? L10n.str("不选国家") }) { code in update { $0.select(country: code) } }
         }
         GridRow {
             rowLabel(L10n.str("时区"))
@@ -868,8 +872,11 @@ struct EntryEditor: View {
                 if let clock = entry.clock {
                     GridRow {
                         rowLabel(L10n.str("文案"))
-                        TextField(L10n.str("文案"), text: Binding(get: { entry.label }, set: { v in update { $0.label = v } }))
-                            .textFieldStyle(.roundedBorder).labelsHidden()
+                        // nil 文案 = 跟随默认（旗帜 + 国名 / 城市名，随语言实时变化）；清空或改回默认即恢复跟随
+                        TextField(L10n.str("文案"), text: Binding(
+                            get: { entry.label ?? clock.autoLabel() },
+                            set: { v in update { $0.label = v.isEmpty || v == clock.autoLabel() ? nil : v } }
+                        )).textFieldStyle(.roundedBorder).labelsHidden()
                             .accessibilityIdentifier("menubar.entry.clock.label")
                     }
                     ClockRows(clock: clock, idPrefix: "menubar.entry.clock") { change in

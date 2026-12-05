@@ -54,18 +54,15 @@ public struct ClockSettings: Codable, Equatable {
         MetricReading(parts: [TraySnapshot.TextPart(text(at: date))])
     }
 
-    /// 自动文案：选了国家 = 旗帜 + 国名；否则所选时区的城市名；本地时区为空。
-    public var autoLabel: String {
-        if let country { return ClockSettings.countryLabel(country) }
+    /// 自动文案：选了国家 = 旗帜 + 国名；否则所选时区的城市名；本地时区为空。随当前语言实时变化。
+    public func autoLabel(locale override: Locale? = nil) -> String {
+        if let country { return ClockSettings.countryLabel(country, locale: override) }
         guard let timeZone else { return "" }
-        return ClockSettings.cityName(timeZone)
+        return ClockSettings.cityName(timeZone, locale: override)
     }
 
-    /// 改时区 / 国家后的文案：旧文案仍是旧自动文案（用户没改过）就换成新自动文案，否则保留用户文案。
-    public static func syncedLabel(_ label: String, old: ClockSettings?, new: ClockSettings?) -> String {
-        guard let new, old != new, label == (old?.autoLabel ?? "") else { return label }
-        return new.autoLabel
-    }
+    /// 简体中文下的自动文案：旧配置把自动文案写实了，迁移时按它识别「没改过」的文案。
+    public var zhAutoLabel: String { autoLabel(locale: Locale(identifier: "zh_Hans")) }
 
     // MARK: 目录
 
@@ -75,19 +72,21 @@ public struct ClockSettings: Codable, Equatable {
         }))
     }
 
-    public static func countryName(_ country: String) -> String {
-        Locale(identifier: L10n.language.localeIdentifier).localizedString(forRegionCode: country) ?? country
+    public static func countryName(_ country: String, locale override: Locale? = nil) -> String {
+        (override ?? Locale(identifier: L10n.language.localeIdentifier)).localizedString(forRegionCode: country) ?? country
     }
 
-    public static func countryLabel(_ country: String) -> String { "\(flag(country)) \(countryName(country))" }
+    public static func countryLabel(_ country: String, locale override: Locale? = nil) -> String {
+        "\(flag(country)) \(countryName(country, locale: override))"
+    }
 
     /// 时区的城市名（ICU 代表城市 VVV）；Etc/UTC 等没有城市的时区用标识末段。
     /// 「未知地点」是 ICU zh locale 对无城市时区的输出（comparison token，非展示文本）。
-    public static func cityName(_ identifier: String) -> String {
+    public static func cityName(_ identifier: String, locale override: Locale? = nil) -> String {
         let fallback = (identifier.split(separator: "/").last.map(String.init) ?? identifier).replacingOccurrences(of: "_", with: " ")
         guard let zone = TimeZone(identifier: identifier) else { return fallback }
         let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: L10n.language.localeIdentifier)
+        formatter.locale = override ?? Locale(identifier: L10n.language.localeIdentifier)
         formatter.timeZone = zone
         formatter.dateFormat = "VVV"
         let city = formatter.string(from: Date())

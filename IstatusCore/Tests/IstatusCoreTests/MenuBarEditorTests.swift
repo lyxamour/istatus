@@ -65,7 +65,7 @@ final class MenuBarEditorTests: XCTestCase {
         let cpu = config.items[0].blocks[0].id
         let mem = config.items[0].blocks[1].id
         config.updateBlock(id: cpu, in: item) { $0.metric = .gpuUsage }
-        XCTAssertEqual(config.items[0].blocks[0].label, "GPU")
+        XCTAssertNil(config.items[0].blocks[0].label) // nil = 跟随指标默认，换指标自动跟着变
         config.updateBlock(id: mem, in: item) { $0.label = "我的" }
         config.updateBlock(id: mem, in: item) { $0.metric = .memPressure }
         XCTAssertEqual(config.items[0].blocks[1].label, "我的")

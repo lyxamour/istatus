@@ -79,6 +79,7 @@ public enum L10n {
     private static let lock = NSLock()
     private static var _language: AppLanguage = AppLanguage.system.effective
     private static var _table: [String: String] = [:]
+    private static var _translations: [String: Set<String>] = [:]
 
     /// 当前生效语言（已解析 system；App 启动与语言设置变化时经 sync 更新）。
     public static var language: AppLanguage {
@@ -108,6 +109,18 @@ public enum L10n {
         lock.unlock()
         NotificationCenter.default.post(name: .istatusLanguageChanged, object: nil)
         return true
+    }
+
+    /// 一条 key 在全部语言表里的译文集合（含原文）；旧配置迁移用：存的就是某语言的默认译文视为未自定义。
+    public static func allTranslations(of key: String) -> Set<String> {
+        lock.lock(); defer { lock.unlock() }
+        if let cached = _translations[key] { return cached }
+        var set: Set<String> = [key]
+        for lang in AppLanguage.allCases where lang != .system {
+            if let t = load(tableFor: lang)[key] { set.insert(t) }
+        }
+        _translations[key] = set
+        return set
     }
 
     private static func load(tableFor code: AppLanguage) -> [String: String] {

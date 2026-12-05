@@ -48,11 +48,13 @@ public enum MenuBarRender {
 
     /// 无读数时显示文案 + 「—」。网络上下行两行：第一行上行、第二行下行，不显示文案。
     public static func model(for block: DisplayBlock, reading: MetricReading?) -> BlockModel {
+        // nil 文案 = 跟随默认（时间块为旗帜 + 国名 / 城市名），随语言实时变化；空串 = 不显示
+        let label = block.label ?? (block.metric == .clockTime ? block.clock?.autoLabel() ?? "" : block.metric.defaultLabel)
         let snapshot = reading.map { raw in
             var reading = raw
             // 自动宽度的左对齐双行不预留数字位，避免补位变成块间空白。
             let compact = block.width == 0 && block.lines == .two && block.alignment == .leading
-                && (block.metric == .netBoth || (!block.label.isEmpty && block.form != .icon))
+                && (block.metric == .netBoth || (!label.isEmpty && block.form != .icon))
             if !compact, let digits = templateDigits(block.metric) {
                 reading.parts = reading.parts.map { part in
                     part.isUnit || part.role == .dim ? part
@@ -64,9 +66,9 @@ public enum MenuBarRender {
                                     bottom: reading.parts.filter { $0.role == .down }, spark: spark(block, reading))
             }
             // Icon form: the glyph replaces the label
-            return TraySnapshot(top: block.label.isEmpty || block.form == .icon ? [] : [TraySnapshot.TextPart(block.label, role: .dim)],
+            return TraySnapshot(top: label.isEmpty || block.form == .icon ? [] : [TraySnapshot.TextPart(label, role: .dim)],
                                 bottom: reading.parts, spark: spark(block, reading))
-        } ?? .placeholder(block.label)
+        } ?? .placeholder(label)
         let aligned: TraySnapshot
         if block.lines == .two && block.alignment == .leading && !snapshot.top.isEmpty && !snapshot.bottom.isEmpty {
             func movePadding(_ parts: [TraySnapshot.TextPart]) -> [TraySnapshot.TextPart] {

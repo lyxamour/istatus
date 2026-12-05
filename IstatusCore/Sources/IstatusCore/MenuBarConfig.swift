@@ -79,6 +79,25 @@ public enum Metric: String, Codable, CaseIterable {
         case .clockTime: return "" // 本地时区不加文案；选时区 / 国家后见 ClockSettings.autoLabel
         }
     }
+
+    /// 旧配置把默认文案写实了：等于该指标默认文案（含全部语言的译文）的视为未自定义，迁移成 nil。
+    /// clockTime 的默认（空串 / 中文自动文案）在解码迁移里单独处理。
+    public func isLegacyDefaultLabel(_ label: String) -> Bool {
+        switch self {
+        case .cpuUsage: return label == "CPU"
+        case .gpuUsage: return label == "GPU"
+        case .memUsage: return label == "MEM"
+        case .memPressure: return L10n.allTranslations(of: "压力").contains(label)
+        case .diskUsage: return label == "SSD"
+        case .diskIO: return label == "IO"
+        case .netDown: return label == "↓"
+        case .netUp: return label == "↑"
+        case .netBoth: return label == "NET"
+        case .loadOne: return label == "LOAD"
+        case .probeRTT: return label == "PING"
+        case .clockTime: return false
+        }
+    }
 }
 
 /// 下拉分区目录；allCases 顺序即每个模块内的「首个分区」顺序。
@@ -201,7 +220,8 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
     public var showKeepAwake: Bool?
     /// 仅当前时间条目：时间设置与文案（空 = 不显示文案）。
     public var clock: ClockSettings?
-    public var label: String
+    /// 文案；nil = 跟随默认（时间条目为旗帜 + 国名 / 城市名，随语言实时变化），空串 = 不显示，非空 = 用户自定义。
+    public var label: String?
 
     /// 新条目：参数取默认；拨测条目缺省带一个默认目标。
     public init(id: UUID = UUID(), section: DropdownSection, probeTargets: [ProbeTarget]? = nil) {
@@ -214,7 +234,7 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
         coreStyle = .bars
         self.probeTargets = probeTargets ?? (section == .probeList ? [ProbeTarget(host: ProbeTarget.defaultTargets[0].host)] : [])
         clock = section == .clockTime ? ClockSettings() : nil
-        label = ""
+        label = nil
     }
 
     /// 参数字段缺省时取默认值，不让整份配置解码失败回落默认配置。
@@ -232,7 +252,9 @@ public struct DropdownEntry: Codable, Identifiable, Equatable {
         // 缺键（旧配置）、未知形式名、种类不支持的形式都回落默认形式
         form = section.validForm(try? c.decodeIfPresent(BlockForm.self, forKey: .form))
         clock = try c.decodeIfPresent(ClockSettings.self, forKey: .clock) ?? (section == .clockTime ? ClockSettings() : nil)
-        label = try c.decodeIfPresent(String.self, forKey: .label) ?? ""
+        label = try c.decodeIfPresent(String.self, forKey: .label)
+        // 旧配置把默认文案写实了：等于中文自动文案的视为未自定义（nil），切语言后跟随新语言
+        if let l = label, let clock, l == clock.zhAutoLabel { label = nil }
         showKeepAwake = try? c.decodeIfPresent(Bool.self, forKey: .showKeepAwake)
     }
 }
@@ -244,7 +266,8 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
     public var form: BlockForm
     /// nil = 跟随主题 / 用量配色（同 AppSettings.colorHex 约定）
     public var colorHex: UInt32?
-    public var label: String
+    /// 文案；nil = 跟随指标默认（随语言实时变化），空串 = 不显示，非空 = 用户自定义。
+    public var label: String?
     /// 0 = 自动宽度
     public var width: Int
     public var fontSize: Int
@@ -260,7 +283,7 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
         self.metric = metric
         form = .text
         colorHex = nil
-        label = metric.defaultLabel
+        label = nil
         width = 0
         fontSize = 11
         probe = metric.module == .probe ? ProbeTarget(host: ProbeTarget.defaultTargets[0].host) : nil
@@ -278,13 +301,19 @@ public struct DisplayBlock: Codable, Identifiable, Equatable {
         let forms = metric.forms
         form = (try? c.decodeIfPresent(BlockForm.self, forKey: .form)).flatMap { forms.contains($0) ? $0 : nil } ?? .text
         colorHex = try c.decodeIfPresent(UInt32.self, forKey: .colorHex)
-        label = try c.decode(String.self, forKey: .label)
+        label = try c.decodeIfPresent(String.self, forKey: .label)
         width = try c.decode(Int.self, forKey: .width)
         fontSize = try c.decode(Int.self, forKey: .fontSize)
         probe = try c.decodeIfPresent(ProbeTarget.self, forKey: .probe)
         lines = try c.decodeIfPresent(BlockLines.self, forKey: .lines) ?? .two
         alignment = try c.decodeIfPresent(BlockAlignment.self, forKey: .alignment) ?? .leading
         clock = try c.decodeIfPresent(ClockSettings.self, forKey: .clock) ?? (metric == .clockTime ? ClockSettings() : nil)
+        // 旧配置把默认文案写实了：等于该指标默认文案（含各语言译文）/ 中文自动文案的视为未自定义（nil），切语言后跟随新语言
+        if let l = label {
+            if metric == .clockTime {
+                if l.isEmpty || l == (clock?.zhAutoLabel ?? "") { label = nil }
+            } else if metric.isLegacyDefaultLabel(l) { label = nil }
+        }
     }
 }
 
@@ -441,7 +470,6 @@ public struct MenuBarConfig: Codable, Equatable {
         entry.id = id
         entry.section = items[i].dropdown[j].section
         entry.form = entry.section.validForm(entry.form)
-        entry.label = ClockSettings.syncedLabel(entry.label, old: items[i].dropdown[j].clock, new: entry.clock)
         items[i].dropdown[j] = entry
     }
 }
@@ -486,8 +514,7 @@ extension DisplayBlock {
     public static let minFixedWidth = 24
 
     /// 规整编辑结果：形式限于指标支持的形式（否则用文字），字号（按行数）、宽度夹到范围；
-    /// 换指标时，文案仍是旧默认文案则换成新默认文案，拨测目标、时间设置随指标补上或清掉；
-    /// 改时区 / 国家时，文案仍是旧自动文案则换成新自动文案。
+    /// 拨测目标、时间设置随指标补上或清掉。nil 文案跟随指标默认，换指标、改时区 / 国家都自动跟着变。
     public func normalized(from old: DisplayBlock) -> DisplayBlock {
         var block = self
         if !metric.forms.contains(form) { block.form = .text }
@@ -495,15 +522,12 @@ extension DisplayBlock {
         block.fontSize = min(max(fontSize, range.lowerBound), range.upperBound)
         block.width = width <= 0 ? 0 : min(max(width, Self.minFixedWidth), Self.widthRange.upperBound)
         if metric != old.metric {
-            if label == old.metric.defaultLabel { block.label = metric.defaultLabel }
             if metric.module == .probe {
                 if block.probe == nil { block.probe = ProbeTarget(host: ProbeTarget.defaultTargets[0].host) }
             } else {
                 block.probe = nil
             }
             block.clock = metric == .clockTime ? block.clock ?? ClockSettings() : nil
-        } else {
-            block.label = ClockSettings.syncedLabel(label, old: old.clock, new: clock)
         }
         return block
     }

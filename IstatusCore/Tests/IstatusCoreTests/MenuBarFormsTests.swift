@@ -74,7 +74,7 @@ final class MenuBarFormsTests: XCTestCase {
         """#
         let config = try JSONDecoder().decode(MenuBarConfig.self, from: Data(json.utf8))
         XCTAssertEqual(config.items[0].blocks.map(\.form), [.text, .column, .text])
-        XCTAssertEqual(config.items[0].blocks.map(\.label), ["SSD", "CPU", "C2"])
+        XCTAssertEqual(config.items[0].blocks.map(\.label), [nil, nil, "C2"])  // 默认文案迁移成 nil（跟随语言），自定义保留
         XCTAssertEqual(config.items[0].dropdown.map(\.form), [.area, .area, .bar, .ring])
     }
 

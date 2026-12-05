@@ -59,7 +59,7 @@ final class MenuBarConfigTests: XCTestCase {
         let block = DisplayBlock(metric: .loadOne)
         XCTAssertEqual(block.form, .text)
         XCTAssertNil(block.colorHex) // nil = follow theme / usage palette
-        XCTAssertEqual(block.label, "LOAD")
+        XCTAssertNil(block.label) // 默认文案不落盘，渲染时跟随语言
         XCTAssertNil(block.probe)
         let probe = DisplayBlock(metric: .probeRTT)
         XCTAssertEqual(probe.probe?.host, "119.29.29.29")

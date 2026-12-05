@@ -40,7 +40,7 @@ final class ClockTests: XCTestCase {
         XCTAssertEqual(clock.hourCycle, .system)
         XCTAssertNil(clock.timeZone)
         XCTAssertNil(clock.country)
-        XCTAssertEqual(clock.autoLabel, "")
+        XCTAssertEqual(clock.autoLabel(), "")
     }
 
     func testCountrySelectsItsZoneAndLabel() {
@@ -48,7 +48,7 @@ final class ClockTests: XCTestCase {
         clock.timeZone = "Europe/Paris"
         clock.select(country: "JP")
         XCTAssertEqual(clock.timeZone, "Asia/Tokyo")
-        XCTAssertEqual(clock.autoLabel, "🇯🇵 日本")
+        XCTAssertEqual(clock.autoLabel(), "🇯🇵 日本")
         XCTAssertEqual(ClockSettings.zones(country: "JP"), ["Asia/Tokyo"])
         XCTAssertTrue(ClockSettings.zones(country: "US").contains("America/Los_Angeles"))
         XCTAssertEqual(ClockSettings.zones(country: nil), TimeZone.knownTimeZoneIdentifiers)
@@ -57,7 +57,7 @@ final class ClockTests: XCTestCase {
         clock.select(country: "US")
         XCTAssertEqual(clock.timeZone, "America/Chicago")
         clock.select(country: nil)
-        XCTAssertEqual(clock.autoLabel, "芝加哥")
+        XCTAssertEqual(clock.autoLabel(), "芝加哥")
     }
 
     func testSearchByChineseOrEnglishName() {
@@ -78,16 +78,16 @@ final class ClockTests: XCTestCase {
         XCTAssertNil(DisplayBlock(metric: .cpuUsage).clock)
     }
 
-    // 文案跟随国家 / 时区，用户改过的文案不被覆盖
-    func testBlockLabelFollowsCountryUntilEdited() {
+    // nil 文案跟随国家 / 时区（渲染时取 ClockSettings.autoLabel），用户自定义文案不被覆盖
+    func testBlockLabelFollowsDefaultUntilEdited() {
         let item = MenuBarItem(metrics: [.clockTime])
         var config = MenuBarConfig(items: [item])
         let block = item.blocks[0].id
-        XCTAssertEqual(config.items[0].blocks[0].label, "")
+        XCTAssertNil(config.items[0].blocks[0].label)
         config.updateBlock(id: block, in: item.id) { $0.clock?.select(country: "JP") }
-        XCTAssertEqual(config.items[0].blocks[0].label, "🇯🇵 日本")
+        XCTAssertNil(config.items[0].blocks[0].label)
         config.updateBlock(id: block, in: item.id) { $0.clock?.select(country: "FR") }
-        XCTAssertEqual(config.items[0].blocks[0].label, "🇫🇷 法国")
+        XCTAssertNil(config.items[0].blocks[0].label)
         config.updateBlock(id: block, in: item.id) { $0.label = "家" }
         config.updateBlock(id: block, in: item.id) { $0.clock?.select(country: "JP") }
         XCTAssertEqual(config.items[0].blocks[0].label, "家")
@@ -96,15 +96,45 @@ final class ClockTests: XCTestCase {
         XCTAssertNil(config.items[0].blocks[0].clock)
     }
 
-    func testEntryLabelFollowsCountry() {
+    func testEntryLabelFollowsDefault() {
         let item = MenuBarItem(metrics: [.cpuUsage])
         var config = MenuBarConfig(items: [item])
         let id = config.addEntry(.clockTime, to: item.id)!
         XCTAssertNotNil(config.items[0].dropdown[1].clock)
         config.updateEntry(id: id, in: item.id) { $0.clock?.timeZone = "Asia/Tokyo" }
-        XCTAssertEqual(config.items[0].dropdown[1].label, "东京")
-        config.updateEntry(id: id, in: item.id) { $0.clock?.select(country: "GB") }
-        XCTAssertEqual(config.items[0].dropdown[1].label, "🇬🇧 英国")
+        XCTAssertNil(config.items[0].dropdown[1].label)
+        config.updateEntry(id: id, in: item.id) { $0.label = "自定义" }
+        XCTAssertEqual(config.items[0].dropdown[1].label, "自定义")
+    }
+
+    // 旧配置把自动文案写实了：解码迁移成 nil（跟随默认），自定义文案保留
+    func testDecodeLegacyDefaultLabels() throws {
+        let blockID = UUID().uuidString, entryID = UUID().uuidString, customID = UUID().uuidString
+        let json = """
+        {"items":[{"id":"\(UUID().uuidString)",
+          "blocks":[
+            {"id":"\(blockID)","metric":"clock.time","form":"text","label":"🇯🇵 日本","width":0,"fontSize":11,"clock":{"timeZone":"Asia/Tokyo","country":"JP"}},
+            {"id":"\(customID)","metric":"clock.time","form":"text","label":"家","width":0,"fontSize":11}
+          ],
+          "dropdown":[
+            {"id":"\(entryID)","section":"clock.time","clock":{"timeZone":"Asia/Tokyo"},"label":"东京"},
+            {"id":"\(UUID().uuidString)","section":"clock.time","clock":{"timeZone":"Asia/Tokyo"},"label":"自定义"}
+          ]}]}
+        """
+        let config = try JSONDecoder().decode(MenuBarConfig.self, from: Data(json.utf8))
+        XCTAssertNil(config.items[0].blocks.first(where: { $0.id == UUID(uuidString: blockID) })?.label)
+        XCTAssertEqual(config.items[0].blocks.first(where: { $0.id == UUID(uuidString: customID) })?.label, "家")
+        XCTAssertNil(config.items[0].dropdown[0].label)
+        XCTAssertEqual(config.items[0].dropdown[1].label, "自定义")
+        // 非时间指标的默认文案（含各语言译文）同样迁移成 nil
+        let legacy = """
+        {"items":[{"id":"\(UUID().uuidString)","blocks":[
+            {"id":"\(UUID().uuidString)","metric":"mem.pressure","form":"text","label":"压力","width":0,"fontSize":11},
+            {"id":"\(UUID().uuidString)","metric":"load.1","form":"sparkline","label":"LOAD","width":0,"fontSize":11}
+          ],"dropdown":[]}]}
+        """
+        let decoded = try JSONDecoder().decode(MenuBarConfig.self, from: Data(legacy.utf8))
+        XCTAssertTrue(decoded.items[0].blocks.allSatisfy { $0.label == nil })
     }
 
     func testReadingUsesClockText() {
@@ -126,7 +156,8 @@ final class ClockTests: XCTestCase {
         let config = try JSONDecoder().decode(MenuBarConfig.self, from: Data(json.utf8))
         XCTAssertEqual(config.items[0].blocks[0].clock, ClockSettings())
         XCTAssertEqual(config.items[0].dropdown[0].clock, ClockSettings())
-        XCTAssertEqual(config.items[0].dropdown[0].label, "")
+        XCTAssertNil(config.items[0].blocks[0].label)  // 旧默认空文案迁移成跟随默认
+        XCTAssertNil(config.items[0].dropdown[0].label)
         XCTAssertNil(config.items[0].dropdown[1].clock)
         let partial = try JSONDecoder().decode(ClockSettings.self, from: Data(#"{"showSeconds":false,"timeZone":"Asia/Tokyo"}"#.utf8))
         XCTAssertFalse(partial.showSeconds)

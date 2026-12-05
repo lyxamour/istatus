@@ -286,61 +286,194 @@ struct PopUp: NSViewRepresentable {
     }
 }
 
-// MARK: - 主题页（外观样例）
+// MARK: - 主题页（封面流选择：中间卡片即当前生效主题的整幅样例，两侧露出上一张 / 下一张，手滑翻卡）
 
 struct ThemePage: View {
     @AppStorage("appearance.theme") private var theme = AppSettings.ThemeChoice.system.rawValue
+    @ObservedObject private var themeMgr = ThemeManager.shared
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var current = 0
+    @State private var dragWidth: CGFloat = 0
+    @State private var entered = false
+
+    private var choices: [AppSettings.ThemeChoice] { Array(AppSettings.ThemeChoice.allCases) }
+    private var snap: Animation? { reduceMotion ? nil : .spring(response: 0.6, dampingFraction: 0.92) }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: Spacing.betweenGroups) {
-                pageTitle("主题")
-                groupCard("外观", hint: "点卡片选择", rowSpacing: 12) { themeCards }
-                note("每张卡下方是该主题的样例：菜单栏（文案、低 / 中 / 高三档读数、下行 / 上行网速、曲线、柱、图标、拨测状态点）与下拉面板（底色、正文、次要文字、曲线）。「跟随系统」随系统深浅：深色 One Dark；浅色时面板用系统浅色、托盘用高对比亮色线。设置窗口本身也随所选主题换色。")
-            }
-            .padding(EdgeInsets(top: 8, leading: 28, bottom: 28, trailing: 28))
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .background(Palette.background)
-    }
-
-    private var themeCards: some View {
         VStack(alignment: .leading, spacing: 12) {
-            ForEach(AppSettings.ThemeChoice.allCases, id: \.self) { choice in
-                themeCard(choice, selected: choice.rawValue == theme)
+            pageTitle("主题")
+            coverflow
+            footer
+            note("左右滑动翻看主题，中间卡片即当前生效主题，整个设置窗口跟随换色。每张卡片是该主题的样例：菜单栏（文案、低 / 中 / 高三档读数、下行 / 上行网速、曲线、柱、图标、拨测状态点）与下拉面板（底色、正文、次要文字、曲线）。「跟随系统」随系统深浅：深色 One Dark；浅色时面板用系统浅色、托盘用高对比亮色线。")
+        }
+        .padding(EdgeInsets(top: 8, leading: 28, bottom: 24, trailing: 28))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Palette.background)
+        .onAppear {
+            current = choices.firstIndex(where: { $0.rawValue == theme }) ?? 0
+            DispatchQueue.main.async {
+                withAnimation(snap) { entered = true }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .animation(.easeOut(duration: 0.2), value: theme)
+        .onChange(of: theme) { newValue in
+            if let i = choices.firstIndex(where: { $0.rawValue == newValue }), i != current {
+                withAnimation(snap) { current = i }
+            }
+        }
     }
 
-    private func themeCard(_ choice: AppSettings.ThemeChoice, selected: Bool) -> some View {
-        let dark = colorScheme == .dark
-        let id = "settings.theme.\(choice.rawValue)"
-        return VStack(alignment: .leading, spacing: 8) {
-            Button { theme = choice.rawValue } label: {
-                HStack {
-                    Text(choice.displayName).font(.system(size: 12, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? Palette.text : Palette.sub)
-                    Spacer()
-                    if selected { Image(systemName: "checkmark.circle.fill").foregroundStyle(Palette.accent) }
+    // 翻到哪张即选中哪张（写 @AppStorage，ThemeManager 观察默认库变化即时换色）
+    private func apply(_ i: Int) {
+        guard choices.indices.contains(i) else { return }
+        withAnimation(snap) {
+            current = i
+            dragWidth = 0
+            theme = choices[i].rawValue
+        }
+    }
+
+    /// 渲染位置：当前索引减去拖动折算张数；入场前先停在右侧远处，appear 后滑入
+    private func pos(stageWidth w: CGFloat) -> Double {
+        let base = entered ? Double(current) : Double(current) + 2.2
+        return base - Double(dragWidth / max(w * 0.38, 1))
+    }
+
+    private var coverflow: some View {
+        GeometryReader { geo in
+            let w = max(geo.size.width, 1)
+            ZStack {
+                ForEach(Array(choices.enumerated()), id: \.element) { i, choice in
+                    card(choice, index: i, stageWidth: w)
                 }
-                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .frame(width: geo.size.width, height: geo.size.height)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 8)
+                    .onChanged { dragWidth = $0.translation.width }
+                    .onEnded { v in
+                        // 松手带惯性：把预测位移的 40% 投射进来，吸附随收势而不是戛然而止
+                        let flick = Double(v.predictedEndTranslation.width - v.translation.width) * 0.4
+                        let shift = -(Double(v.translation.width) + flick) / max(w * 0.38, 1)
+                        apply(min(max(Int((Double(current) + shift).rounded()), 0), choices.count - 1))
+                    }
+            )
+            // 手指按住拖动时逐帧跟手不动画；松手 apply 里 dragWidth 归零，动画恢复
+            .transaction { if dragWidth != 0 { $0.animation = nil } }
+            .overlay(alignment: .leading) { chevron("chevron.left") { apply(current - 1) }.padding(.leading, 6) }
+            .overlay(alignment: .trailing) { chevron("chevron.right") { apply(current + 1) }.padding(.trailing, 6) }
+        }
+        .clipped()
+        .frame(minHeight: 290)
+    }
+
+    private func card(_ choice: AppSettings.ThemeChoice, index i: Int, stageWidth w: CGFloat) -> some View {
+        let dark = colorScheme == .dark
+        let off = Double(i) - pos(stageWidth: w)
+        let absOff = Swift.abs(off)
+        let selected = i == current
+        let palette = choice.panelPalette(darkAppearance: dark)
+        let line = Color(hexValue: palette.line).opacity(Double(palette.line >> 24) / 255)
+        let id = "settings.theme.\(choice.rawValue)"
+        return ThemeSample(tray: choice.trayPalette(darkAppearance: dark), panel: palette,
+                           dark: dark, thresholds: AppSettings.shared.levelThresholds, id: id)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+            .padding(12)
+            .frame(width: w * 0.62)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color(hexValue: palette.background)))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(selected ? Palette.accent : line, lineWidth: selected ? 2 : 1))
+            .overlay(alignment: .topLeading) {
+                if selected {
+                    Text("生效中")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 9).padding(.vertical, 4)
+                        .background(Capsule().fill(Palette.accent))
+                        .padding(10)
+                        .transition(.scale(scale: 0.5, anchor: .topLeading).combined(with: .opacity))
+                }
+            }
+            .scaleEffect(1 - min(absOff * 0.06, 0.3))
+            .opacity(absOff > 2.6 ? 0 : max(1 - absOff * 0.42, 0))
+            .rotation3DEffect(.degrees(off * -24), axis: (x: 0, y: 1, z: 0), perspective: 0.8)
+            .offset(x: off * w * 0.56)
+            .zIndex(Double(100 - Int(absOff * 10)))
+            .allowsHitTesting(absOff < 2.6)
+            // 远卡淡出后从辅助功能树移除（透明度 0 会被系统隐藏，这里显式声明语义）
+            .accessibilityHidden(absOff > 2.6)
+            .contentShape(Rectangle())
+            .onTapGesture { if !selected { apply(i) } }
             .accessibilityLabel(choice.displayName)
             .accessibilityIdentifier(id)
             .accessibilityAddTraits(selected ? .isSelected : [])
-            ThemeSample(tray: choice.trayPalette(darkAppearance: dark), panel: choice.panelPalette(darkAppearance: dark),
-                        dark: dark, thresholds: AppSettings.shared.levelThresholds, id: id)
+    }
+
+    private func chevron(_ name: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: name).font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(Palette.text)
+                .frame(width: 32, height: 32)
+                .background(Circle().fill(Palette.card.opacity(0.82)))
+                .overlay(Circle().strokeBorder(Palette.line))
+                .contentShape(Circle())
         }
-        .padding(10)
-        .background(RoundedRectangle(cornerRadius: 10).fill(Palette.card))
-        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(selected ? Palette.accent : Palette.line, lineWidth: selected ? 2 : 1))
-        .modifier(CardHoverTint(cornerRadius: 10, enabled: !selected))
-        .contentShape(Rectangle())
-        .onTapGesture { theme = choice.rawValue }
+        .buttonStyle(.plain)
+    }
+
+    private var footer: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                let choice = choices[current]
+                Text(choice.displayName).font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Palette.text)
+                    .id(choice.rawValue)
+                    .transition(.opacity)
+                Text(family(of: choice)).font(.system(size: 11)).foregroundStyle(Palette.sub)
+                    .padding(.horizontal, 8).padding(.vertical, 2)
+                    .background(Capsule().strokeBorder(Palette.line))
+                Spacer()
+                Text("\(current + 1) / \(choices.count)")
+                    .font(.system(size: 11).monospacedDigit()).foregroundStyle(Palette.sub)
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.25), value: current)
+            dots
+        }
+    }
+
+    private var dots: some View {
+        HStack(spacing: 5) {
+            ForEach(Array(choices.enumerated()), id: \.element) { i, choice in
+                Capsule()
+                    .fill(i == current ? Palette.accent : Palette.sub.opacity(0.28))
+                    .frame(width: i == current ? 20 : 7, height: 7)
+                    .padding(.leading, i > 0 && family(of: choices[i - 1]) != family(of: choice) ? 9 : 0)
+                    .contentShape(Rectangle().size(width: 14, height: 14))
+                    .onTapGesture { apply(i) }
+                    .accessibilityLabel(choice.displayName)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: current)
+    }
+
+    /// 圆点按族分组的间隔用；族归属是展示层概念，不进 IstatusCore
+    private func family(of choice: AppSettings.ThemeChoice) -> String {
+        switch choice {
+        case .system, .systemLight, .systemDark, .light, .highContrastDark: return "系统"
+        case .dark, .oneLight: return "One"
+        case .nord, .nordSnow: return "Nord"
+        case .solarizedDark, .solarizedLight: return "Solarized"
+        case .gruvboxDark, .gruvboxLight: return "Gruvbox"
+        case .githubDark, .githubLight: return "GitHub"
+        case .catppuccinMocha, .catppuccinLatte: return "Catppuccin"
+        case .tokyoNight, .tokyoNightDay: return "Tokyo Night"
+        case .rosePine, .rosePineDawn: return "Rosé Pine"
+        case .everforestDark, .everforestLight: return "Everforest"
+        case .kanagawaWave, .kanagawaLotus: return "Kanagawa"
+        case .dracula, .alucard: return "Dracula"
+        case .monokai: return "Monokai"
+        case .ayuDark, .ayuLight: return "Ayu"
+        }
     }
 
 }

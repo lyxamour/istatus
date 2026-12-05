@@ -163,7 +163,7 @@ final class StatusBarUITests: XCTestCase {
         app.terminate()
     }
 
-    // R52：通用页每张主题卡下方都有完整样例（菜单栏各处 + 下拉面板各处）；只读断言，不点卡片（主题写在用户默认库）
+    // R52：通用页每张主题卡都有完整样例（菜单栏各处 + 下拉面板各处）；只读断言，不点卡片（主题写在用户默认库）
     func testEveryThemeCardShowsFullSample() {
         let app = launchApp(items: Self.cpuOnly, openSettings: true)
         let general = app.buttons["settings.page.theme"]
@@ -171,17 +171,22 @@ final class StatusBarUITests: XCTestCase {
         general.click()
         let parts = ["menubar", "label", "low", "medium", "high", "netDown", "netUp", "sparkline", "bar", "icon", "probe",
                      "panel", "panel.text", "panel.secondary", "panel.curve"]
-        for theme in ["system", "dark", "light", "nord"] {
+        // 默认选中 system（索引 0），±2 张内为 system / dark / oneLight；远卡按设计隐藏
+        for theme in ["system", "dark", "oneLight"] {
             XCTAssertTrue(element(app, "settings.theme.\(theme)").waitForExistence(timeout: 5), "缺少主题卡 \(theme)")
+        }
+        // 封面流：仅选中卡 ±2 张内的卡片带完整样例；更远的卡透明度归零并按设计从辅助功能树隐藏
+        let nearThemes = ["system", "dark", "oneLight"]
+        for theme in nearThemes {
             for part in parts {
                 XCTAssertTrue(element(app, "settings.theme.\(theme).sample.\(part)").exists, "主题 \(theme) 的样例缺少 \(part)")
             }
         }
-        // 卡片单列竖排：自上而下依次排列
-        let frames = ["system", "dark", "light", "nord"].map { element(app, "settings.theme.\($0)").frame }
-        for (upper, lower) in zip(frames, frames.dropFirst()) {
-            XCTAssertLessThan(upper.maxY, lower.minY, "主题卡应单列竖排")
-            XCTAssertEqual(upper.minX, lower.minX, accuracy: 1, "主题卡应左对齐同一列")
+        // 卡片横向排列（默认选中 system 在中间，dark / oneLight 依次偏右），同一水平中线
+        let frames = nearThemes.map { element(app, "settings.theme.\($0)").frame }
+        for (left, right) in zip(frames, frames.dropFirst()) {
+            XCTAssertLessThan(left.minX, right.minX, "封面流卡片应自左向右排列")
+            XCTAssertEqual(left.midY, right.midY, accuracy: 30, "主题卡应居同一水平中线")
         }
         app.terminate()
     }

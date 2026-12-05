@@ -807,34 +807,7 @@ struct ProbePanel: View {
     }
 
     private func probeRow(_ target: ProbeTarget) -> some View {
-        let status = store.status(for: target)
-        let rate = store.samples?.successRate(targetID: target.id)
-        return HStack(spacing: 6) {
-            Circle().fill(probeColor(status)).frame(width: 8, height: 8)
-            Text("\(target.proto.displayName) \(target.displayAddress)")
-                .foregroundStyle(Theme.text)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .help(target.displayAddress)
-                .accessibilityLabel("\(target.proto.displayName) \(target.displayAddress)")
-            Spacer()
-            Text(probeText(status, rate: rate))
-                .foregroundStyle(probeColor(status))
-        }
-        .font(.system(size: PanelMetrics.rowFontSize).monospacedDigit())
-    }
-
-    private func probeText(_ status: ProbeStatus?, rate: Double?) -> String {
-        let base: String
-        switch status {
-        case .normal(let ms): base = String(format: "%.0f ms", ms)
-        case .timeout: base = L10n.str("超时")
-        case .failure(let reason): base = L10n.str("失败（%1$@）", reason)
-        case nil: base = "—"
-        }
-        // 成功率：有样本才显示，无样本不加后缀
-        guard let rate else { return base }
-        return base + String(format: " · %.1f%%", rate * 100)
+        ProbeStatusRow(target: target, status: store.status(for: target), rate: store.samples?.successRate(targetID: target.id))
     }
 }
 
@@ -1055,13 +1028,13 @@ struct RAMPanel: View {
             PanelBlock {
                 blockHeader(L10n.str("内存"), kebab: true) {
                     if let sample = store.sample {
-                        bigNumber("\(gb(sample.usage.used)) GB", usageTint(ratio(sample)))
+                        bigNumber("\(gb(sample.usage.used)) GB", usageTint(sample.usagePercent))
                     }
                 }
                 if let sample = store.sample {
                     let total = MemoryUsage.gigabytes(sample.totalBytes)
                     HStack(spacing: 12) {
-                        UsageRing(percent: ratio(sample)).frame(width: 44)
+                        UsageRing(percent: sample.usagePercent).frame(width: 44)
                         VStack(alignment: .leading, spacing: 4) {
                             panelRow(L10n.str("应用内存"), "\(gb(sample.usage.application)) GB")
                             panelRow(L10n.str("联动内存"), "\(gb(sample.usage.wired)) GB")
@@ -1081,11 +1054,6 @@ struct RAMPanel: View {
                 }
             }
         }
-    }
-
-    // 比例 = 已使用 / 总内存
-    private func ratio(_ sample: RAMSample) -> Double {
-        sample.totalBytes > 0 ? Double(sample.usage.used) / Double(sample.totalBytes) * 100 : 0
     }
 }
 

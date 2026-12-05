@@ -15,16 +15,54 @@ import Probe
 func gb(_ bytes: UInt64) -> String { String(format: "%.1f", MemoryUsage.gigabytes(bytes)) }
 
 // 拨测状态色（下拉分区与拨测卡片共用）：按档位取主题色。
-func probeColor(_ status: ProbeStatus?) -> Color { levelTint(probeLevel(status)) }
+func probeColor(_ status: ProbeStatus?) -> Color { levelTint(AppSettings.shared.levelThresholds.probeLevel(status)) }
 
-/// 下拉面板与设置页的拨测判档：ProbeStatus → 负载档（失败红、超时黄、正常按延迟），无读数为 nil（灰）。
-func probeLevel(_ status: ProbeStatus?) -> UsageLevel? {
-    let thresholds = AppSettings.shared.levelThresholds
+// 拨测状态文案（下拉分区与拨测卡片共用）：延迟 / 超时 / 失败（带原因）/ 无读数；给成功率带「 · x.x%」后缀。
+func probeStatusText(_ status: ProbeStatus?, rate: Double? = nil) -> String {
+    let base: String
     switch status {
-    case .normal(let ms): return thresholds.probe(statusCode: 1, latencyMs: ms)
-    case .timeout: return thresholds.probe(statusCode: 2, latencyMs: nil)
-    case .failure: return thresholds.probe(statusCode: 3, latencyMs: nil)
-    case nil: return nil
+    case .normal(let ms): base = String(format: "%.0f ms", ms)
+    case .timeout: base = L10n.str("超时")
+    case .failure(let reason): base = L10n.str("失败（%1$@）", reason)
+    case nil: base = "—"
+    }
+    guard let rate else { return base }
+    return base + String(format: " · %.1f%%", rate * 100)
+}
+
+// 拨测行（拨测卡片与下拉拨测分区共用）：圆点 + 协议 地址 … 状态文案；rateStyle 决定成功率同行后缀或次级行。
+struct ProbeStatusRow: View {
+    let target: ProbeTarget
+    let status: ProbeStatus?
+    let rate: Double?
+    var rateStyle: RateStyle = .inlineSuffix
+
+    enum RateStyle { case inlineSuffix, secondaryLine }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Circle().fill(probeColor(status)).frame(width: 8, height: 8)
+            Text("\(target.proto.displayName) \(target.displayAddress)")
+                .foregroundStyle(Theme.text)
+                .lineLimit(1).truncationMode(.tail)
+                .help(target.displayAddress)
+                .accessibilityLabel("\(target.proto.displayName) \(target.displayAddress)")
+            Spacer()
+            switch rateStyle {
+            case .inlineSuffix:
+                Text(probeStatusText(status, rate: rate)).foregroundStyle(probeColor(status))
+            case .secondaryLine:
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(probeStatusText(status)).foregroundStyle(probeColor(status))
+                    if let rate {
+                        Text(String(format: "%.1f%%", rate * 100))
+                            .font(.system(size: PanelMetrics.headerFontSize))
+                            .foregroundStyle(Theme.secondary)
+                    }
+                }
+            }
+        }
+        .font(.system(size: PanelMetrics.rowFontSize).monospacedDigit())
     }
 }
 
@@ -186,13 +224,18 @@ struct CombinedPanel: View {
         .frame(minHeight: 20)
     }
 
+    // 弹出层写 menubar.config 唯一走 MenuBarConfigModel.edit 写缝（与设置页同缝，原直写点已收口）；
+    // 卡片 entries 回声保留（CombinedCardModel 是弹出层临时模型，与常驻 model 生命周期不同）。
+    private func editConfig(_ change: (inout MenuBarConfig) -> Void) {
+        MenuBarConfigModel().edit(change)
+    }
+
     private func updateEntry(_ id: UUID, _ change: (inout DropdownEntry) -> Void) {
         guard let itemID = model.itemID else { return }
-        var config = AppSettings.shared.menuBarConfig
-        config.updateEntry(id: id, in: itemID, change)
-        guard let entries = config.items.first(where: { $0.id == itemID })?.dropdown else { return }
-        model.card.setEntries(entries)
-        AppSettings.shared.menuBarConfig = config
+        editConfig { $0.updateEntry(id: id, in: itemID, change) }
+        if let entries = AppSettings.shared.menuBarConfig.items.first(where: { $0.id == itemID })?.dropdown {
+            model.card.setEntries(entries)
+        }
     }
 
     @ViewBuilder
@@ -200,12 +243,10 @@ struct CombinedPanel: View {
         if let entry = model.card.entries.first(where: { $0.id == id }) {
             EntryEditor(entry: entry, update: { change in updateEntry(id, change) }, remove: {
                 guard let itemID = model.itemID else { return }
-                var config = AppSettings.shared.menuBarConfig
-                config.removeEntry(id: id, from: itemID)
-                if let entries = config.items.first(where: { $0.id == itemID })?.dropdown {
+                editConfig { $0.removeEntry(id: id, from: itemID) }
+                if let entries = AppSettings.shared.menuBarConfig.items.first(where: { $0.id == itemID })?.dropdown {
                     model.card.setEntries(entries)
                 }
-                AppSettings.shared.menuBarConfig = config
                 editingProbe = nil
             })
         }
@@ -217,7 +258,7 @@ struct CombinedPanel: View {
         case .cpu:
             if let total = cpu.sample?.total { bigValue("\(Int(total.rounded()))", "%", usageTint(total)) }
         case .ram:
-            if let sample = ram.sample { bigValue(gb(sample.usage.used), " GB", usageTint(ramPercent(sample))) }
+            if let sample = ram.sample { bigValue(gb(sample.usage.used), " GB", usageTint(sample.usagePercent)) }
         case .gpu:
             if let utilization = gpu.metrics?.utilizationPercent { bigValue("\(Int(utilization.rounded()))", "%", usageTint(utilization)) }
         case .load:
@@ -252,7 +293,7 @@ struct CombinedPanel: View {
             if let sample = ram.sample {
                 let total = Double(max(sample.totalBytes, 1))
                 EntryGraphic(form: entry.form, series: [ram.series(window: window).map { ($0.date, Double($0.usedBytes) / total * 100) }],
-                             domain: 0...100, percent: ramPercent(sample))
+                             domain: 0...100, percent: sample.usagePercent)
                 panelRow(L10n.str("应用 · 联动 · 已压缩"), "\(gb(sample.usage.application)) · \(gb(sample.usage.wired)) · \(gb(sample.usage.compressed)) GB")
             } else { sampling }
         case .gpuOverview:
@@ -297,26 +338,9 @@ struct CombinedPanel: View {
                 panelRow(L10n.str("读 · 写"), String(format: "%.1f · %.1f MB/s", rate.readBytesPerSecond / 1_000_000, rate.writeBytesPerSecond / 1_000_000))
             } else { sampling }
         case .probeList:
-            ForEach(Array(entry.probeTargets.enumerated()), id: \.offset) { _, target in
-                let status = probeStatus(target)
-                HStack(spacing: 6) {
-                    Circle().fill(probeColor(status)).frame(width: 8, height: 8)
-                    Text("\(target.proto.displayName) \(target.displayAddress)")
-                        .lineLimit(1).truncationMode(.tail)
-                        .help(target.displayAddress)
-                        .accessibilityLabel("\(target.proto.displayName) \(target.displayAddress)")
-                    Spacer()
-                    VStack(alignment: .trailing, spacing: 2) {
-                        Text(probeText(status)).foregroundStyle(probeColor(status))
-                        if let rate = probe.samples?.successRate(targetID: target.id) {
-                            Text(String(format: "%.1f%%", rate * 100))
-                                .font(.system(size: PanelMetrics.headerFontSize))
-                                .foregroundStyle(Theme.secondary)
-                        }
-                    }
-                }
-                .font(.system(size: PanelMetrics.rowFontSize).monospacedDigit())
-                .foregroundStyle(Theme.text)
+            ForEach(entry.probeTargets) { target in
+                ProbeStatusRow(target: target, status: probeStatus(target), rate: probe.samples?.successRate(targetID: target.id), rateStyle: .secondaryLine)
+                    .foregroundStyle(Theme.text)
             }
             if entry.probeTargets.isEmpty {
                 panelEmptyState(L10n.str("没有拨测目标"), detail: L10n.str("在设置中添加目标，查看连接状态。"))
@@ -349,19 +373,6 @@ struct CombinedPanel: View {
         }
     }
 
-    private func ramPercent(_ sample: RAMSample) -> Double {
-        sample.totalBytes > 0 ? Double(sample.usage.used) / Double(sample.totalBytes) * 100 : 0
-    }
-
-
-    private func probeText(_ status: ProbeStatus?) -> String {
-        switch status {
-        case .normal(let ms): return String(format: "%.0f ms", ms)
-        case .timeout: return L10n.str("超时")
-        case .failure: return L10n.str("失败")
-        case nil: return "—"
-        }
-    }
 }
 
 // 下拉「时间」条目：文案（国家旗帜 + 国名 / 城市名，空则不显示）… 右侧时间，每秒刷新。菜单栏下拉与设置页预览共用。

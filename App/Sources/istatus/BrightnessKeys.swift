@@ -142,35 +142,23 @@ final class BrightnessKeys: ObservableObject {
             return false
         }
 
-        let direction: Double
-        let pressed: Bool
-        if type.rawValue == UInt32(NX_SYSDEFINED) {
-            guard let media = NSEvent(cgEvent: event), media.subtype.rawValue == NX_SUBTYPE_AUX_CONTROL_BUTTONS else { return false }
-            switch Int32((media.data1 >> 16) & 0xFFFF) {
-            case NX_KEYTYPE_BRIGHTNESS_UP: direction = 1
-            case NX_KEYTYPE_BRIGHTNESS_DOWN: direction = -1
-            default: return false
-            }
-            let state = (media.data1 >> 8) & 0xFF
-            guard state == NX_KEYDOWN || state == NX_KEYUP else { return false }
-            pressed = state == NX_KEYDOWN
-        } else if type == .keyDown || type == .keyUp {
-            // Some keyboards send brightness as virtual keys instead of auxiliary control events.
-            switch event.getIntegerValueField(.keyboardEventKeycode) {
-            case 144: direction = 1
-            case 145: direction = -1
-            default: return false
-            }
-            pressed = type == .keyDown
-        } else {
-            return false
-        }
+        // 解码规则下沉 Brightness 包（BrightnessKeyDecode，包测覆盖）；这里只剩取字段 + 路由。
+        let isMediaEvent = type.rawValue == UInt32(NX_SYSDEFINED)
+        let media = isMediaEvent ? NSEvent(cgEvent: event) : nil
+        // Some keyboards send brightness as virtual keys instead of auxiliary control events.
+        let key = BrightnessKeyDecode.decode(
+            isMediaEvent: isMediaEvent,
+            mediaSubtype: media.map { Int($0.subtype.rawValue) } ?? -1,
+            mediaKeyCode: media.map { Int(($0.data1 >> 16) & 0xFFFF) } ?? -1,
+            mediaState: media.map { Int(($0.data1 >> 8) & 0xFF) } ?? -1,
+            virtualKeycode: (type == .keyDown || type == .keyUp) ? Int(event.getIntegerValueField(.keyboardEventKeycode)) : -1,
+            keyUp: type == .keyUp,
+            modifierFlags: UInt(event.flags.rawValue)
+        )
+        guard let key else { return false }
 
-        let modifiers = event.flags.intersection([.maskShift, .maskAlternate, .maskControl, .maskCommand])
-        let fine: CGEventFlags = [.maskShift, .maskAlternate]
-        guard modifiers.isEmpty || modifiers == fine else { return false }
-        if !pressed {
-            guard let id = nativePresses.removeValue(forKey: direction) else { return true }
+        if !key.pressed {
+            guard let id = nativePresses.removeValue(forKey: key.direction) else { return true }
             nativeReadback?.cancel()
             nativeReadback = Task { [weak self] in
                 try? await Task.sleep(for: .milliseconds(250))
@@ -184,15 +172,15 @@ final class BrightnessKeys: ObservableObject {
         let pointer = NSEvent.mouseLocation
         guard let screen = screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }),
               let id = displayID(of: screen) else { return true }
-        if type.rawValue == UInt32(NX_SYSDEFINED), CGDisplayIsBuiltin(id) != 0,
+        if isMediaEvent, CGDisplayIsBuiltin(id) != 0,
            !screens.contains(where: { screen in
                guard let other = displayID(of: screen), other != id else { return false }
                return CGDisplayVendorNumber(other) == 0x610
            }) {
-            nativePresses[direction] = id
+            nativePresses[key.direction] = id
             return false
         }
-        store.adjustBrightness(displayID: id, by: direction / (modifiers == fine ? 64 : 16))
+        store.adjustBrightness(displayID: id, by: key.direction / key.stepLength)
         return true
     }
 

@@ -5,6 +5,18 @@ import IstatusCore
 public struct RAMSample {
     public let usage: MemoryUsage
     public let totalBytes: UInt64
+
+    public init(usage: MemoryUsage, totalBytes: UInt64) {
+        self.usage = usage
+        self.totalBytes = totalBytes
+    }
+}
+
+extension RAMSample {
+    /// 使用率 = 已使用（GLOSSARY「已使用内存」口径：application + wired + compressed）/ 总内存 ×100；总内存为 0 记 0。
+    public var usagePercent: Double {
+        totalBytes > 0 ? Double(usage.used) / Double(totalBytes) * 100 : 0
+    }
 }
 
 public enum RAMReaderError: Error {
@@ -81,7 +93,7 @@ extension RAMStore: BlockReadingProviding {
         case .memUsage:
             guard let sample = sample, sample.totalBytes > 0 else { return nil }
             let total = Double(sample.totalBytes)
-            return .percent(Double(sample.usage.used) / total * 100,
+            return .percent(sample.usagePercent,
                             series: Array(ring.series(window: 60) { Double($0) }.map { $0.1 / total * 100 }
                                 .suffix(MenuBarRender.sparkPointCount)),
                             thresholds: thresholds)

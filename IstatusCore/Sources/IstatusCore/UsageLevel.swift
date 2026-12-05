@@ -72,6 +72,16 @@ public struct LevelThresholds: Equatable {
         default: return nil
         }
     }
+
+    /// 拨测判档：ProbeStatus → 负载档（失败红、超时黄、正常按延迟），无读数为 nil（灰）。UI 层唯一的拨测判档入口。
+    public func probeLevel(_ status: ProbeStatus?) -> UsageLevel? {
+        switch status {
+        case .normal(let ms): return probe(statusCode: 1, latencyMs: ms)
+        case .timeout: return probe(statusCode: 2, latencyMs: nil)
+        case .failure: return probe(statusCode: 3, latencyMs: nil)
+        case nil: return nil
+        }
+    }
 }
 
 /// 菜单栏取色规则（TrayItemView 与设置页预览共用），返回 0xRRGGBB；UI 层再按菜单栏底色做可读性校正。
